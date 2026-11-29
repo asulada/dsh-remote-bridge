@@ -6,12 +6,14 @@ import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { AuthService } from '../src/host/auth.ts'
 import { DshChatAdapter } from '../src/host/chat-adapter.ts'
+import { classifyHost } from '../src/host/config-text.ts'
 import { WorkspaceDatabase } from '../src/host/database.ts'
 import { WorkspaceEventBus } from '../src/host/event-bus.ts'
 import { FileService } from '../src/host/file-service.ts'
 import { ApiRouter } from '../src/host/router.ts'
 import { RemoteApiServer } from '../src/host/server.ts'
 import type { TunnelActivity, TunnelPublicState } from '../src/host/cloudflared.ts'
+import { cloudflaredBinaryName } from '../src/host/cloudflared.ts'
 import { TestCleanup } from './test-cleanup.ts'
 
 /**
@@ -96,7 +98,7 @@ async function startHarness(
   const binDir = path.join(base, 'bin')
   await mkdir(binDir, { recursive: true })
   // 占位「已下载」二进制：ensureCloudflared 命中 isFile 复用分支，不触发任何网络。
-  await writeFile(path.join(binDir, 'cloudflared'), '#!/bin/sh\nexit 0\n')
+  await writeFile(path.join(binDir, cloudflaredBinaryName()), '#!/bin/sh\nexit 0\n')
 
   const stateDir = path.join(base, 'state')
   const database = cleanup.db(new WorkspaceDatabase(stateDir))
@@ -316,6 +318,86 @@ describe('IM /tunnel 命令的宿主入口 openTunnelForCommand', () => {
   })
 })
 
+describe('/tunnel 的地址范围参数（issue #2）', () => {
+  it('lan：不启动 cloudflared，只回局域网地址 + 新配对码', async () => {
+    const harness = await startHarness(false)
+    try {
+      const result = await harness.router.openTunnelForCommand('lan')
+      // 关键语义：lan 不需要公网入口，一台 cloudflared 装不上的机器也能用。
+      expect(harness.tunnels.startQuickCalls).toBe(0)
+      expect(harness.tunnels.waitForUrlCalls).toBe(0)
+      expect(result.urls.length).toBeGreaterThan(0)
+      for (const url of result.urls) {
+        expect(classifyHost(new URL(url).hostname)).toBe('LAN')
+        expect(url.startsWith('https://')).toBe(false)
+      }
+      expect(result.pairingCode.length).toBeGreaterThan(0)
+      expect(result.pairingCode.length).toBeLessThan(16)
+      expect(result.expiresAt).toBeGreaterThan(Date.now())
+      // 审计：只发本机地址的调用记 cloudflare.pairing，不能污染「谁开过隧道」的查询。
+      const entries = harness.database.listAudit(50)
+      expect(entries.some(entry => entry.action === 'cloudflare.pairing' && entry.actorId === 'im-command')).toBe(true)
+      expect(entries.some(entry => entry.action === 'cloudflare.create' && entry.actorId === 'im-command')).toBe(false)
+    } finally {
+      await harness.close()
+    }
+  })
+
+  it('tun：隧道排第一，其余只留 IPv6；隧道已在运行就复用地址、只换配对码', async () => {
+    const harness = await startHarness(false)
+    try {
+      const first = await harness.router.openTunnelForCommand('tun')
+      expect(harness.tunnels.startQuickCalls).toBe(1)
+      // 老客户端只读第一条：tun 也必须先给隧道地址。
+      expect(first.urls[0]).toBe('https://fake-example.trycloudflare.com')
+      for (const url of first.urls.slice(1)) {
+        expect(new URL(url).hostname.includes(':'), `${url} 应该是 IPv6`).toBe(true)
+      }
+      expect(first.pairingCode.length).toBeGreaterThan(0)
+
+      const second = await harness.router.openTunnelForCommand('tun')
+      expect(harness.tunnels.startQuickCalls).toBe(1)
+      expect(second.urls[0]).toBe(first.urls[0])
+      expect(second.pairingCode).not.toBe(first.pairingCode)
+    } finally {
+      await harness.close()
+    }
+  })
+
+  it('wan：不碰 cloudflared；本机没有公网/虚拟网/IPv6 时回可读错误，不回一行残码', async () => {
+    const harness = await startHarness(false)
+    try {
+      const outcome = await harness.router.openTunnelForCommand('wan').then(
+        (result) => ({ ok: true as const, result }),
+        (error: unknown) => ({ ok: false as const, error }),
+      )
+      expect(harness.tunnels.startQuickCalls).toBe(0)
+      if (outcome.ok) {
+        expect(outcome.result.urls.length).toBeGreaterThan(0)
+        for (const url of outcome.result.urls) {
+          const host = new URL(url).hostname
+          // wan 口径：IPv6 一律收（手机流量下的直连靠它），IPv4 只收公网 / 虚拟网。
+          if (!host.includes(':')) expect(['WAN', 'VIRTUAL_NET']).toContain(classifyHost(host))
+        }
+      } else {
+        expect(String((outcome.error as Error).message)).toContain('没有可用地址')
+      }
+    } finally {
+      await harness.close()
+    }
+  })
+
+  it('未知范围直接抛可读错误，且不开隧道（不静默退回 all）', async () => {
+    const harness = await startHarness(false)
+    try {
+      await expect(harness.router.openTunnelForCommand('stop' as never)).rejects.toThrow(/未知的地址范围/)
+      expect(harness.tunnels.startQuickCalls).toBe(0)
+    } finally {
+      await harness.close()
+    }
+  })
+})
+
 describe('POST /manage/config/text 多路配置码（2.16.0）', () => {
   it('includeTunnel: true —— 先开隧道，再把隧道地址排进候选第一位', async () => {
     const harness = await startHarness(false)
@@ -407,3 +489,99 @@ describe('POST /manage/config/text 多路配置码（2.16.0）', () => {
       await harness.close()
     }
   })
+
+/** 从候选 URL 里取出裸主机（IPv6 带方括号，`classifyHost` 要的是裸形式）。 */
+function hostOfUrl(url: string): string {
+  const hostname = new URL(url).hostname
+  return hostname.startsWith('[') ? hostname.slice(1, -1) : hostname
+}
+
+/**
+ * issue #3：设置面板与 `/tunnel` 共用同一套地址范围口径。
+ *
+ * 三处入口（配对码 / 配置文本 / 启用远程访问的 operation）都走
+ * `filterCandidatesByScope`，这里从 HTTP 面确认「传下去的 scope 真被用上了」——
+ * 只测 `filterCandidatesByScope` 本身挡不住「路由读了 scope 但没往下传」。
+ */
+describe('/manage/pairings 与 /manage/config/text 的地址范围（issue #3）', () => {
+  it('默认不传 scope = all：回码 + 码下地址，码是 10 位数字', async () => {
+    const harness = await startHarness(false)
+    try {
+      const rootId = harness.database.listRoots()[0]?.id ?? ''
+      const response = await adminRequest(harness.port, '/manage/pairings', {
+        method: 'POST',
+        body: JSON.stringify({ rootIds: [rootId], scopes: ['files.read'] }),
+      })
+      expect(response.status).toBe(201)
+      const parsed = JSON.parse(response.body) as { code: string; scope: string; urls: string[] }
+      expect(parsed.code).toMatch(/^[0-9]{5}-[0-9]{5}$/)
+      expect(parsed.scope).toBe('all')
+      expect(Array.isArray(parsed.urls)).toBe(true)
+      // 码里的地址必须带**实际监听端口**：按 3090 默认值拼出来的地址在改过端口的
+      // 机器上全是死的（与 `/tunnel` 同一个坑，见 PITFALLS）。
+      for (const url of parsed.urls) expect(url).toContain(`:${harness.port}`)
+    } finally {
+      await harness.close()
+    }
+  })
+
+  it('lan 只回局域网地址，wan 只回外网 / 虚拟网 / IPv6', async () => {
+    const harness = await startHarness(false)
+    try {
+      const rootId = harness.database.listRoots()[0]?.id ?? ''
+      const post = (scope: string) => adminRequest(harness.port, '/manage/pairings', {
+        method: 'POST',
+        body: JSON.stringify({ rootIds: [rootId], scopes: ['files.read'], scope }),
+      })
+      const lan = JSON.parse((await post('lan')).body) as { urls: string[] }
+      const wan = JSON.parse((await post('wan')).body) as { urls: string[] }
+
+      for (const url of lan.urls) expect(classifyHost(hostOfUrl(url))).toBe('LAN')
+      for (const url of wan.urls) {
+        const kind = classifyHost(hostOfUrl(url))
+        const ipv6 = hostOfUrl(url).includes(':')
+        expect(kind === 'WAN' || kind === 'VIRTUAL_NET' || ipv6).toBe(true)
+        // wan 的语义是「出门能连的地址」：回环绝不该出现在这里。
+        expect(hostOfUrl(url)).not.toBe('127.0.0.1')
+      }
+      // 同一台机器上两类地址不该完全一样（LAN 是内网口，wan 是公网/虚拟网）。
+      expect(lan.urls.join(',')).not.toBe(wan.urls.join(','))
+    } finally {
+      await harness.close()
+    }
+  })
+
+  it('未知 scope 回 400 CANDIDATE_SCOPE_INVALID，不静默退回 all', async () => {
+    const harness = await startHarness(false)
+    try {
+      const rootId = harness.database.listRoots()[0]?.id ?? ''
+      const response = await adminRequest(harness.port, '/manage/pairings', {
+        method: 'POST',
+        body: JSON.stringify({ rootIds: [rootId], scopes: ['files.read'], scope: 'everything' }),
+      })
+      expect(response.status).toBe(400)
+      expect(response.body).toContain('CANDIDATE_SCOPE_INVALID')
+      // 静默退 all 会让用户以为「我选了局域网，怎么码里还有公网地址」。
+    } finally {
+      await harness.close()
+    }
+  })
+
+  it('config/text 选 lan 时即使 includeTunnel 也不拉起隧道', async () => {
+    const harness = await startHarness(false)
+    try {
+      const response = await adminRequest(harness.port, '/manage/config/text', {
+        method: 'POST',
+        body: JSON.stringify({ scope: 'lan', includeTunnel: true }),
+      })
+      expect(response.status).toBe(201)
+      // 用户选「只要局域网」却因为 includeTunnel 把公网入口打开，是比地址不匹配
+      // 更糟的意外 —— 这条断言守的就是它。
+      expect(harness.tunnels.startQuickCalls).toBe(0)
+      const parsed = JSON.parse(response.body) as { endpoints: Array<{ baseUrl: string }> }
+      for (const endpoint of parsed.endpoints) expect(classifyHost(hostOfUrl(endpoint.baseUrl))).toBe('LAN')
+    } finally {
+      await harness.close()
+    }
+  })
+})

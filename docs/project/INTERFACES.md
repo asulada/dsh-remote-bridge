@@ -128,11 +128,20 @@
 **宿主命令 `/tunnel` 与工具 `open_tunnel_config`（2.6.0 起）** 都不在上表里：它不是 REST 路由，而是注册进内核命令表
 （`ctx.commands.register`，全局层）的一条人类命令，供 IM 适配器（`@xmanrui/dsh-im`）在聊天窗口里直接执行。
 语义：开 Cloudflare 隧道 → 等随机域名 → 回**一行短码 `<url1>,<url2>,…#<pairingCode>`**（候选地址表与配置文本同源 `composeCandidates`：隧道在前、其后 LAN/虚拟网；配对码 10 位 hex、10 分钟、单次；工具返回 `{addresses, pairingCode, expiresAt}`，`addresses` 为逗号分隔）；
-隧道已在运行时复用当前地址。**刻意不回 `DSH1:` 长文本**：400+ 字符单行经 IM 转发会掉字符，令牌变成库里不存在的一枚（issue #28）。
+隧道已在运行时复用当前地址。**2.18.0 起接受一个地址范围参数**（`lan` / `wan` / `tun` / `all`，缺省 `all`，issue #2）：`filterCandidatesByScope()` 只裁剪回哪几条地址，`lan`/`wan` 不启动 cloudflared（审计记 `cloudflare.pairing`），`tun`/`all` 才建隧道（审计记 `cloudflare.create`，meta 带 `scope`）；范围筛完为空回可读错误而不是一行残码。**刻意不回 `DSH1:` 长文本**：400+ 字符单行经 IM 转发会掉字符，令牌变成库里不存在的一枚（issue #28）。
 两者共用 `ApiRouter.openTunnelForCommand()`；命令给「能发 `/tunnel` 的客户端」，
 工具给「IM 里只会说自然语言」的场景（dsh-im 的斜杠命令表封闭，无通用派发）。
-实现 `src/host/im-command.ts`，宿主侧入口 `ApiRouter.openTunnelForCommand()`（与 `POST /manage/cloudflare/create`
+实现 `src/host/im-command.ts`，宿主侧入口 `ApiRouter.openTunnelForCommand(scope)`（与 `POST /manage/cloudflare/create`
 共用 `createTunnel()`）；审计 `action=cloudflare.create`、来源标签 `im-command`。
+
+**宿主命令 `/remote` 与工具 `open_remote_access`（issue #4 起）** 同样不在 REST 表里：不打开 WebUI 也能开启远程访问并取配对码。
+`/remote [lan|wan|all|off]`（缺省 `all`；`off`/`close`/`stop` 关闭）；工具收 `{action?: 'enable'|'disable', scope?: 'lan'|'wan'|'all'}`。
+回执形状与 `/tunnel` 一致：第一行 `<url1>,<url2>…#<pairingCode>`（**原样回给用户**），第二行注明范围/监听位置/有效期，
+关时只报监听位置。**`tun` 明确不接受**：要公网隧道用 `/tunnel`；本命令**不启动 cloudflared**（家用访问不该依赖它能否下载，见 issue #1）。
+未开启时走 `remote.enable(rootIds, DEFAULT_DEVICE_SCOPES, scope)` 并用 operation 的 `pairingCode`/`pairingUrls`
+（审计 `listener.enable`）；已开启时直接 `createPairing()` 补齐新码（审计 `remote.pairing`）。没有授权根目录时先报错，不改监听。
+实现 `src/host/remote-command.ts`，宿主侧入口 `ApiRouter.openRemoteForCommand(scope, via?)` / `closeRemoteForCommand()`；
+`via` 进审计（默认 `im-command`，dsh-Go 面板传 `dsh-go-panel`，见 issue #7）。
 **身份校验不在这里**：由 IM 插件的访问策略（allowlist + `canExecuteCommands`）在派发前完成，见 SECURITY.md。
 | GET | `/api/v1/chat/sessions/{sessionId}/models` | `scope:chat.read` | 会话可选模型 | `router.ts` sessionModelsRoute 块 |
 | GET | `/api/v1/chat/sessions/{sessionId}/model` | `scope:chat.read` | 同上的别名（路由正则 `model(?:s)?$` 同时收两种拼法，新客户端请用 `/models`） | 同上 |
@@ -279,7 +288,8 @@
   经 `kernel-allowlist.ts` 的 `KERNEL_FRAME_CALLS` 落到 `pluginManager/*`，scope 判据与
   `kernel-call` 帧同源（同一份 `KernelCallService`）。这十帧在**任何**子协议下都收，但未协商
   `dshrb-v1` 或内核服务缺席时回 `NOT_IMPLEMENTED`。
-- 连接即推 `hello`：`{kind:'hello', protocol:3, capabilities, authenticated, device, port, clients}`；能力位与 §3.4 同源（`src/host/capabilities.ts`）。协商到 `dshrb-v1` 时，`hello` **之后**再推一帧 `kernel-endpoints`（白名单 ∩ 目录，含每个端点的 `scope`/`stream`/`wires`/`summary`）。
+- 连接即推 `hello`：`{kind:'hello', protocol:3, capabilities, frames, authenticated, device, port, clients, maxFrameBytes}`；能力位与 §3.4 同源（`src/host/capabilities.ts`）。`frames`（2026-11-28）是**本连接实际能处理的客户端帧 type**，去重 + 字典序（`availableClientFrames()`；`dsh-mobile-v1` 连接不含 `kernel-call`/`kernel-call-cancel`），给客户端一个帧级可用性判据，不必拿能力位反推 REST 面。协商到 `dshrb-v1` 时，`hello` **之后**再推一帧 `kernel-endpoints`（白名单 ∩ 目录，含每个端点的 `scope`/`stream`/`wires`/`summary`）。
+- **帧面补齐（2026-11-28）**：`file-write` / `file-rename` / `file-delete`（能力位 `file-write-v1`）、`trash-list` / `trash-restore`（`file-trash-v1`）、`workspace-update` / `workspace-delete`（`workspace-manage-v1`）、`subagent-history`（`subagent-history-v1`）全部落在既有域处理器里（`ws-files.ts` / `ws-sessions.ts` / `ws-team.ts`，不新增文件），背后是 REST 同一套 `FileService`/`chat.*Workspace`/`chat.subagentHistory`。写类帧只收根内相对路径；`file-list` 以「`rootId` + 相对 `path`」为主，宿主绝对路径仅作兼容且仍过授权根 realpath 校验。`SHA256_MISMATCH` 是 `file-write` 的 `expectedSha256` 前置条件不满足码（`error-codes.ts` 的 state 组）。
 - 客户端帧 `{type:…}`：**清单不在此抄第二份**（抄了必漂 —— 本行此前就漏过 file-upload-*、agent-team/subagents、speech-* 与 schedule-* 家族）。权威是
   `src/host/ws-protocol.ts` 的 `ClientFrameType` 联合类型，逐条说明见 [API.md](API.md) 的
   「客户端→服务端帧」表。只有两条子协议专属项需要在这里点名：`kernel-call` /
@@ -336,7 +346,7 @@ export function attachEmbeddedRoutes(webServer, router, remote, extraRoutes?): (
 ```
 
 `RemoteApiServer` 方法：`start()` / `stop()` / `status(operationId?)` /
-`enable(rootIds, scopes)` / `disable()` / `configure(host, port)` / `setCapabilityResolver(resolver)`
+`enable(rootIds, scopes, candidateScope?)` / `disable()` / `configure(host, port)` / `setCapabilityResolver(resolver)`
 —— 前六个返回或操作 `RemoteOperationView`。`attachEmbeddedRoutes` 负责挂
 `/dsh-workspace-api` 与图片路由。
 
@@ -413,7 +423,7 @@ export type PromptContentPartLike / FileUploadsLike / AttachmentStoreLike / Sess
 | 家族文件 | 方法 |
 | --- | --- |
 | `chat/access.ts` | `isSessionAuthorized` / `startEvents` + 私有 `requireSession` / `rememberVisibility` / `requireWorkspace` / `visibleWorkspaces` / `requireAuthorizedRoot` / `authorizedRoots` / `sessionRootId` / `commandAgent` |
-| `chat/sessions.ts` | `listSessions` / `listWorkspaces` / `createWorkspace` / `renameWorkspace` / `deleteWorkspace` / `createSessionInWorkspace` / `createSession` / `history` / `subagentHistory` / `cancel` / `renameSession` / `forkSession` / `archiveSession` / `sessionWait` / `sessionProjections` |
+| `chat/sessions.ts` | `listSessions` / `listWorkspaces` / `listWorkspaceState` / `createWorkspace` / `renameWorkspace` / `deleteWorkspace` / `createSessionInWorkspace` / `createSession` / `history` / `subagentHistory` / `cancel` / `renameSession` / `forkSession` / `archiveSession` / `pinSession` / `unpinSession` / `sessionWait` / `sessionProjections` |
 | `chat/content.ts` | `prompt` / `uploadAttachment` / `uploadAttachmentStream` / `readAttachment` / `readHandoffImage` |
 | `chat/hitl.ts` | `listPendingApprovals` / `replayPendingApprovals` / `replayPendingQuestions` / `decideApproval` / `listUserQuestions` / `answerUserQuestion` / `cancelUserQuestion` |
 | `chat/models-commands.ts` | `listAgentPresets` / `listPermissionPresets` / `selectAgentPreset` / `models` / `selectModel` / `listCommands` / `executeCommand` |
@@ -428,6 +438,7 @@ export type PromptContentPartLike / FileUploadsLike / AttachmentStoreLike / Sess
 
 ```txt
 listSessions(principal, { archived? })        listWorkspaces(principal)      createWorkspace(principal, rootId, relativePath)
+listWorkspaceState(principal)                 // { workspaces, pinnedSessionIds }（同一次 workspace.list）
 renameWorkspace(principal, workspaceId, title) deleteWorkspace(principal, workspaceId)
 listAgentPresets()                            listPermissionPresets()        selectAgentPreset(principal, sessionId, agentPreset)
 createSessionInWorkspace(principal, workspaceId, …)  createSession(principal, rootId, …)
@@ -437,6 +448,7 @@ uploadAttachmentStream(principal, sessionId, bytes, name)  // 流式；宿主不
 readAttachment(principal, sessionId, attachmentId)   readHandoffImage(principal, sessionId, name)
 cancel(principal, sessionId)                  renameSession(principal, sessionId, title)
 forkSession(principal, sessionId, atSeq?)     archiveSession(principal, sessionId)
+pinSession(principal, sessionId)              unpinSession(principal, sessionId)  // 均先过 requireSession
 listPendingApprovals(principal, sessionId)    replayPendingApprovals(principal)
 replayPendingQuestions(principal)            decideApproval(principal, sessionId, approvalId, allowOnce)
 listUserQuestions(principal, sessionId)      answerUserQuestion(principal, sessionId, callId, answers)
@@ -474,6 +486,7 @@ export interface StoredRoot / AuthenticatedDevice / TrashRecord
 export class FileService {  // 构造 (database, emit)
   list(root, relativePath, limit?, cursor?) / inspectContent(root, relativePath) / streamContent(descriptor, range?)
   writeContent(root, relativePath, bytes, opts) / createEntry(root, relativePath, kind)
+  contentSha256(root, relativePath)  // 64 KiB 分块摘要，file-write 的 expectedSha256 前置条件用
   moveEntry(root, sourcePath, destinationPath) / trashEntry(root, relativePath)
   listTrash(rootIds?) / restoreTrash(root, trashId) / purgeTrash(trashId)
 }
@@ -500,9 +513,9 @@ export class FileService {  // 构造 (database, emit)
 | `matchAuthorizedRoot` / `matchAuthorizedRootResolved` / `inspectResolvedPath` | `root-resolver.ts` | 绝对路径 → 授权根 |
 | `HISTORY_BYTE_BUDGET` / `HISTORY_EVENT_BYTE_BUDGET` / `HISTORY_KEEP_CHARS` / `HISTORY_COMPACT_KEEP_CHARS` / `clampHistoryEvents` / `selectWithinBudget` / `applyHistoryBudget` / `compactHistoryEvents` | `history-budget.ts` | 历史字节预算与 compact 摘要投影（`history-compact-v1`） |
 | `normalizeHandoffSubdir` / `readHandoffSubdir` / `saveHandoffSubdir` / `imageHandoffView` / `declaredMediaType` / `sniffMediaType` / `loopbackHost` / `pluginPageReferer` / `sameOrigin` / `createImageRouteHandler` / `IMAGE_ROUTE` / `HANDOFF_FILE_NAME` / `HANDOFF_MEDIA_TYPES` | `image-handoff.ts` | 识图路径与只读图片路由 |
-| `CloudflaredTunnelManager` / `ensureCloudflared` / `downloadUrlFor` / `archSuffix` / `extractQuickTunnelUrl` / `downloadHttps` / `isDebSource` | `cloudflared.ts` | 隧道管理 |
-| `classifyHost` / `detectEndpoints` / `normalizeBaseUrl` / `composeCandidates` / `defaultDisplayName` / `DEFAULT_PORT` / `KIND_LABEL` / `EndpointKind` / `CandidateSources` | `config-text.ts` | 候选地址表与多路候选（`composeCandidates`：隧道在前 + 本机 LAN/虚拟网，地址去重）。2.17.0 起不再导出 `DSH1:` 编码器（issue #28：IM 长文本掉字符） |
-| `normalizeListenerHost` / `normalizeListenerPort` / `loopbackFor` / `DEFAULT_REMOTE_HOST` | `listener-config.ts` | 监听配置 |
+| `CloudflaredTunnelManager` / `ensureCloudflared` / `downloadUrlFor` / `archSuffix` / `cloudflaredBinaryName` / `writeFromDeb` / `writeFromTgz` / `extractQuickTunnelUrl` / `downloadHttps` / `isDebSource` | `cloudflared.ts` | 隧道管理（三平台归档：linux 裸二进制 / windows `.exe` / darwin `.tgz`；先复用本机/DSH 缓存/PATH 再下载，issue #1） |
+| `classifyHost` / `detectEndpoints` / `normalizeBaseUrl` / `composeCandidates` / `filterCandidatesByScope` / `parseCandidateScope` / `candidateUrlsFor` / `defaultDisplayName` / `DEFAULT_PORT` / `KIND_LABEL` / `EndpointKind` / `CandidateSources` / `CandidateScope` / `CANDIDATE_SCOPES` / `DEFAULT_CANDIDATE_SCOPE` / `CANDIDATE_SCOPE_LABEL` | `config-text.ts` | 候选地址表与多路候选（`composeCandidates`：隧道在前 + 本机 LAN/虚拟网，地址去重）；`filterCandidatesByScope` 按 `/tunnel` 的范围参数裁剪（issue #2）；`candidateUrlsFor` 是「配对码下面列哪些地址」的唯一出口（issue #3）。2.17.0 起不再导出 `DSH1:` 编码器（issue #28：IM 长文本掉字符） |
+| `defaultRemoteHost` / `resolveListenerHost` / `listenOptionsFor` / `normalizeListenerHost` / `normalizeListenerPort` / `loopbackFor` / `DEFAULT_REMOTE_HOST` | `listener-config.ts` | 监听配置（Windows 默认 `::` 双栈并迁移历史 `0.0.0.0`，回环仍绑 `127.0.0.1`，issue #1） |
 | `probeHostServices` / `INJECTED_SERVICE_NAMES` / `OPTIONAL_SERVICE_NAMES` / `HostServiceReport` | `host-service-probe.ts` | 注入面探针 |
 | `BffRest` / `createBffRest` / `BffRoute` / `BffRestOptions` / `RestIo` / `ScheduleCreatePort` | `bff-rest.ts` | App 侧 REST BFF 的薄分发层（九条路由 → 三个域模块；JSON 体 32 KiB、chunk 体 1 MiB+4 KiB、speech 体 8 MiB） |
 | `ChunkedUploadStore`（`open` / `writeChunk` / `complete` / `status` / `list` / `cancel` / `dispose`）/ `UPLOAD_CHUNK_BYTES` / `MAX_CHUNKED_UPLOAD_BYTES` / `CHUNKED_UPLOAD_TTL_MS` | `bff-upload.ts` | 分块上传票据与 spool 落盘（1 MiB 切片、1 小时、alreadyReceived 续传、缺块 409）；提交优先流式喂内核，不可流式才回落 base64（issue #23） |
@@ -546,15 +559,17 @@ export const PLUGIN_VERSION: string          // shared/version.ts，与 package.
 | 导出 | 签名要点 |
 | --- | --- |
 | `attachDshGoPanel(ctx, source, logger?)` | `ctx.inject(['dshGo'], scoped => …)` 注册面板与状态条；没有注入器 / 桥接缺席 / 注册抛错 → 只 `warn`，**绝不让 `apply` 抛错** |
-| `AccessSource` | 四个 getter：`status()` / `tunnel()` / `roots()` / `devices()`，由 `index.ts` 接到现有实例上 |
+| `AccessSource` | 四个只读 getter：`status()` / `tunnel()` / `roots()` / `devices()`；另加唯一的写入口 `openRemote(scope)`（转调 `ApiRouter.openRemoteForCommand`，issue #7），由 `index.ts` 接到现有实例上 |
 | `readState(source, now?)` | `AccessState`：远程未开启时 `endpoints` 为空数组（不枚举网卡） |
-| `accessView(locale)` / `accessData(state, locale)` | 视图树与数据模型；读数一律 `{$: 'data.*'}` 绑定 |
+| `accessView(locale)` / `accessData(state, locale, pairingState?)` | 视图树与数据模型；读数一律 `{$: 'data.*'}` 绑定。配对码一节（标题 + 码 + 地址）也按 `data.pairingCode` / `data.pairingUrls` 绑定，`pairingState` 缺省时给「还没有配对码」的占位（空绑定在 App 里会画破折号）（issue #7） |
 | `stripData(state, locale)` | 状态条一行（≤ 24 字，协议上限） |
-| `copyText(state, locale)` | 「复制接入信息」的正文（≤ 8000 字） |
+| `copyText(state, locale, pairing?)` | 「复制接入信息」的正文（≤ 8000 字）；有码时把 `地址#码` 一起放进去 |
 | `PANEL_ID` / `STRIP_ID` | `access` / `remote` —— 必须与 `package.json` 的 `dshGo.contributes` 一致 |
 
-调用方只有 `index.ts`（`apply` 尾部，`remote.start()` 之后）。**没有写操作**：面板里出现的效果只有
-`copy` 与 `toast`，测试 `tests/dsh-go-panel.spec.ts` 对这一点有断言。
+调用方只有 `index.ts`（`apply` 尾部，`remote.start()` 之后）。**面板自己不写状态**：它不调 `remote.enable()` / `createPairing()`，
+只回两种效果 —— `copy`/`toast`（本地）与 `command`（issue #4 起的「开启并取码」按钮，把执行 `/remote` 交回**当前对话**，
+由内核 `commands/execute` 派发，写操作落在用户自己的会话身份上）。dsh-Go 的 `/dsh-go/v1/invoke` 没有回环判据，
+在面板里直接调 enable 才是后门 —— 理由与可证伪断言见 SECURITY.md；测试 `tests/dsh-go-panel.spec.ts` 对效果形态有断言。
 
 ## 5. 改接口的检查清单
 
@@ -675,6 +690,9 @@ export const PLUGIN_VERSION: string          // shared/version.ts，与 package.
 | `export class WorkspaceDatabase` | `src/host/database.ts` | class |
 | `export function hashSecret` | `src/host/database.ts` | function |
 | `export class FileService` | `src/host/file-service.ts` | class |
+| `FileService.contentSha256` | `src/host/file-service.ts` | method（64 KiB 分块 sha256，`file-write` 的 `expectedSha256` 前置条件用） |
+| `export const CLIENT_FRAME_TYPES` | `src/host/ws-protocol.ts` | const（客户端帧词表的运行时副本，与 `ClientFrameType` 联合逐条一致） |
+| `export function availableClientFrames` | `src/host/ws-protocol.ts` | function（`hello.frames`：去重 + 字典序，按内核调用面开关剔除 kernel-call 两帧） |
 | `export class AuthService` | `src/host/auth.ts` | class |
 | `export function adminRefusal` | `src/host/auth.ts` | function |
 | `export function isLocalAdminRequest` | `src/host/auth.ts` | function |
@@ -711,10 +729,22 @@ export const PLUGIN_VERSION: string          // shared/version.ts，与 package.
 | `export function attachDshGoPanel` | `src/host/dsh-go-panel.ts` | function |
 | `export function readState` | `src/host/dsh-go-panel.ts` | function |
 | `export function accessView` | `src/host/dsh-go-panel.ts` | function |
+| `export interface PanelPairing` | `src/host/dsh-go-panel.ts` | interface |
+| `export interface PanelPairingState` | `src/host/dsh-go-panel.ts` | interface |
+| `export const EMPTY_PAIRING_STATE` | `src/host/dsh-go-panel.ts` | const |
 | `export function accessData` | `src/host/dsh-go-panel.ts` | function |
 | `export function stripData` | `src/host/dsh-go-panel.ts` | function |
 | `export function copyText` | `src/host/dsh-go-panel.ts` | function |
 | `export const PANEL_ID` | `src/host/dsh-go-panel.ts` | const |
+| `export const QR_ASSETS` | `src/host/dsh-go-panel.ts` | const（面板最底部并排的两张客户端下载二维码：`asset:` 引用 + 短标签 `caption`，须与 `package.json` 的 `dshGo.assets` 并存） |
+| `export function createRemoteCommand` | `src/host/remote-command.ts` | function（`/remote` 命令：空参=all，off/close/stop=关闭，tun 指路 /tunnel） |
+| `export function formatRemoteReply` | `src/host/remote-command.ts` | function（回执：第一行短码，第二行范围/监听/有效期；`rootCount === 0` 时追加一句「码能用但手机看不到文件」，issue #8） |
+| `export async function openRemoteForCommand` | `src/host/remote-command.ts` | function（宿主半侧：未开→enable+轮询 operation；已开→createPairing；库里没有根时先按 `RouterOptions.ensureWorkspaceRoot()` 补登记一次，仍为空也照发码，issue #8） |
+| `export async function closeRemoteForCommand` | `src/host/remote-command.ts` | function |
+| `export const NO_ROOT_HINT` | `src/host/remote-command.ts` | const（空根配对时追加的那句提醒，issue #8） |
+| `export interface RemoteCommandResult` | `src/host/remote-command.ts` | interface（`enabled` / `urls` / `pairingCode` / `expiresAt` / `host` / `port` / `scope` / `rootCount`，issue #8） |
+| `export function createRemoteTool` | `src/host/remote-command.ts` | function（`open_remote_access` 工具） |
+| `export const CLIENT_DOWNLOADS` | `src/host/remote-command.ts` | const（客户端下载入口，须与 `src/client/app-qr.ts` 的 URL 一致） |
 | `export const STRIP_ID` | `src/host/dsh-go-panel.ts` | const |
 | `export interface AccessSource` | `src/host/dsh-go-panel.ts` | interface |
 | `export interface AccessState` | `src/host/dsh-go-panel.ts` | interface |
@@ -728,6 +758,8 @@ export const PLUGIN_VERSION: string          // shared/version.ts，与 package.
 | `sessionProjections` | `src/host/chat/sessions.ts` | method（读会话投影基线，agent-team/subagents 用） |
 | `export class FilesHandler` | `src/host/ws-files.ts` | class |
 | `FilesHandler.handleDirectoryCreate` | `src/host/ws-files.ts` | method |
+| `FilesHandler.handleFileWrite` | `src/host/ws-files.ts` | method（`file-write`：base64 → `writeContent`，上限与 REST `maxUploadBytes` 同源） |
+| `FilesHandler.handleTrashRestore` | `src/host/ws-files.ts` | method（`trash-restore`：`overwrite` 时先收站再重试） |
 | `export class FileTransferHandler` | `src/host/ws-file-transfer.ts` | class（分块下载/上传，连接隔离 + 并发上限 + SHA-256） |
 | `closeConnection` | `src/host/ws-file-transfer.ts` | method（连接关闭清理该连接全部传输） |
 | `mediaTypeOf` | `src/host/ws-file-transfer.ts` | function |
@@ -772,9 +804,23 @@ export const PLUGIN_VERSION: string          // shared/version.ts，与 package.
 | `export class CloudflaredTunnelManager` | `src/host/cloudflared.ts` | class |
 | `export function composeCandidates` | `src/host/config-text.ts` | function |
 | `export interface CandidateSources` | `src/host/config-text.ts` | interface |
+| `export function filterCandidatesByScope` | `src/host/config-text.ts` | function |
+| `export function parseCandidateScope` | `src/host/config-text.ts` | function |
+| `export function candidateUrlsFor` | `src/host/config-text.ts` | function |
+| `export type CandidateScope` | `src/host/config-text.ts` | type |
+| `export const CANDIDATE_SCOPES` | `src/host/config-text.ts` | const |
+| `export const DEFAULT_CANDIDATE_SCOPE` | `src/host/config-text.ts` | const |
+| `export const CANDIDATE_SCOPE_LABEL` | `src/host/config-text.ts` | const |
 | `export function buildConfigText` | `src/host/routes/cloudflare.ts` | function |
 | `export function ensureTunnelUrl` | `src/host/routes/cloudflare.ts` | function |
 | `export function normalizeListenerPort` | `src/host/listener-config.ts` | function |
+| `export function defaultRemoteHost` | `src/host/listener-config.ts` | function |
+| `export function resolveListenerHost` | `src/host/listener-config.ts` | function |
+| `export function listenOptionsFor` | `src/host/listener-config.ts` | function |
+| `export function archSuffix` | `src/host/cloudflared.ts` | function |
+| `export async function ensureCloudflared` | `src/host/cloudflared.ts` | function |
+| `export function cloudflaredBinaryName` | `src/host/cloudflared.ts` | function |
+| `export async function writeFromTgz` | `src/host/cloudflared.ts` | function |
 | `export function probeHostServices` | `src/host/host-service-probe.ts` | function |
 | `export async function readPluginInventory` | `src/host/plugin-inventory.ts` | function |
 | `export async function togglePlugin` | `src/host/plugin-inventory.ts` | function |

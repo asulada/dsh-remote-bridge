@@ -14,7 +14,8 @@ import { ApiError } from './errors.ts'
 import type { WorkspaceEventBus } from './event-bus.ts'
 import { MobileGatewayWsHandler } from './ws-handler.ts'
 import { makeServerFrame, pickMobileSubprotocol, WS_PATH, WS_PERMESSAGE_DEFLATE } from './ws-protocol.ts'
-import { DEFAULT_REMOTE_HOST, loopbackFor, normalizeListenerHost, normalizeListenerPort } from './listener-config.ts'
+import { candidateUrlsFor, type CandidateScope } from './config-text.ts'
+import { defaultRemoteHost, listenOptionsFor, loopbackFor, normalizeListenerPort, resolveListenerHost } from './listener-config.ts'
 import {
   recordBroadcastEvent,
   recordDroppedEvent,
@@ -72,6 +73,8 @@ interface OperationState extends RemoteOperationView {
   configuredPort?: number
   rootIds?: string[]
   scopes?: DeviceScope[]
+  /** 这条 enable 请求要的地址范围（issue #3）；缺省 all。 */
+  candidateScope?: CandidateScope
 }
 
 /**
@@ -199,7 +202,8 @@ export class RemoteApiServer implements RemoteControl {
   private readonly tunnelListener: TunnelListener
 
   constructor(private readonly options: RemoteApiServerOptions) {
-    const fallbackHost = normalizeListenerHost(options.remoteHost ?? DEFAULT_REMOTE_HOST)
+    // 默认值按平台取：Windows 必须是 `::` 才有双栈（issue #1）。
+    const fallbackHost = resolveListenerHost(options.remoteHost ?? defaultRemoteHost())
     const fallbackPort = normalizeListenerPort(options.port, true)
     this.configuredHost = readStoredHost(options.database, fallbackHost)
     this.configuredPort = readStoredPort(options.database, fallbackPort)
@@ -423,7 +427,7 @@ export class RemoteApiServer implements RemoteControl {
     }
   }
 
-  enable(rootIds: string[], scopes: DeviceScope[]): RemoteOperationView {
+  enable(rootIds: string[], scopes: DeviceScope[], candidateScope?: CandidateScope): RemoteOperationView {
     return this.scheduleChange({
       kind: 'enable',
       targetHost: this.configuredHost,
@@ -431,6 +435,7 @@ export class RemoteApiServer implements RemoteControl {
       nextRemoteEnabled: true,
       rootIds,
       scopes,
+      ...(candidateScope === undefined ? {} : { candidateScope }),
     })
   }
 
@@ -445,7 +450,7 @@ export class RemoteApiServer implements RemoteControl {
 
   configure(host: string, port: number): RemoteOperationView {
     if (this.remoteEnabled) throw new ApiError(409, 'REMOTE_ENABLED', 'Disable remote access before changing the listener address.')
-    const configuredHost = normalizeListenerHost(host)
+    const configuredHost = resolveListenerHost(host)
     const configuredPort = normalizeListenerPort(port)
     return this.scheduleChange({
       kind: 'configure',
@@ -510,6 +515,13 @@ export class RemoteApiServer implements RemoteControl {
         const pairing = this.options.database.createPairing(operation.rootIds ?? [], operation.scopes ?? [])
         operation.pairingCode = pairing.code
         operation.pairingExpiresAt = pairing.expiresAt
+        // 码要配地址用（issue #3）：这里用**实际**绑定的 host/port 算候选，
+        // 而且不带隧道 —— 隧道运行期管理面是关的，enable 根本走不到这里。
+        operation.pairingUrls = candidateUrlsFor({
+          port: this.actualPort,
+          listenerHost: this.host,
+          ...(operation.candidateScope === undefined ? {} : { scope: operation.candidateScope }),
+        })
       }
       operation.state = 'succeeded'
       this.options.database.audit('admin', 'loopback-admin', `listener.${operation.kind}`, undefined, undefined, {
@@ -569,7 +581,7 @@ export class RemoteApiServer implements RemoteControl {
     await new Promise<void>((resolve, reject) => {
       const onError = (error: Error): void => reject(error)
       server.once('error', onError)
-      server.listen(port, host, () => {
+      server.listen(listenOptionsFor(host, port), () => {
         server.off('error', onError)
         resolve()
       })
@@ -1136,6 +1148,7 @@ function publicOperation(operation: OperationState): RemoteOperationView {
     ...(operation.message === undefined ? {} : { message: operation.message }),
     ...(operation.pairingCode === undefined ? {} : { pairingCode: operation.pairingCode }),
     ...(operation.pairingExpiresAt === undefined ? {} : { pairingExpiresAt: operation.pairingExpiresAt }),
+    ...(operation.pairingUrls === undefined ? {} : { pairingUrls: operation.pairingUrls }),
   }
 }
 
@@ -1151,7 +1164,11 @@ function readStoredHost(database: WorkspaceDatabase, fallback: string): string {
   const stored = database.getSetting('listener_host')
   if (stored === undefined) return fallback
   try {
-    return normalizeListenerHost(stored)
+    // 顺带做 Windows 迁移：历史版本存下的 `0.0.0.0` 提升为 `::` 并写回，
+    // 否则升级后仍然是纯 IPv4 监听（issue #1）。
+    const resolved = resolveListenerHost(stored)
+    if (resolved !== stored) database.setSetting('listener_host', resolved)
+    return resolved
   } catch {
     database.setSetting('listener_host', fallback)
     return fallback

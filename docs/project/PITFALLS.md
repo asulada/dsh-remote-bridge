@@ -1688,3 +1688,199 @@ CRLF（`core.autocrlf=true` 的机器、GitHub 的 windows runner）。真实分
 > 🧪 待验证：替换来源是否就是 `host-fingerprint-remover` 插件 —— 在用户家目录、`.host` profile 与仓内
 > `node_modules` 都没找到该包，`HOST_HOME` 在子进程里读出为空，故尚未坐实。确认后把根因改成具体插件名，
 > 并写清它替换的是「模型可见文本」还是「路径解析本身」：后者会让相对路径也失真。
+---
+
+### Windows 绑 0.0.0.0 不是双栈
+
+**症状**：Windows 机器上有公网 IPv6，接入面板却只列 IPv4；手动把设置的
+`listener_host` 改成 `::` 重启后才出现。另一个方向：以为绑了 `::` 就双栈，实际
+Linux 上 `net.ipv6.bindv6only=1` 时 IPv4 连不上。
+
+**根因**：`0.0.0.0` 是 IPv4 地址，绑它就是**纯 IPv4** socket。Linux 的
+`net.ipv6.bindv6only` 默认为 0，`::` 会自动接受 IPv4；Windows 要双栈必须绑 `::`
+且 `IPV6_V6ONLY = 0`。面板的 `allowsAddress` 按监听地址族过滤候选 —— 绑 IPv4 就
+正确地只给 IPv4，于是 IPv6 永远「不存在」（AtomGit issue #1）。
+
+**现在怎么办**：默认值走 `defaultRemoteHost()`（`win32 ? '::' : '0.0.0.0'`），
+绑定走 `listenOptionsFor()`（`::` 显式 `ipv6Only: false`），历史值走
+`resolveListenerHost()` 迁移（Windows 的 `0.0.0.0` → `::`）。**别在 Windows 上把
+`0.0.0.0` 当双栈**。
+
+**还有一个反向坑**：Windows 上把**回环**监听也换成 `::1` 会把本机访问全断掉 ——
+`::1` 与 `127.0.0.1` 在 Windows 是两套独立的栈。所以 `loopbackFor()` 在 Windows 上
+固定 `127.0.0.1`，只有**远程启用**时才按配置绑 `::`（双栈，IPv4 照样能连）。
+
+**回归锚**：`tests/listener-config.spec.ts` › platform-aware listener host。
+
+---
+
+### cloudflared 归档名只按 linux 拼
+
+**症状**：Windows / macOS 上 `/tunnel` 永远 502 `TUNNEL_DOWNLOAD_FAILED`，原因是
+`cloudflared 尚不支持 win32 平台`。
+
+**根因**：`archSuffix()` 早先只认 linux，`ensureCloudflared()` 又只查
+`<dataDir>/cloudflared` 就下载。用户机器上其实已经有
+`~/.dsh/cloudflared-bin/2026.9.3-win32-x64.exe`（DSH 生态下的），插件看不到，于是
+每次都走那条必抛错的下载路径。另外 Windows 的可执行文件名必须带 `.exe`
+（`spawn` 不会自动补）。
+
+**现在怎么办**：三平台归档名 —— linux 裸二进制、win32 `windows-amd64.exe` /
+`windows-386.exe`、darwin `darwin-amd64.tgz` / `darwin-arm64.tgz`（2024.11.1
+**没有** `windows-arm64.exe`）。`ensureCloudflared()` 先查 `<dataDir>` →
+`<dataDir>/../cloudflared-bin` 与 `~/.dsh/cloudflared-bin`（mgw 命名
+`<version>-<platform>-<arch>[.exe]`）→ `PATH`，都没有才下载；darwin `.tgz` 用系统
+`tar` 解包。**别假设官方 Windows 资产是 zip，也别假设 spawn 会自动补 `.exe`**。
+
+**回归锚**：`tests/cloudflared.spec.ts` › archSuffix / cloudflaredBinaryName /
+writeFromTgz / ensureCloudflared reuse。
+
+---
+
+### 隧道候选不能靠 kind 认
+
+**症状**：`/tunnel lan` 回执里还带着 `https://xxx.trycloudflare.com`，或者「只留外网」的
+口径把隧道地址当成本机公网地址发出去。
+
+**根因**：隧道的 `baseUrl` 是**域名**（`trycloudflare.com`），`classifyHost()` 只认 IP，
+于是它被标成 `UNKNOWN`。任何「按 `kind === 'WAN'` 挑隧道」或「按 `kind === 'LAN'` 排除隧道」
+的写法都会静默错位 —— 空表时还会退化成一行只有 `#配对码` 的残码。
+
+**现在怎么办**：认隧道只比归一化后的 baseUrl（`normalizeBaseUrl(entry.baseUrl) ===
+normalizeBaseUrl(tunnelUrl)`，前缀 `/api/v1` 与尾斜杠都会剥掉），统一收在
+`filterCandidatesByScope()` 里，命令 / 工具 / 宿主入口三条路都调它。范围筛完为空要**抛可读
+错误**，不要回残码（用户复制过去只会一直连不上）。
+
+**回归锚**：`tests/config-text.spec.ts` › filterCandidatesByScope（/tunnel 的地址范围，issue #2）。
+
+---
+
+### tunnel 候选表必须带实际端口
+
+**症状**：用户把监听端口从 3090 改成别的之后，`/tunnel` 回的码里每条地址都是死的 ——
+App 里看得到候选、连哪条都超时。
+
+**根因**：`composeCandidates()` 的 `port` 默认 `DEFAULT_PORT`（3090）。`buildConfigText()`
+（面板「生成配置文本」）早就传了实际端口，`openTunnelForCommand()` 却只传了 `listenerHost`，
+于是 IM 那条路一直按 3090 拼。
+
+**现在怎么办**：`/tunnel` 的候选表用 `options.remote.status().port`（非正整数才回落
+`DEFAULT_PORT`），与配置文本同口径。
+
+**回归锚**：`tests/tunnel-create-config.spec.ts` › `/tunnel 的地址范围参数（issue #2）`
+（用例里的 `remote` 使用随机端口，写死 3090 会立刻红）。
+
+---
+
+### 配对码别用 toString 拼位数
+
+**症状**：配对码偶尔只有 9 位（`4829-13067`），仍然能被兑换，看不出异常。
+
+**根因**：`randomInt(0, 10^10).toString()` 在数字小于 10^9 时**丢掉前导零**；用
+`padStart(10, '0')` 之前，码空间就从 10^10 掉到 9×10^9，形状上也仍像一枚正常码，测试里
+`/^[0-9]{5}-[0-9]{5}$/` 一类的宽松写法照样通过。
+
+**现在怎么办**：生成走 `createPairingCode()`：`randomInt(...).toString().padStart(10, '0')`
+再插连字符；用 `randomInt` 而不是 `randomBytes % 10`（后者对 256 取模有偏）。改位数/放宽限流时
+记得同步 `docs/project/SECURITY.md` 的熵推导 —— 位数与限流是同一条安全断言的两半。
+
+**回归锚**：`tests/database-auth.spec.ts` › `keeps leading zeros so the space stays 10^10`
+（200 枚里必须出现 0 开头的码）。
+
+---
+
+### 删一张设置卡要连清四处
+
+**症状**：删掉 `src/client/cards/trash.tsx` 之后，`pnpm check` 或开发时页面报错各不相同 ——
+`docs:check` 说 STRUCTURE 锚点里的文件不存在、`tsc` 说 `'trash'` 不是 `AdminTab`、
+页面渲染出一行 `trashTabDesc` 字面量、i18n 测试说键不存在。
+
+**根因**：一张卡在四个地方各有一份登记：`src/client/workspace.tsx` 的 `ADMIN_TABS` /
+`TAB_DESC_KEYS` / 渲染处、`src/client/cards/context.ts` 的 `CardTab`、
+`src/client/cards/shell.tsx` 的 `tabIcon` 与描述表、`src/client/i18n.tsx` 的文案键，
+外加 `docs/project/STRUCTURE.md` 的机检锚点。漏一处就是上面四种报错里的一种。
+
+**现在怎么办**：按 `grep -rn "<tab>" src/client docs/project/STRUCTURE.md` 的顺序清，
+先删用到的文案键再删 i18n 条目（`MessageKey = keyof typeof zh` 会把漏网的地方变成类型错误），
+最后 `docs:check` 确认锚点同步。
+
+**回归锚**：`pnpm check` 的 typecheck + docs:check 两道门。
+
+### dsh-Go 面板的写操作只走既有那条实现
+
+**症状**：在 dsh-Go 原生面板加写操作时，很容易写成「回调里直接 `remote.enable()`」或者「在面板里自己拼
+一份状态变更」—— 前者越过了 `/manage/*` 那套判断，后者会和 `/remote`、WebUI 各写一套、迟迟对不上。
+
+**根因（修正过一次结论）**：2026-11-28 之前本仓的判断是「`/dsh-go/v1/invoke` 没有回环判据，所以面板一律不能写」。
+核对桥接源码后这条不成立：native 路由在进 handler 之前过的是 `Connection` 守卫（`dsh-go-bridge/lib/index.js`
+头注释：与 `/api` 同一套 Host/Origin 栅栏 + 浏览器 cookie）。能加载这一屏的客户端，本来就是已经能在这个内核里
+发命令的那一个 —— 面板写操作不是新增的一道门。**但**「能写」不等于「随便怎么写」。
+
+**现在怎么办**：面板要改状态就调既有的命令实现（`openRemoteForCommand(options, scope, 'dsh-go-panel')`），
+权限固定 `DEFAULT_DEVICE_SCOPES`、根目录用内置根、审计带 `via` 好区分入口；破坏性写（关远程、撤设备、改权限）
+仍然只留 WebUI 与 `/remote off`。另外桥接的 handler 预算是 3 秒（`lib/native/limits.js` 的 `handlerTimeoutMs`），
+等监听这类慢活儿要在预算内先回话、后台跑完再把结果推给订阅者。
+
+**回归锚**：`tests/dsh-go-panel.spec.ts` › `enable 在没有会话时由面板自己开（走 openRemote，与 /remote 同一份实现，issue #7）`
+与 `开得慢就先把「正在开」回给 App，别撞 3 秒预算（issue #7）`；`tests/remote-command.spec.ts` › `via 参数进审计`。
+
+### 面板放图要先声明 dshGo.assets
+
+**症状**：面板里加了 `{type:'image', src:'asset:app-qr-chat-github.png'}`，本地视图断言全过，装到 App 里却是一块空白（或裂图）。
+
+**根因**：`asset:` 前缀由 App 通过 `GET /dsh-go/v1/assets/<pkg>/<path>` 取，路由只在清单声明了
+`dshGo.assets` 时才挂；路径是**相对该目录**的，文件还必须随包发布（`package.json` 的 `files` 得含进去）。
+
+**现在怎么办**：清单加 `"assets": "./assets"`，图放 `assets/` 下，测试里 `readFileSync` 一次确认文件非空
+（`QR_ASSETS` 与清单断言同处）；不要把图塞成 64 KiB 的 data URL —— 协议有上限且每次 invoke 都会重发。
+
+**回归锚**：`tests/dsh-go-panel.spec.ts` › `声明 assets 目录（面板里的二维码靠它取图）`。
+
+### 协议里的 row 不保证横排
+
+**症状**：面板里把一个 `row` 塞了两张二维码，在 360dp 的手机上并排，换 320dp 的小屏却堆成一列，
+一屏放不下。
+
+**根因**：v1 的 `row` 先按「每个子节点的最小可用宽」算一行放几个；`image` 的最小宽是 160dp，
+320dp 的可用宽 `(320+8)/(160+8)` 向下取整只有 1，于是换行。`image` 本身没有宽高参数，只有 `aspect`，
+宽度完全由所在格子决定。
+
+**现在怎么办**：要并排就显式给宽度规则 —— 根节点声明 `v: 2`，那一行写
+`style: {columns:'equal', gap:'S', align:'center'}`；v2 的 row 按 `flex` 权重平分，最小内容宽是 136dp，
+320dp 屏上两列仍成立。顺带：`caption` 放短标签，别放整串 URL（窄屏会折行）。
+
+**回归锚**：`tests/dsh-go-panel.spec.ts` › `二维码在面板最底部、两张并排（v2 row + columns equal）`。
+
+### command 效果在非会话入口不执行
+
+**症状**：dsh-Go 面板里的按钮回的是 `command` 效果，用户在「全部功能」页点它，只弹一句
+「先打开一个对话」，即使 App 里已经有对话在跑；不跳转，也不新建会话。
+
+**根因**：App 的 `_runEffect` 取 `sessionId = scope.sessionId ?? composer?.sessionId`
+（`app/lib/ui/plugins/native/native_taps.dart`），为空就 `_toast(plugslotsNeedsChat)` 后 return。
+面板从 `features` 入口打开时请求 scope 里没有 `sessionId`（只有对话内的 `session.tab` 入口带），
+「有没有对话」和「这一屏绑没绑会话」是两件事。
+
+**现在怎么办**（issue #7 起）：面板不再回 `command` 效果 —— 非会话入口直接调宿主侧
+`openRemote('all')`，写完把配对码按 `data.pairingCode` 绑定推上屏。依据：`/dsh-go/v1/*` 过的是
+`Connection` 守卫（与 `/api` 同一套凭据），能加载面板的人本来就能发命令；面板仍不做破坏性写。
+别指望 App 替你开会话（它不会，也改不了）。
+
+**回归锚**：`tests/dsh-go-panel.spec.ts` › `enable 在对话里打开时…` 与
+`enable 在没有会话时直接执行…（issue #7）`。
+
+### 内置根的登记只在 apply 期间读得到注册表
+
+**症状**：`/remote` 报「还没有授权根目录」，但数据库 `roots` 表里明明有根（或者明明建过工作区）。
+
+**根因**：两件事叠在一起 —— ①`registerBuiltinWorkspaceRoot` 读 `ctx.workspaceRegistry`，而 cordis
+的注入属性**只在 apply 期间可读**，过了 apply 再读就是空；②它只在启动时跑一次，启动那一刻没有
+工作区（或首个工作区路径还不存在）就静默什么都不做，进程不重启永远补不上。于是「有工作区、没根目录」
+的进程会一直卡在这条错误上，而错误文案还让人以为是「忘了加根」。
+
+**现在怎么办**：apply 期间把工作区路径抄成快照（`workspaceRootCandidates`），`/remote` 发现库里
+一条根都没有时用 `RouterOptions.ensureWorkspaceRoot()` 按快照再登记一次；补不出来也**照常发码**
+（空根配对只是手机看不到文件），并在回执里说清楚。别在 apply 之后再去读 `ctx.workspaceRegistry`。
+
+**回归锚**：`tests/remote-command.spec.ts` › `库里一条根都没有时：现场补登记一次工作区根，再用它发码`
+与 `补登记也补不出来时照发码，回执里提醒还没有授权根目录`。

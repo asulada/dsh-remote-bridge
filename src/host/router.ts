@@ -6,11 +6,13 @@ import { type AuthService, requestAddress } from './auth.ts'
 import { createBffRest, type BffRest } from './bff-rest.ts'
 import { type DshChatAdapter } from './chat-adapter.ts'
 import { type CloudflaredTunnelManager } from './cloudflared.ts'
+import { DEFAULT_CANDIDATE_SCOPE, type CandidateScope } from './config-text.ts'
 import { type WorkspaceDatabase } from './database.ts'
 import { ApiError, asApiError } from './errors.ts'
 import { type FileService } from './file-service.ts'
 import { type HostServiceReport } from './host-service-probe.ts'
 import { JobAdapter } from './job-adapter.ts'
+import { closeRemoteForCommand, openRemoteForCommand, type RemoteCommandResult } from './remote-command.ts'
 import { openTunnelForCommand } from './routes/cloudflare.ts'
 import { imageFallbackDir } from './routes/files.ts'
 import { API_ROUTE_BLOCKS, MANAGE_ROUTE_BLOCKS } from './routes/registry.ts'
@@ -27,6 +29,11 @@ export interface RemoteOperationView {
   message?: string
   pairingCode?: string
   pairingExpiresAt?: number
+  /**
+   * 这枚配对码对应的候选地址（issue #3）：面板要在码下面直接显示「地址 + 码」，
+   * 而不是让用户再去「生成配置文本」里找一遍 —— 两处口径可能对不上。
+   */
+  pairingUrls?: string[]
 }
 
 export interface RemoteControl {
@@ -43,7 +50,7 @@ export interface RemoteControl {
     tunnelPort?: number
     operation?: RemoteOperationView
   }
-  enable(rootIds: string[], scopes: DeviceScope[]): RemoteOperationView
+  enable(rootIds: string[], scopes: DeviceScope[], candidateScope?: CandidateScope): RemoteOperationView
   disable(): RemoteOperationView
   configure(host: string, port: number): RemoteOperationView
 }
@@ -64,6 +71,14 @@ export interface RouterOptions {
    */
   cloudflaredBinDir?: string
   maxUploadBytes: number
+  /**
+   * 现场补登记 DSH 工作区根（issue #8）。
+   *
+   * `/remote` 与 dsh-Go 面板在「库里一条根都没有」时调它再读一次：插件启动时那次登记
+   * 可能因为当时还没有工作区而什么都没做，进程不重启就永远补不上，用户就被卡在
+   * 「还没有授权根目录」上。可选 —— 不注入就退化成原来的行为（空根照发码）。
+   */
+  ensureWorkspaceRoot?(): Promise<void>
   /**
    * 解析不出会话工作目录时的图片兜底目录（设置面板里只读展示）。
    *
@@ -281,8 +296,26 @@ export class ApiRouter {
     throw new ApiError(404, 'ROUTE_NOT_FOUND', 'The requested management route does not exist.')
   }
 
-  async openTunnelForCommand(): Promise<{ urls: string[]; pairingCode: string; expiresAt: number }> {
-    return openTunnelForCommand(this.options)
+  async openTunnelForCommand(
+    scope: CandidateScope = DEFAULT_CANDIDATE_SCOPE,
+  ): Promise<{ urls: string[]; pairingCode: string; expiresAt: number }> {
+    return openTunnelForCommand(this.options, scope)
+  }
+
+  /**
+   * `/remote` 命令与 `open_remote_access` 工具的宿主侧入口（issue #4）：
+   * 开启远程访问（必要时）并签发配对码 —— 不开 WebUI 也能拿到第一步。
+   */
+  async openRemoteForCommand(
+    scope: CandidateScope = 'all',
+    via?: string,
+  ): Promise<RemoteCommandResult> {
+    return openRemoteForCommand(this.options, scope, via)
+  }
+
+  /** `/remote off`：关闭远程访问（回到回环）。 */
+  async closeRemoteForCommand(): Promise<RemoteCommandResult> {
+    return closeRemoteForCommand(this.options)
   }
 }
 

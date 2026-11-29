@@ -17,13 +17,13 @@
 
 <p align="center">
   <a href="./README.en.md">English</a> ·
-  <img alt="Version" src="https://img.shields.io/badge/version-v2.17.6-asulada.1-087f8c">
+  <img alt="Version" src="https://img.shields.io/badge/version-v2.19.1-asulada.1-087f8c">
   <img alt="DSH plugin" src="https://img.shields.io/badge/DeepSeek_Harness-plugin-1f2328">
   <img alt="Platforms" src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-586069">
   <img alt="License" src="https://img.shields.io/badge/license-AGPL--3.0-2da44e">
 </p>
 
-`dsh-remote-bridge` 是 DeepSeek Harness（DSH）的远程访问桥接插件：它把 DSH 内核的私有 remote 协议翻译成**两个设备协议面**——`/ws/mobile` 的双向帧（新能力只在这里落，v2.8 起）与版本化 REST `/api/v1`（老协议：已冻结、只减不增、逐步下线），让 dsh-Chat（[GitHub](https://github.com/westanke/dsh-Chat) · [Gitee](https://gitee.com/westanke/dsh-Chat)）等受信任客户端在离开电脑后仍能使用同一套聊天、工作区与文件能力；桌面端在你的 DSH 设置里提供一个「手机设置」，内联折叠卡片：主列表五张（远程访问 / 外网隧道 / 设备 / 回收站 / App 下载），另有默认收起的「高级设置」组收纳根目录、识图与插件三项，每张卡片各自折叠、可多张同时展开。
+`dsh-remote-bridge` 是 DeepSeek Harness（DSH）的远程访问桥接插件：它把 DSH 内核的私有 remote 协议翻译成**两个设备协议面**——`/ws/mobile` 的双向帧（新能力只在这里落，v2.8 起）与版本化 REST `/api/v1`（老协议：已冻结、只减不增、逐步下线），让 dsh-Chat（[GitHub](https://github.com/westanke/dsh-Chat) · [Gitee](https://gitee.com/westanke/dsh-Chat)）等受信任客户端在离开电脑后仍能使用同一套聊天、工作区与文件能力；桌面端在你的 DSH 设置里提供一个「手机设置」，内联折叠卡片：主列表四张（远程访问 / 外网隧道 / 设备 / App 下载），另有默认收起的「高级设置」组收纳根目录、识图与插件三项，每张卡片各自折叠、可多张同时展开。
 
 **它适合谁**：把 DSH 当主力工具、但不想被「必须坐在电脑前」绑住的人。远程访问**默认关闭**，未启用时只监听回环地址——装完不会自动把机器暴露到局域网。
 
@@ -133,15 +133,14 @@ dsh plugin --profile web add ./dsh-remote-bridge-v2.14.0.tgz
 
 ### 桌面端设置面板
 
-入口在 DSH 设置里，标题为「手机设置」。设置区**内联渲染**，不另开弹窗；主列表五张折叠卡片平铺，可多张同时展开，默认展开「远程访问」；授权根目录、识图与插件这三项收在「高级设置」组里（根目录排第一，因为没它就没有可授权的落点），点开照旧能改：
+入口在 DSH 设置里，标题为「手机设置」。设置区**内联渲染**，不另开弹窗；主列表四张折叠卡片平铺，可多张同时展开，默认展开「远程访问」；授权根目录、识图与插件这三项收在「高级设置」组里（根目录排第一，因为没它就没有可授权的落点），点开照旧能改：
 
 | 分区 | 用途 |
 | --- | --- |
 | 根目录 | 添加、移除授权目录并设置显示名称；DSH 当前的工作区会作为**默认根**自动登记（不可删除，但可正常访问） |
-| 远程访问 | 设置绑定 IP / 端口，启用远程访问并创建配对码 |
+| 远程访问 | 设置绑定 IP / 端口，选地址范围（局域网 / 外网+虚拟网 / 隧道+IPv6 / 全部），启用远程访问并创建配对码；码下面直接列出这批地址 |
 | 设备 | 查看设备权限与根目录授权，随时撤销 |
 | 识图 | 设置图片交接目录（识图路径），并只读展示出厂默认 `.dsh-images` 与兜底目录 |
-| 回收站 | 查看与恢复被删除的条目（只列出来自手机 App 的删除记录） |
 | 插件 | 查看本 profile 装了哪些插件、启用或停用、检查更新，并能跳转到内核的插件列表 |
 | App 下载 | 扫码下载 dsh-Chat，二维码指向两个站点的 Releases 列表页 |
 
@@ -210,22 +209,36 @@ dsh plugin --profile web add ./dsh-remote-bridge-v2.14.0.tgz
 **① 桌面 WebUI 的命令栏（立即可用）**
 
 ```
-/tunnel
+/tunnel [lan|wan|tun|all]
 ```
 
 回的是这样一段：
 
 ```
-https://<random>.trycloudflare.com,http://<LAN-IP>:3090,http://<virtual-IP>:3090#AB3DE7JK
+https://<random>.trycloudflare.com,http://<LAN-IP>:3090,http://<virtual-IP>:3090#48291-30675
 （一行粘进 App 的导入框即可：它会拆成多条候选地址 + 配对码，连哪条自己探；10 分钟内有效、只能用一次）
 ```
 
 > 这行短码的左半是**候选列表**，不是单个地址：隧道在前，后面接着本机探测到的
 > 局域网与虚拟网地址。会探活的客户端在家里自动走局域网、出门落到隧道，一份码两边都能用；
-> 只认第一个地址的老客户端拿到的仍是隧道（在家在外都通）。右半是 8 位一次性配对码。
+> 只认第一个地址的老客户端拿到的仍是隧道（在家在外都通）。右半是 10 位纯数字的一次性配对码（如 `48291-30675`）。
 >
 > 2.17.0 起不再回 `DSH1:` 长文本：400+ 字符的单行凭据经微信 / 邮件转发**会掉字符**，
 > 令牌因此对不上库，手机只报「令牌已失效」而看不出是被转发改坏的（issue #28）。
+
+末尾那个方括号是**可选**的地址范围，不写等于 `all`（与 2.17.x 完全一样）：
+
+| 参数 | 回哪些地址 | 会开隧道吗 |
+| --- | --- | --- |
+| `lan` | 局域网地址（`192.168.*`、`10.*`、`172.16–31.*`、IPv6 ULA 与本机名） | 不会 |
+| `wan` | 外网 IPv4 + 虚拟网（Tailscale/WireGuard 的 `100.64/10`）+ 所有 IPv6 | 不会 |
+| `tun` | 隧道地址（排第一）+ 所有 IPv6 | 会 |
+| `all` | 隧道 + 本机全部地址（默认） | 会 |
+
+`lan` / `wan` 故意不启动 cloudflared：在家里走公网隧道只会更慢，而且**cloudflared 装不上的机器
+（比如 Windows 上下载不下来）照样能取到一份家用码**。`tun` 是「出门在外、但希望能走 IPv6 直连」，
+隧道只作兜底。范围筛完一条地址都不剩时回一句可读的「这台机器此刻没有这一类地址」，
+不会回一行只有配对码的残码。
 
 **② IM 聊天窗口里用一句话（配合智能体）**
 
@@ -242,13 +255,47 @@ https://<random>.trycloudflare.com,http://<LAN-IP>:3090,http://<virtual-IP>:3090
 （2.17.0 起不再预建设备：配对码兑换的那一刻设备才落库，池子里不会堆僵尸设备。）
 
 能力边界刻意压得很小：**只能开，不能停、不能改配置、不读任何文件**。
-带参数一律拒绝，不提供 `/tunnel stop` 这类第二入口。就算口令泄露，损失上限也只是
+参数只接受一个地址范围（`lan` / `wan` / `tun` / `all`），它只决定回哪几条地址 ——
+`/tunnel stop` 这类动词仍是用法错误，不提供第二入口。就算口令泄露，损失上限也只是
 「隧道被人开了一下」—— 隧道本身不授予任何数据面权限（读文件、发消息仍要设备令牌）。
 
 > ⚠️ **必要前提：IM 机器人必须是白名单模式，且白名单里只有你自己。**
 > 这条通道的身份校验**不在本插件里**，而在 IM 插件自己的访问策略（`canExecuteCommands` +
 > allowlist）。如果机器人设成「允许所有用户私聊执行命令」，那等于把开机按钮放到公共群里 ——
 > 这是部署问题，代码替你兜不住。详见 [SECURITY.md](docs/project/SECURITY.md#im-命令tunnel的信任边界)。
+
+### 不开 WebUI 也能开远程访问：`/remote`
+
+上面那条是**开隧道**；如果你只是想让手机在家里连上（不需要公网入口），用 `/remote`：
+它开监听、签发一枚配对码，并把**地址和码**一起回给你 —— 不必先回到电脑上点 WebUI。
+
+```
+/remote [lan|wan|all|off]
+```
+
+| 参数 | 意思 |
+| --- | --- |
+| `lan` / `wan` | 只回这一类地址（不启隧道）；与 `/tunnel` 的同名参数一个口径 |
+| `all` | 全部本机地址（默认，与 2.17.x 行为一致） |
+| `off` | 关掉远程访问，回到只监听回环 |
+
+回执两行：
+
+```
+http://192.168.1.126:3090,http://100.64.250.1:3090#48291-30675
+（本范围：全部地址；远程访问已开启，监听 :::3090；10 分钟内有效、只能用一次；一行粘进 App 的导入框即可）
+客户端下载：dsh-Chat GitHub https://github.com/westanke/dsh-Chat/releases · Gitee https://gitee.com/westanke/dsh-Chat/releases
+```
+
+`tun` 不在这个命令里 —— 要公网隧道请用 `/tunnel`。`/remote` **不启动 cloudflared**：
+开一份家用码不该取决于 cloudflared 能不能下载（见 Windows 的 issue #1）。
+IM 里同理，可以让智能体调 `open_remote_access` 工具（参数 `{action, scope}`），
+它回的是同一份「地址 + 码」（凭据在第一块，方便原样转发）。
+
+**客户端没有二维码时放哪里**：不用二维码。上面那行短码本身就是导入凭据，
+粘进 App 的「导入」框即可；要下载客户端的话，dsh-Go 的「接入」面板里有**两张下载二维码**
+（GitHub / Gitee，即本仓 `assets/app-qr-chat-*.png`，与 WebUI「App 下载」卡同一份图），
+面板里还有一个「开启并取码」按钮 —— 它只是让 dsh-Go 在当前对话里替你执行 `/remote`。
 
 ## 远程访问与安全
 
@@ -270,7 +317,7 @@ https://<random>.trycloudflare.com,http://<LAN-IP>:3090,http://<virtual-IP>:3090
   还必须同时提供新的 API key —— 因为内核会带着那把 key 去请求这个地址，这是凭据边界，
   不只是 SSRF。
 
-只有来自回环地址的管理界面可以添加根目录、调整设备权限、生成配对码、修改监听设置和永久清理回收站。
+只有来自回环地址的管理界面可以添加根目录、调整设备权限、生成配对码、修改监听设置和永久清理回收站；桌面设置面板不再提供回收站入口（手机 App 与 REST 文件接口照旧）。
 
 ### 自建 LLM（ollama / LM Studio）
 
@@ -486,12 +533,12 @@ v2.5.0 在 DSH **0.2.1-rc.2** 上完成真机验证：14/14 宿主服务全部�
 CI 覆盖 Windows、Ubuntu 和 macOS **各两档内核**（`0.2.2-rc.1` 与 `0.2.2-rc.4`），
 即 `engines.dsh` 声明区间的下界与上界附近各测一次（issue #26 阶段 0.1）。
 
-**当前 HEAD（v2.17.6-asulada.1）的测试集**：98 个测试文件 / **1114 个用例**（`npx vitest list` 统计）。未发布改动包括待处理提问清单 `questions` 帧、帧超限失败体验（`/ws/mobile` 超限先回 `FRAME_TOO_LARGE` error 帧，再以 `1009` 关闭并在 close reason 带 `limitBytes`），以及后台任务拉取帧；默认单帧上限保持 1 MiB 不变。合并前的 `pnpm check` 是完整门禁。
+**当前 HEAD（v2.19.1-asulada.1）的测试集**：99 个测试文件 / **1228 个用例**（`npx vitest list` 统计）。v2.19.0 修手机接入面板的三处体验（二维码挪到最后并排缩小、非会话入口「开启并取码」直接执行、`/remote` 空根不再拦路），v2.18.0 那条线上的 Windows 双栈、cloudflared 三平台、两处地址范围都在（明细见 `docs/project/CHANGELOG-DEV.md`）；默认单帧上限保持 1 MiB 不变。合并前的 `npm run check` 是完整门禁。
 
 **v2.16.0 的验证状态**：95 个测试文件 / **1073 个用例**全绿、`typecheck`/`docs:check`/构建通过。
 这一版把配置码升级成**有序候选列表**（`MOB-016`，issue IKX5K7）：一个 `DSH1:` 同时带隧道、LAN
 与虚拟网地址，隧道排第一（隧道在家在外都通，老客户端只读 `endpoints[0]` 也能用），
-「局域网优先」交给客户端探活排序（`dsh-companion`、`dsh-Chat` Flutter/Harmony 均已实现）。新增
+「局域网优先」交给客户端探活排序（`dsh-Chat` Flutter/Harmony 已实现；历史 `dsh-companion` 已停止更新）。新增
 `composeCandidates()`；`POST /manage/config/text` 支持 `includeTunnel: true`（**缺省关** —— 生成
 文本是只读动作，不许它偷偷拉起公网入口）；`open_tunnel_config` 的回执改成要求模型把 `DSH1:`
 那一行原样放到回复第一行（IKX5N7）。**真机**：dsh-Chat 已有会话里 `/tunnel` 直接回完整配置码；
@@ -598,7 +645,7 @@ DSH **0.2.1-rc.3** 隔离实例上**实跑验过**，不是静态推断：插件
 
 ## 项目信息
 
-- 当前版本：`v2.17.6-asulada.1`
+- 当前版本：`v2.19.1-asulada.1`
 - **v2.9.0 是团队成员（子会话）可读版**：手机端的团队面板此前只能看到成员与子会话的名字，点开读不到
   任何内容 —— 因为 `sessions.list` 会把 `origin === 'subagent'` 的行整批滤掉（桥自己的
   `dsh-0.2-bridge.ts:2327`，注释写明「暴露出来只会得到点开就崩的行」），子会话 id 打 `/messages`

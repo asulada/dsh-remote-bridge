@@ -3,6 +3,8 @@
 > 本文件是每次会话**必然读到**的那份约定。规矩写在这里，不靠记忆、不靠口头。
 > 与姊妹仓库 `dsh-companion` 的 `AGENTS.md` 同源同制度（2026-10-15 一起立），
 > 但按本项目（DSH 服务端插件 / TypeScript）的特色裁剪——**两边职责不同，不要照抄**。
+> **`dsh-companion` 已停止更新（2026-11-28）**：本文件中与它对照的条款只作历史参考，
+> 不再要求与它同步；当前唯一在更新的客户端是 `dsh-Chat`。
 >
 > **体积纪律**：本文件只写**命令、契约、触发词与一两行的铁律**；
 > 「说不清、要摆证据」的内容一律进 `docs/project/`（坑位 → `PITFALLS.md`，
@@ -37,11 +39,11 @@
   默认收起的「高级设置」组 3 张，见 `docs/project/STRUCTURE.md` 的 `client/cards/` 一节）。
 - **上游**：`Hakunm/dsh-workspace` v1.0.0（AGPL-3.0），本仓库是它的延续与改名
   （`dsh-workspace` → `dsh-remote-bridge`）。
-- **与谁配**：Android 客户端 `dsh-companion`（**要求 bridge ≥ 2.3.7** —— 与 README 双站的安装要求
-  一致，姊妹仓 `AGENTS.md` §1 已同步）。客户端会解析 `connection.ready` 的能力位做**运行时**探测
+- **与谁配**：当前唯一在更新的客户端是 `dsh-Chat`。历史 Android 客户端 `dsh-companion`
+  （**已停止更新**）曾要求 bridge ≥ 2.3.7；客户端会解析 `connection.ready` 的能力位做**运行时**探测
   （见 `src/host/capabilities.ts`），因此「最低版本」是**安装门槛**，不是功能判据。
 - **并列收录**：`dsh-Chat`（双客户端仓：Flutter `app/` + HarmonyOS ArkTS `harmony/`；协议基线
-  bridge ≥ 2.10.0、子协议 `dsh-mobile-v1`）。它与 `dsh-companion` 连同一个桥，下载入口在「App 下载」卡。
+  bridge ≥ 2.10.0、子协议 `dsh-mobile-v1`）。它与历史客户端 `dsh-companion`（已停止更新）连同一个桥，下载入口在「App 下载」卡。
 - **不做什么**：不跑内核、不做移动端 UI 适配。
   WebUI 的移动端适配是 `dsh-web-mobile` 那条线，**与本项目的「手机设置」面板不是一回事**——
   我们的面板是给原生客户端配套的**桌面端设置入口**，不与它竞争。
@@ -175,7 +177,7 @@ docs/api/            ← OpenAPI + AsyncAPI（wire schema 的权威）
 
 - 每条含：位置、为什么是债、清账阶段。
 - **只许收紧**：债务消失，同一提交里删条目（自证非空转）。
-- 当前行数预算：**600 行/文件**（TS 单文件心智负担低于 Kotlin，故比 companion 的 800 更紧）。
+- 当前行数预算：**600 行/文件**（TS 单文件心智负担低于 Kotlin，故比历史 companion 的 800 更紧；该仓已停止更新）。
   基线在册（**以 `docs/project/TECH-DEBT.md` 为准，这里只给大致量级**）：
   `dsh-0.2-bridge.ts` ≈1 790、`router.ts` ≈1 250、`chat-adapter.ts` ≈1 370。
   > 不要把精确数字抄进本文件：2026-10-17 就发生过「AGENTS 与 TECH-DEBT 各自记着半年前的
@@ -241,9 +243,9 @@ docs/api/            ← OpenAPI + AsyncAPI（wire schema 的权威）
 4. `docs/project/CHANGELOG-DEV.md` 的「未发布」段写一句「REST `X` 已弃用，改用帧 `Y`」。
 
 **移除一条 REST**：只许在大版本（≥ 3.0.0），且三条前置缺一不可 —— `ROADMAP.md` 已公告至少一个
-minor、`openapi.yaml` 里 `deprecated` 已存在至少一个 minor、两个客户端仓（`dsh-companion` /
-`dsh-Chat`）确认不再调用。**「发了公告」不等于「没人用」**：动手前 grep 姊妹仓的
-`DshClientBff.kt` / `MobileWsTransport.kt`，再跑一遍 `pnpm test`。
+minor、`openapi.yaml` 里 `deprecated` 已存在至少一个 minor、`dsh-Chat` 确认不再调用。历史客户端
+`dsh-companion` 已停止更新，它的旧安装不再作为移除阻塞。**「发了公告」不等于「没人用」**：动手前在
+`dsh-Chat` 侧 grep 确认，再跑一遍 `pnpm test`。
 
 **新增一帧**：§3.1 的五处同步 + 能力位（`src/host/capabilities.ts`）+ AsyncAPI 的
 `MobileClientFrame.type.enum`（`docs:check` 的帧对账会红）+ `INTERFACES.md` §3.5。
@@ -338,6 +340,10 @@ minor、`openapi.yaml` 里 `deprecated` 已存在至少一个 minor、两个客�
 - `wss 端点必须归一成 https`
 - `国内下载 cloudflared 必须择源`
 - `Quick 隧道地址漂移后不会自动更新`
+- `dsh-Go 面板的写操作只走既有那条实现`
+- `面板放图要先声明 dshGo.assets`
+- `配对码别用 toString 拼位数`
+- `删一张设置卡要连清四处`
 - `创建隧道无提示`
 - `CI 判活把 401 当没起来`
 - `CI 矩阵上的跨平台路径规范化假失败`
@@ -347,6 +353,10 @@ minor、`openapi.yaml` 里 `deprecated` 已存在至少一个 minor、两个客�
 - `IM 长文本掉字符：连接凭据不能走聊天窗口`
 - `隧道让回环判据失效`
 - `改 node_modules 里的插件产物不生效（pnpm 硬链接）`
+- `Windows 绑 0.0.0.0 不是双栈`
+- `cloudflared 归档名只按 linux 拼`
+- `隧道候选不能靠 kind 认`
+- `tunnel 候选表必须带实际端口`
 - `apply 尾部抛错会留下「半死桥」`
 - `产物校验值必须在打 tag 之前提交（否则 tag 里的哈希是上一版的）`
 - `发版脚本不推 tag（默认行为与注释相反）`
@@ -363,6 +373,9 @@ minor、`openapi.yaml` 里 `deprecated` 已存在至少一个 minor、两个客�
 - `端点缺席 ≠ 服务缺席`
 - `幂等表：键不带端点、失败也落表、窗口只靠清理器`
 - `压缩让 bufferedAmount 失效：背压判据不能建在压缩过的字节上`
+- `协议里的 row 不保证横排`
+- `command 效果在非会话入口不执行`
+- `内置根的登记只在 apply 期间读得到注册表`
 - `授权根是解析过的路径：拿外部路径去比，两边都要先 realpath`
 - `读源码做正则抽取的用例要先归一 CRLF`
 - `显示层换名：绝对路径会写出一个平行目录`
@@ -372,7 +385,7 @@ minor、`openapi.yaml` 里 `deprecated` 已存在至少一个 minor、两个客�
 
 ---
 
-## 7. 与 dsh-companion 宪法的差异（别互相抄）
+## 7. 与 dsh-companion 宪法的差异（历史对照；该仓已停止更新，别互相抄）
 
 | 项 | dsh-remote-bridge（本仓） | dsh-companion |
 |---|---|---|
@@ -391,7 +404,7 @@ minor、`openapi.yaml` 里 `deprecated` 已存在至少一个 minor、两个客�
 ## 8. 制度来源
 
 本文件借鉴的 `AGENTS.md` 制度设计（文档路由表、补丁四要素、债务台账只许收紧、坑位索引），
-与 `dsh-companion/AGENTS.md` 同批建立、按各自特色裁剪。
+与 `dsh-companion/AGENTS.md` 同批建立、按各自特色裁剪（该仓已停止更新，仅留作历史参照）。
 
 **本项目已有的好底子**（立宪时保留并显式化）：`pnpm check` 四道门、
 `docs:check` 含 ADR 索引校验、9 条 ADR、`RELEASE.md` 发版清单、`RETRO-question-card.md` 复盘，

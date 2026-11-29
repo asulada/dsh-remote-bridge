@@ -2,7 +2,7 @@
 
 ## 信任边界
 
-- 安装后 listener 默认只绑定回环地址。远程启用成功后才绑定管理员配置的数值 IPv4/IPv6 地址并生成配对码；默认远程目标为 `0.0.0.0:3090`。
+- 安装后 listener 默认只绑定回环地址（Windows 上回环固定 `127.0.0.1`；远程启用时才按配置绑 `::` 双栈，IPv4 仍可达）。远程启用成功后才绑定管理员配置的数值 IPv4/IPv6 地址并生成配对码；默认远程目标为 `0.0.0.0:3090`。
 - 绑定 IP 和端口只能由回环管理面修改。远程已启用时必须先关闭再修改；重绑定失败会恢复原监听地址，不提交错误配置。
 - 登记根、授权设备、撤销、切换监听和永久清理只接受回环 socket 与可信本机 Origin；`Origin: null` 被拒绝。内部文件调用还必须携带插件管理头。不信任 `X-Forwarded-For`，普通本机 API 请求不会自动提升为管理员。
 - **管理身份的判据不是「来源是回环」，而是四层同时成立**（2.5.1 起，见下节「管理面的信任边界」）。判据实现在 `src/host/auth.ts` 的 `adminRefusal`，`requireAdmin`（`/manage`）与 `principal({allowAdmin})`（`/api/v1`）**共用同一份**，两者对同一请求必须给出同一结论。
@@ -11,7 +11,46 @@
 - 审计不保存令牌、文件正文或聊天正文。
 - host 斜杠命令要求设备同时具备 `chat.write` 和会话所属 root grant；服务端只允许执行当前 DSH command registry 已列出的命令。审计保存命令名但不保存整行参数，避免 `/model` 等命令参数进入日志。
 - 未分类系统错误统一脱敏，不把绝对路径或底层数据库错误发给外部客户端。未知异常经 `asApiError`（`src/host/errors.ts`）归一为固定文案的 500 `INTERNAL_ERROR`；cloudflared 下载/解包错误在 `src/host/cloudflared.ts` 的 `sanitizeDownloadError` 先过一遍（完整 URL → 仅保留 host、绝对路径 → 仅保留 basename），`router.ts` 的 `TUNNEL_DOWNLOAD_FAILED` 出口再固定兜底文案并附结构化 `errorKey`，两层脱敏（2.5.2 / SEC-H7）。
+- cloudflared 二进制的查找范围是**固定三条**（`src/host/cloudflared.ts` 的 `findExistingCloudflared`）：`<dataDir>/cloudflared[.exe]` → DSH 生态缓存 `cloudflared-bin/`（`<dataDir>/../cloudflared-bin` 与 `~/.dsh/cloudflared-bin`，文件名必须匹配 `-<platform>-<arch>[.exe]` 后缀）→ `PATH` 上的 `cloudflared[.exe]`；只认普通文件（`isFile`），不接受目录、不做 `glob`、不从环境变量指到任意路径。**可证伪断言**：这三条任一路径命中时，`ensureCloudflared` **不发起任何网络请求、不查远程哈希**（复用即信任），回归 `tests/cloudflared.spec.ts` › `ensureCloudflared reuse`（三个用例：dataDir 已有 / 生态缓存 / `PATH`）。写清楚收益与代价：能改这三处的人本来就能在当前用户下直接执行任意命令，插件因此不多给一分权限；代价是本地那份二进制不再校验来源，发行方要保证的是「下载来的那份」走 TLS + 可选 `CLOUDFLARED_SHA256`（2.18.0 起的三平台下载）。
 - DSH 工作区列表必须同时通过设备 `chat.read` 和 root grant；响应使用 `workspaceId` 与根内相对路径，不返回 DSH 工作区绝对路径。Agent Preset 只暴露选择所需元数据，损坏详情等宿主内部诊断不进入外部响应。
+- **会话置顶的授权边界（2026-11-28 起，`session-pin-v1`）**：`session-pin` / `session-unpin` 在调用内核
+  `workspace/pinSession` / `workspace/unpinSession` 之前必须先过 `requireSession(principal, sessionId)`
+  —— 会话必须在本设备/principal 的可见集合（授权根 + 未归档）内。**可证伪断言**：
+  ① 传一个不在可见集合里的 `sessionId` 时，应答为 `error` 帧 `SESSION_NOT_FOUND`，且**内核调用次数不增加**
+  （不是「内核拒了所以也算安全」——桥自己必须先拒）；
+  ② `workspaces` 应答的 `pinnedSessionIds` 只来自注册表/`workspace/follow` baseline，不回显任何请求参数；
+  ③ 重复置顶/取消是 no-op，返回完整集合（幂等不改变授权结论）。
+  回归钉子：`tests/mobile-gateway-ws.spec.ts` › `pins and unpins a visible session over frames, idempotently`
+  （越权后 `kernelCalls` 仍为 4）与 `tests/chat-adapter.spec.ts` › `projects only authorized DSH workspaces and selectable Agent presets`
+  （`pinSession(principal, 'session-hidden')` 抛 `SESSION_NOT_FOUND` 且内核桩未被调用）。
+- **定时任务帧的授权边界（2026-11-28 起）**：`/ws/mobile` 的十种 `schedule-*` 帧按读写分档 ——
+  `schedule-catalog`/`schedule-list`/`schedule-history`/`schedule-view` 要 `chat.read`，
+  `schedule-create`/`schedule-edit`/`schedule-update`/`schedule-delete`/`schedule-run`/`schedule-delete-inactive`
+  要 `chat.write`。**可证伪断言**：① 缺对应 scope 时回 `error` 帧 `FORBIDDEN_SCOPE`
+  （`message` 形如 `schedule-create needs chat.write scope.`，带 `requestId`/`requestType`），
+  且**内核 `schedule` 调用次数不增加** —— 判据在 `src/host/ws-schedule.ts` 的 `handle()` 入口，
+  先于参数校验与 `schedule/unavailable`，否则单 scope 设备能靠错误码探出服务可用性；
+  ② 只有 `chat.read` 的设备 read 四帧成功、写四帧（create/edit/run/delete）全拒；
+  ③ 只有 `chat.write` 的设备 create 成功、catalog/history 拒；
+  ④ 只有 `files.*` 的设备 read/write 两类都拒。回归钉子：`tests/mobile-gateway-ws.spec.ts` ›
+  `lets a chat.read device read catalog/view but refuses every schedule write frame` /
+  `lets a chat.write device create but refuses the schedule read frames` /
+  `refuses both schedule read and write frames for a device without any chat scope`，
+  以及 `tests/ws-schedule-passthrough.spec.ts` 的既有透传用例（双 scope 正常路径）。
+- **文件写/回收站/工作区/子会话历史帧的授权边界（2026-11-28 起）**：`file-write`/`file-rename` 要
+  `files.write`，`file-delete`/`trash-restore` 要 `files.delete`，`trash-list` 要 `files.read`，
+  `workspace-update`/`workspace-delete` 要 `chat.write`，`subagent-history` 要 `chat.read`。**可证伪断言**：
+  ① 缺 scope 时回 `FORBIDDEN_SCOPE`（`message` 形如 `file-delete needs files.delete scope.`，带
+  `requestType`/`requestId`），且判据在进入任何路径解析或 `FileService`/`chat.*` 调用**之前**；
+  ② 写类四帧（write/rename/delete/restore）只接受根内**相对**路径，绝对路径/盘符/`..` 回
+  `PATH_INVALID`，未授权或不存在的 `rootId` 回 `ROOT_NOT_FOUND`，根外绝对路径回
+  `PATH_OUTSIDE_ROOTS`，符号链接逃逸回 `LINK_TRAVERSAL_FORBIDDEN`；
+  ③ `trash-list` 只返回设备授权根内的条目，`trash-restore` 对未授权根回 `ROOT_FORBIDDEN`
+  （与 REST `POST /trash/{id}/restore` 同一判据）；
+  ④ 以上错误帧的 `message` 都不含宿主绝对路径。回归钉子：`tests/ws-file-frames.spec.ts` ›
+  `needs files.write scope` / `needs files.delete for delete/restore and root isolation holds for
+  trash-list` / `needs chat.read scope` / `rejects absolute paths, "..", and a rootId outside the
+  device authorization` / `refuses to follow a symlink that leaves the root`。
 - WebSocket 使用 Upgrade Authorization 或 `bearer.<token>` 子协议，不接受会进入代理日志的 query token。每条事件重新读取设备状态，并同时检查实时 root grant 与 `files.read`/`chat.read` scope。连接级闸口（真值在 `src/host/server.ts`）：默认最多 32 条连接（可配置），**鉴权先于计数**——超额连接在通过鉴权后才于 Upgrade 阶段收到 HTTP 429（`Retry-After: 5`），未鉴权请求不消耗名额；单帧上限 1 MiB，超限 close(1009)；30 秒 ping 心跳，连续 2 个周期缺 pong 即 terminate；每连接发送队列 512 帧，背压溢出时优先丢可重建的 `chat.message.delta` 并补发 `connection.resyncRequired` 通知客户端改走 REST 补历史，状态帧也塞不进时 close(1013,'Backpressure')。
 - Provider 列表只返回凭据的 `configured/source/writable` 元数据，绝不读取或回传 API 密钥。供应商读取和修改分别要求 `settings.read`、`settings.write`；密钥只通过 DSH credential service 写入或清除，审计不记录正文。
 - 供应商 `baseURL`（三个写入口：创建、修改、`discover`）必须过地址策略：协议限 `http`/`https`，私网/回环/链路本地/CGNAT **默认拒绝**，且已有凭据的供应商换 host 必须同时给新 key。理由是内核会带着真实凭据去请求这个地址——实测能直接收到 `Bearer sk-…`（2.6.1 / SEC-H11）。放宽只走部署方配置 `allowPrivateProviderHosts`。详见下节「供应商 `baseURL` 的地址策略」。
@@ -133,6 +172,36 @@ path/query 可能带凭据）。`discover` 的 `baseURL` 是临时覆盖、不�
 在配对界面上手动勾选 —— 默认值与「能给它」是两件事。这与 `CHANGELOG-DEV.md` 里
 「`settings.write` 是用户显式要求才给的东西」那句声明对齐。
 
+### 配对码的熵与形状（issue #3 起）
+
+码从「10 位十六进制」改成「10 位纯数字」（`48291-30675`）。这是**有意的熵降级**，
+只在限流与有效期叠加下成立，三件事必须一起看：
+
+| 约束 | 值 | 实现在哪 |
+| --- | --- | --- |
+| 码空间 | 10^10（约 2^33.2） | `src/host/db/pairings.ts` 的 `createPairingCode` |
+| 有效期 | 10 分钟，一次有效 | `createPairing` 的 `ttlMs` 默认值 + `used_at` |
+| 兑换限流 | 每对端 10 次 / 10 分钟 | `AuthService.pairingAttemptsByPeer`（`local` / `tunnelled` 两桶） |
+
+隧道侧所有公网请求都经过 cloudflared，`remoteAddress` 恒为 `127.0.0.1`，因此**公网整体
+只有一个桶**：10 次 / 10 分钟。按上限估，一天 1440 次 × 10 分钟窗口，命中概率
+`1440 / 10^10` ≈ 1.4×10^-7，且还得正好落在这个码尚未被真主人兑换的那 10 分钟里。
+
+**为什么不再加长**：码是给人念的。位数一多，用户就回到「对着屏幕抄」的状态，而 `0/O`、
+`1/I` 这类形近字符正是原先十六进制码最容易出错的地方。若将来放宽限流（例如给每台设备
+独立桶或提高阈值），**必须同步把位数加回来** —— 这两者是同一条安全断言的两半。
+
+**空根配对（issue #8 起）**：库里一条授权根都没有时，`/remote` **照发码**（空根不再拦路），
+但这样的码只授出 0 条路径 —— 设备连上来能配对，**看不到任何文件**，直到有人在设置面板里加了根
+目录。可证伪断言：空根时 `enable()` 收到的 `rootIds` 是空数组、`RemoteCommandResult.rootCount === 0`、
+回执里带 `NO_ROOT_HINT`；有根时 `ensureWorkspaceRoot()` 一次都不调用（不重复 stat）。
+新增权限面为零：能加根的人本来就有管理面。
+
+**回归断言**：`tests/database-auth.spec.ts`（10 位数字形状、前导零不丢 ⇒ 空间真的是 10^10）、
+`tests/tunnel-create-config.spec.ts`（`/manage/pairings` 回码 + 地址，未知范围 400）、
+`tests/http-api.spec.ts`（兑换路径 + operation 带 `pairingUrls`）、
+`tests/remote-command.spec.ts`（空根照发码 + 补登记一次 + 已有根不重复登记）。
+
 ## 管理面的信任边界（2.5.1 起）
 
 管理面 `/manage/**` 与「回环管理员」身份（`X-Dsh-Workspace-Admin: 1`）的判据是**四层**，
@@ -188,7 +257,8 @@ path/query 可能带凭据）。`discover` 的 `baseURL` 是临时覆盖、不�
 
 `/tunnel` 是**宿主命令**（`ctx.commands.register`），`open_tunnel_config` 是**工具**
 （`ctx.tools.register`），两者实现同在 `src/host/im-command.ts`、共用同一个
-`ApiRouter.openTunnelForCommand()`。它们让用户把隧道拉起来并取回一行 `DSH1:` 配置文本。
+`ApiRouter.openTunnelForCommand(scope)`。它们让用户把隧道拉起来并取回一行
+`<url1>,<url2>,…#<pairingCode>` 短码（2.17.0 起不再回 `DSH1:` 长文本，issue #28）。
 存在的理由是它绕开了本插件的整个入站面：IM 机器人是**本机主动连出去**的长连接，
 所以「没有隧道」时这条路照样通。
 
@@ -199,19 +269,53 @@ IM 里发 `/tunnel` 只会当成普通消息交给智能体。所以命令服务
 
 它对管理面判据 **没有任何豁免**，也不新增任何 REST 端点：
 
-- 命令在插件进程内直接调用 `ApiRouter.openTunnelForCommand()`，走的是与
+- 命令在插件进程内直接调用 `ApiRouter.openTunnelForCommand(scope)`，走的是与
   `POST /manage/cloudflare/create` **同一套** `createTunnel()` 实现（审计标签为 `im-command`，
   便于和本机管理面的 `loopback-admin` 分开查）。因此它不需要、也不应该给 `/manage` 开口子。
 - 隧道**已在运行时**复用当前地址出配置文本，不再 `startQuick` —— 这一条同样不是提权：
   它签发的新设备令牌与面板上点一次「生成配置文本」完全等价（一样的 scope、一样要落审计）。
-- **能力边界**：只开不停、不接受参数、不读文件。刻意不提供 `/tunnel stop`：停机已经有面板
-  出口，再开一个远程入口只会把「关掉公网入口」变成一个可被滥用的动作。
+- **能力边界**：只开不停、只收一个地址范围参数（`lan` / `wan` / `tun` / `all`，issue #2）、不读文件。
+  范围参数**只裁剪候选地址**，不构成第二入口：`stop` / `open` 这类动词一律仍是用法错误。
+  `lan` / `wan` 分支连 cloudflared 都不启动（审计记 `cloudflare.pairing`），因此它们
+  **不新增任何入站面**——签出的配对码与面板「生成配对码」同 scope、同审计口径。
+  刻意不提供 `/tunnel stop`：停机已经有面板出口，再开一个远程入口只会把
+  「关掉公网入口」变成一个可被滥用的动作。
 
 > ⚠️ **本命令的身份校验不在本仓**。它依赖 `@xmanrui/dsh-im` 的访问策略
 > （`canExecuteCommands` / `defaultCanExecuteCommands` + allowlist）：非白名单发送者的消息
 > 在 IM 插件里就被拒，根本到不了命令处理函数。因此**部署前提**是机器人保持 allowlist 模式，
 > 且白名单只包含自己。若把机器人设为「允许所有用户执行命令」，本命令就是一个公开的开机按钮 ——
 > 这一点写进 README「在聊天窗口里远程开隧道」一节的告警框。
+
+### `/remote` 与 dsh-Go 面板：两条入口、同一份写实现（issue #4 起，#7 修正）
+
+不开 WebUI 也能开远程访问、取配对码，于是有两个新入口要考虑：宿主命令 `/remote`（+ 工具
+`open_remote_access`）与 dsh-Go 原生面板上的「开启并取码」按钮。两者的信任成色**不一样**，所以处理方式也不一样：
+
+- **命令/工具**跑在用户自己的会话里：能发一句话的人，本来就能让智能体在这台机器上执行命令，
+  因此 `/remote` 没有比「对智能体说：把远程打开」多给任何东西。它不新增 REST 端点，
+  复用 `ApiRouter.openRemoteForCommand()` → `remote.enable()` / `createPairing()`，与面板上点一次
+  「开启 + 生成配对码」同一套实现、同一套审计（`listener.enable` / `remote.pairing`，标签 `im-command`）。
+  能力边界：只开不停到 `off` 为止、只收 `lan`/`wan`/`all`、**不启动 cloudflared**、不读文件；`tun` 明确拒绝并指路 `/tunnel`。
+- **dsh-Go 面板**（issue #7 起可以写，但只走上面那条实现）：2.18.0 时的判断是「native 路由没有
+  回环判据，面板一律不写」。核对 `dsh-go-bridge` 源码后这条不成立 —— 桥接的 native 路由在进
+  handler 前过的是 `Connection` 守卫（`lib/index.js` 头注释：与 `/api` 同一套 Host/Origin 栅栏 +
+  浏览器 cookie），**能加载这一屏的客户端，本来就能在这个内核里发命令**，面板写操作不是新增的门。
+  因此面板的「开启并取码」调 `openRemoteForCommand(options, 'all', 'dsh-go-panel')`：权限固定
+  `DEFAULT_DEVICE_SCOPES`、根目录用内置根、审计带 `via: dsh-go-panel`；**破坏性写一概不放**
+  （关闭远程、撤销设备、改权限位仍只留 WebUI 与 `/remote off`）。从对话里打开时按钮仍交回会话
+  （`command` 效果），两种入口落在同一份实现上。
+
+**可证伪断言**（任一条不成立就是回归）：
+
+1. `tests/dsh-go-panel.spec.ts` › `enable 在对话里打开时只把「执行 /remote」交回会话，面板自己不改状态`：
+   有 `sessionId` 时返回值**恰好**是 `[{type:'command', name:'remote', args:'all'}]`，且 `openRemote` 一次都没被调用。
+2. `AccessSource` 里**没有** `enable`/`disable`/`createPairing` 这类原始写接口，只有 `openRemote(scope)`
+   这一个已经定死权限与根目录的入口 —— 面板拿不到「关掉远程」「撤销设备」的句柄。
+3. `tests/dsh-go-panel.spec.ts` › `开得慢就先把「正在开」回给 App，别撞 3 秒预算（issue #7）`：
+   handler 不会因为等监听起来而超过桥接的 3 秒预算（`lib/native/limits.js`）。
+4. `tests/remote-command.spec.ts` › `via 参数进审计`：面板发起的动作在审计里带 `via: 'dsh-go-panel'`。
+5. `tests/remote-command.spec.ts`：没有授权根目录时 `/remote` **报错且不碰监听**（`enable` 未被调用）。
 
 ### 信任边界的两个前提（2.5.1）
 

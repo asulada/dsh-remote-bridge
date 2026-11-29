@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { existsSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { writeFromDeb } from '../src/host/cloudflared.ts'
+import { cloudflaredBinaryName, writeFromDeb } from '../src/host/cloudflared.ts'
 
 /**
  * writeFromDeb 并发安全（#11）。
@@ -94,16 +94,16 @@ describe('writeFromDeb 并发安全（#11）', () => {
     // 旧实现下 A 的 deb 与 B 同名，早被 B 的 writeFile 覆盖、finally rm 删走。
     gate.release() // B
     const bOut = await b
-    expect(bOut).toBe(path.join(dataDir, 'cloudflared'))
+    expect(bOut).toBe(path.join(dataDir, cloudflaredBinaryName()))
     gate.release() // A
     const aOut = await a
-    expect(aOut).toBe(path.join(dataDir, 'cloudflared'))
+    expect(aOut).toBe(path.join(dataDir, cloudflaredBinaryName()))
 
-    const bin = await readFile(path.join(dataDir, 'cloudflared'), 'utf8')
+    const bin = await readFile(path.join(dataDir, cloudflaredBinaryName()), 'utf8')
     expect(bin).toContain('fake-cloudflared')
     // 无临时文件残留。
     const names = await readdir(dataDir)
-    expect(names).toEqual(['cloudflared'])
+    expect(names).toEqual([cloudflaredBinaryName()])
   })
 
   it('serial call still works (smoke: mock unpacks and binary lands)', async () => {
@@ -112,8 +112,8 @@ describe('writeFromDeb 并发安全（#11）', () => {
     const p = writeFromDeb(dataDir, deb, 'http://host:test/mini.deb')
     await vi.waitFor(() => expect(gate.pending()).toBe(1))
     gate.release()
-    await expect(p).resolves.toBe(path.join(dataDir, 'cloudflared'))
-    const bin = await readFile(path.join(dataDir, 'cloudflared'), 'utf8')
+    await expect(p).resolves.toBe(path.join(dataDir, cloudflaredBinaryName()))
+    const bin = await readFile(path.join(dataDir, cloudflaredBinaryName()), 'utf8')
     expect(bin).toContain('fake-cloudflared')
   })
 })

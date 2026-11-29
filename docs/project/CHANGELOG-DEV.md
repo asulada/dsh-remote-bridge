@@ -1,3 +1,413 @@
+> **历史说明：`dsh-companion` 已停止更新（2026-11-28）。** 本文件里提到它、以它为验证对象或
+> 兼容对象的条目都是历史记录，不再要求与它同步；当前唯一在更新的客户端是 `dsh-Chat`。
+
+## v2.19.1-asulada.1 · 并入上游 v2.19.0（2026-11-29）
+
+**这一版是什么**：本仓（`asulada/host-remote-bridge`）把上游 `westanke` 从 v2.17.5 跟到 v2.19.0
+（19 个提交）合进来；本仓自己的三项（媒体块投影 `media-blocks-v1`、授权根 realpath 归一、
+订阅后补推轮状态）继续保留，明细见下面的 `## v2.17.6-asulada.1`。
+
+**上游这一段的主要改动**（逐条明细在下面的 v2.18.0 / v2.18.1 / v2.19.0 三节）：
+
+- **隧道与配对**：`/tunnel` 支持 `lan` / `wan` / `tun` / `all` 地址范围；设置面板按地址范围出码，
+  配对码改纯数字并显示地址；不开 WebUI 也能在 IM 里 `/remote` 开远程访问、直接取配对码。
+- **平台面**：Windows 上绑 `0.0.0.0` 真的双栈（此前只覆盖 IPv4）；cloudflared 补 Windows / macOS
+  归档名与 `.tgz` 解包，三个平台都能自动下载。
+- **host-Go 面板**（issue #5–#8）：二维码挪到最底部、两张并排并缩小；非会话入口的「开启并取码」
+  不再退化成复制命令；没有授权根时不拦路，按快照现场补登记一次工作区根。
+- **v2.19.0 的帧**：补齐文件写入 / 回收站、工作区与子会话历史的 WS 帧，`hello` 带 `frames` 清单；
+  `session-pin` / `unpin` 把置顶集合放进 `workspaces` 帧；定时任务帧补齐 `chat.read` / `chat.write`
+  的 scope 校验。
+- **文档**：新增 `CLIENT-INTEGRATION.md`、`CAPABILITY-CLIENT-MATRIX.md`、`PIN-AND-UNREAD.md`，
+  并标注 `host-companion` 已停止更新（当前唯一在更新的客户端是 `host-Chat`）。
+
+**版本号**：核心号必须高于上游（本仓内容 = 上游 2.19.0 + 本仓三项），故取 `2.19.1-asulada.1`；
+`-asulada.N` 是同一核心号上本仓的第 N 次发布。口径见 `docs/decisions/2026-11.md`。
+
+## v2.19.0 · 文件写/回收站/工作区管理/子会话历史补齐 WS 帧 + `hello.frames`（2026-11-28）
+
+**为什么**：`/roots*` 的写面、`/trash*`、`PATCH/DELETE /chat/workspaces/{id}` 与
+`GET …/subagents/{id}/messages` 此前只有 REST，客户端要维护两套通道；同时 `hello` 只给能力位，
+客户端只能拿「REST 面有没有这个能力」反推「这个帧能不能发」。这次把四条能力补成帧（能力位
+`file-write-v1` / `file-trash-v1` / `workspace-manage-v1` / `subagent-history-v1`），并给 `hello`
+加帧级可用性清单。**REST 一行未改、未删**（仍可回落）。
+
+**wire 形状（客户端帧 → 服务端 kind）**
+
+| 客户端帧 | 载荷 | 应答 kind / data | scope |
+| --- | --- | --- | --- |
+| `file-write` | `rootId?`,`path`,`content`(标准 base64),`expectedSha256?`,`createParents?` | `file-written {rootId,path,size,sha256}` | `files.write` |
+| `file-rename` | `rootId?`,`from`,`to` | `file-renamed {rootId,from,to}` | `files.write` |
+| `file-delete` | `rootId?`,`path` | `file-deleted {rootId,path,trashId}` | `files.delete` |
+| `trash-list` | `limit?`（默认 200、上限 500） | `trash-list {entries:[{trashId,rootId,path,kind,deletedAt,size}]}` | `files.read` |
+| `trash-restore` | `trashId`,`overwrite?` | `trash-restored {rootId,path}` | `files.delete` |
+| `workspace-update` | `workspaceId`,`name` | `workspace-updated {workspace}` | `chat.write` |
+| `workspace-delete` | `workspaceId` | `workspace-deleted {workspaceId}` | `chat.write` |
+| `subagent-history` | `leadSessionId`,`subagentId`,`beforeSeq?`,`maxMessages?` | `subagent-history {leadSessionId,subagentId,events,hasMore,…}` | `chat.read` |
+
+全部复用 REST 背后的同一套服务：`FileService.writeContent/moveEntry/trashEntry/listTrash/restoreTrash`、
+`chat.renameWorkspace/deleteWorkspace/subagentHistory`；路径仍过 `resolveAuthorizedPath` 与授权根
+realpath 校验，越权/不存在沿用既有码（`PATH_OUTSIDE_ROOTS` / `ROOT_NOT_FOUND` / `ROOT_FORBIDDEN` /
+`TRASH_NOT_FOUND` / `SUBAGENT_NOT_FOUND`）。写类帧只收根内相对路径；`file-write` 的体积上限与
+REST `maxUploadBytes` **同源**（默认 20 MiB），超限 `PAYLOAD_TOO_LARGE`，`expectedSha256` 不符新增
+state 组码 `SHA256_MISMATCH`（412，`retryable:false`）。
+
+**`hello.frames`**：本连接实际能处理的客户端帧 `type`，去重 + 字典序。纯增量字段，老客户端忽略、
+老桥不发；`kernel-call` / `kernel-call-cancel` 只在 `dshrb-v1` 已协商且内核服务可用时出现。
+
+**`file-list` 路径语义修正**：此前任何非空 `path` 都被当宿主绝对路径 `resolvePath`，`rootId` 只在
+`path===''` 时生效，于是「`rootId` + 子目录相对路径」会静默逃出授权根。现在以「`rootId` + 根内相对
+`path`」为主（不带 `rootId` 的相对路径落首个授权根），绝对路径仍兼容但必须命中授权根。
+
+**改动**
+
+| 文件 | 改了什么 |
+| --- | --- |
+| `src/host/ws-protocol.ts` | 8 个客户端帧 + 8 个 kind；`CLIENT_FRAME_TYPES` / `availableClientFrames()`；`HelloData.frames?` |
+| `src/host/ws-files.ts` | 5 个新帧 + `file-list` 的 `resolveListTarget`（相对路径为主）；`FilesDomainService` / `maxWriteBytes` |
+| `src/host/ws-sessions.ts` / `ws-team.ts` | `workspace-update`/`workspace-delete`；`subagent-history` |
+| `src/host/ws-handler.ts` / `src/index.ts` | `maxUploadBytes` 透传成 `maxWriteBytes`；`hello.frames` 按连接算 |
+| `src/host/file-service.ts` | `contentSha256()`（64 KiB 分块） |
+| `src/host/error-codes.ts` | state 组 `SHA256_MISMATCH` |
+| `tests/ws-file-frames.spec.ts` / `mobile-frame-contract.spec.ts` / `capabilities.spec.ts` | 31 + 2 个新用例 + 能力位证据 |
+| `docs/project/{API,CAPABILITY-CLIENT-MATRIX,INTERFACES,STRUCTURE,SECURITY}.md`、`docs/api/asyncapi.yaml`、`kotlin-sdk` | 契约与锚点同步；SECURITY.md 新增四类帧的授权边界断言与回归钉子 |
+
+**兼容性**：只加帧、只加 kind、只加可选字段。老客户端不认识新 kind 直接忽略；老桥没有 `frames`
+时客户端回退能力位。REST 行为逐字节不变（新增帧不经过 REST 路由）。
+
+**验收**：`pnpm check` 四道门通过；回归锚见 `tests/ws-file-frames.spec.ts` 与
+`tests/mobile-frame-contract.spec.ts`。
+
+## v2.19.0 · 定时任务帧补齐 scope 校验（2026-11-28）
+
+**为什么**：`ScheduleHandler.handle()` 之前只有一句 `void principal`，十种 `schedule-*` 帧完全不校验
+scope —— 与同仓 `ws-jobs.ts` / `ws-files.ts` 的 `FORBIDDEN_SCOPE` 检查、以及 `API.md` 早已写下的
+「定时任务需 `chat.*` scope」不一致。结果是只拿 `files.*` 的设备也能读目录、建/改/删/执行定时任务。
+
+**授权映射（逐帧，进入任何业务分支之前）**
+
+| 帧 | scope |
+| --- | --- |
+| `schedule-catalog` / `schedule-list` / `schedule-history` / `schedule-view` | `chat.read` |
+| `schedule-create` / `schedule-edit` / `schedule-update` / `schedule-delete` / `schedule-run` / `schedule-delete-inactive` | `chat.write` |
+
+缺 scope 回 `error` 帧：`{code:'FORBIDDEN_SCOPE', message:'<frame.type> needs chat.read|chat.write scope.',
+statusCode:403, requestType:frame.type, requestId?}`。**授权先于** `sessionId`/`id`/`expected` 参数校验
+与 `schedule/unavailable`，单 scope 设备拿不到参数或服务可用性的差异信号。
+
+**改动**
+
+| 文件 | 改了什么 |
+| --- | --- |
+| `src/host/ws-schedule.ts` | 新增 `SCHEDULE_READ_TYPES` / `SCHEDULE_WRITE_TYPES`；`handle()` 入口按帧查 scope，缺则回 `FORBIDDEN_SCOPE`（带 `requestId` 回显）后直接返回 |
+| `tests/mobile-gateway-ws.spec.ts` | 设备 helper 默认给 `chat.read`+`chat.write`；新增单读/单写/仅 `files.*` 三组拒绝矩阵与「拒绝不触达内核」断言 |
+| `tests/ws-schedule-passthrough.spec.ts` | 单元用例的管理员 principal 补 `chat.read`+`chat.write`，既有透传路径不回归 |
+| `docs/project/API.md` | 定时任务两段逐帧 scope 与 `FORBIDDEN_SCOPE` 优先级、message 形状 |
+| `docs/project/SECURITY.md` | 新增「定时任务帧的授权边界」可证伪断言与测试认领 |
+
+**兼容性**：只收紧、不放宽。默认 5 项设备权限本就含 `chat.read`+`chat.write`（老设备不受影响）；
+自定义成「只有 `chat.read`」或「只有 `files.*`」的设备，写面/全部定时任务帧会开始收到
+`FORBIDDEN_SCOPE` —— 客户端应据 `hello` 的 scopes 在发帧前禁用入口，或提示重新配对补权限。
+
+**验收**：`pnpm check` 四道门通过（typecheck / vitest / docs:check / tsdown 构建）；回归锚见
+`docs/project/SECURITY.md` 的「定时任务帧的授权边界」。
+
+## v2.19.0 · 会话置顶：`session-pin` / `session-unpin` 与 `workspaces.pinnedSessionIds`（2026-11-28）
+
+**为什么**：内核 `workspaceRegistry` 已有注册表级置顶集合（`pinnedSessionIds`，最近置顶在前），
+`workspace/follow` 的 baseline 也带着它，但桥的 `workspaces` 帧与客户端帧都没有暴露 —— 手机端
+看不到置顶、也没法置顶。这次把读面与写面一起补上，全部走 `/ws/mobile`（REST 只减不增）。
+
+**wire 形状**
+
+- `workspaces` 应答：`data` = `{ workspaces, pinnedSessionIds: string[] }`（无置顶为 `[]`）。
+  来源优先 `workspace/follow` 首帧 baseline（真实内核把它标为 required），baseline 没有该字段时
+  回退注册表 getter（老内核/测试替身缺席时也回 `[]`）。
+- 新帧 `session-pin` / `session-unpin`：请求 `{ sessionId }`；成功应答
+  `session-pinned` / `session-unpinned`，`data` = `{ sessionId, pinnedSessionIds }`。
+  内核调用分别为 `workspace/pinSession` / `workspace/unpinSession`（参数 `{request:{sessionId}}`，
+  结果 `{pinnedSessionIds}`）。
+- 授权：调用内核前先过 `requireSession`（会话必须在本设备/principal 可见集合内）；越权 id 回
+  `SESSION_NOT_FOUND`，不触达内核。重复置顶/取消由内核集合语义保证幂等。
+
+**改动**
+
+| 文件 | 改了什么 |
+| --- | --- |
+| `src/host/bridge/host-reads.ts` | 新增 `readPinnedSessionIds`（与 `readArchivedSessionIds` 同构：非数组/缺席 → `[]`） |
+| `src/host/bridge/kernel-contracts.ts` | `WorkspaceControllerLike` 增加 `pinSession`/`unpinSession`；`WorkspaceRegistryLike` 增加可选 `pinnedSessionIds` |
+| `src/host/bridge/kernel-local.ts` | 本地传输表增加 `workspace/pinSession`、`workspace/unpinSession` 两个描述符 |
+| `src/host/bridge/kernel-views.ts` | `listWorkspace` 的 baseline 类型与返回值增加 `pinnedSessionIds`（baseline 优先、注册表兜底） |
+| `src/host/chat-contracts.ts` / `src/host/dsh-0.2-bridge.ts` | `workspace.list` 结果增加 `pinnedSessionIds`；新增 `workspace.pinSession` / `unpinSession` 桥接 |
+| `src/host/chat/sessions.ts` | 新增 `listWorkspaceState`（一次 `workspace.list` 同时给列表与置顶集合）、`pinSession`、`unpinSession`（均先 `requireSession`） |
+| `src/host/ws-basic.ts` | `workspaces` 应答带 `pinnedSessionIds` |
+| `src/host/ws-sessions.ts` | 新增 `session-pin` / `session-unpin` 处理与 `session-pinned` / `session-unpinned` 应答 |
+| `src/host/ws-protocol.ts` / `src/host/capabilities.ts` | 帧词表 + `SessionPinFrame`/`SessionUnpinFrame`；能力位 `session-pin-v1` |
+| `docs/api/asyncapi.yaml` / `docs/project/API.md` | 四个帧名进 enum、请求/应答形状与授权/幂等说明 |
+| `tests/*` | 内核读取兜底、adapter 授权、WS 正常/幂等/越权、能力位依据 |
+
+**兼容性**：老内核没有置顶 getter/端点时，`workspaces` 仍可用且 `pinnedSessionIds` 为 `[]`；
+写请求走正常 error 帧。新客户端用 `session-pin-v1` 探测写面，不需要比较版本号。
+
+**验收**：`pnpm check` 四道门通过（typecheck / vitest / docs:check / tsdown 构建），回归锚见
+`docs/project/SECURITY.md` 的「会话置顶的授权边界」。
+
+## v2.18.1 · dsh-Go 面板排布与按钮、空根不再拦路（2026-11-28，AtomGit issue #5 #6 #7 #8）
+
+**为什么有这一版**：v2.18.0 发出去之后，手机上暴露了三件事，外加一条只有真机上才撞得到的阻塞：
+
+1. 接入面板一屏几乎全是二维码，上下堆叠、位置还在按钮前面，看着像每次都要重下一遍客户端。
+2. 从「全部功能」入口点「开启并取码」只弹「先打开一个对话」——App 执行 `command` 效果时要求 scope 带 `sessionId`，而那个入口没有；App 里开着对话也不跳、不新建。
+3. 会话里发 `/remote` 直接失败：`还没有授权根目录`；而内置根只在启动那一刻登记一次，当时没有工作区就再也补不上。
+
+**本版内容**
+
+- 面板二维码挪到最底部、两张并排（`row` + `columns:'equal'`，根节点 `v: 2`）、`aspect: 1`，窄屏约为改前一半；文案改成「第一次装客户端」。
+- 面板「开启并取码」在非会话入口**直接执行**：后台调 `openRemoteForCommand('all', 'dsh-go-panel')`，2 秒内完成就把配对码与地址写进视图（`data.pairingCode` / `data.pairingUrls`，无需刷新），超时就回「完成后配对码会自己出现」。会话入口仍走 `command` 效果。
+- `/remote` 空根不再拦路：`rootIdsOrThrow` → async `rootIdsFor`，为空先现场补登记一次工作区根再读，仍为空也照常开监听发码，回执追加 `NO_ROOT_HINT`；`RemoteCommandResult.rootCount` 让三条入口共用这一判断。
+
+**兼容性**：已有根目录的机器行为不变；老 App 不认 `v: 2` 时退回 v1 排版（宽屏仍一行两张）；`AccessSource` 增加 `openRemote` 属新字段，宿主侧已同步注入。
+
+**验收**：`pnpm check` 四道门通过（typecheck / 99 个测试文件 1182 个用例 / docs:check / tsdown 构建）；回归锚见各段。
+
+## v2.18.1 · 没有授权根目录时 `/remote` 不再拦路（AtomGit issue #8，2026-11-28）
+
+**起因**：在会话里发 `/remote` 直接失败：`远程访问变更失败：还没有授权根目录：先在「根目录」里加一个（WebUI 或 App），否则配对码批不了任何路径。`
+
+**根因**（两层）
+
+1. `rootIdsOrThrow()` 把「库里一条根都没有」当成硬错误，连监听都不开 —— 可空根配对只是手机看不到文件，不该把「拿码」这条路一起堵死。
+2. 内置根只在插件启动时登记一次，而且读的是 `ctx.workspaceRegistry`；cordis 的注入属性只在 apply 期间可读。启动那一刻还没有工作区（或首个工作区路径当时不存在），那次登记静默什么都不做，之后进程不重启就再也补不上。
+
+**改动**
+
+| 文件 | 改了什么 |
+| --- | --- |
+| `src/index.ts` | apply 期间抄一份工作区路径快照（`workspaceRootCandidates`），`registerBuiltinWorkspaceRoot(ctx, database, candidates?)` 支持按快照逐条重试；注入 `RouterOptions.ensureWorkspaceRoot` |
+| `src/host/router.ts` | `RouterOptions` 增加可选 `ensureWorkspaceRoot()`（不注入就退化成原行为） |
+| `src/host/remote-command.ts` | `rootIdsOrThrow` → async `rootIdsFor`：已有根直接用；为空先补登记一次再读；仍为空也照常发码。`RemoteCommandResult` 增加 `rootCount`，`formatRemoteReply` 在 `rootCount === 0` 时追加 `NO_ROOT_HINT` |
+
+**兼容性**：已有根目录的机器行为不变；空根时行为从「报错」变成「照发码 + 一句提醒」。`/remote`、`open_remote_access` 工具、dsh-Go 面板「开启并取码」共用同一条实现，一起生效。
+
+**回归**：`tests/remote-command.spec.ts`（补登记成功 / 补不出来照发码并提醒 / 已有根不重复登记 / 空根照开）。
+
+## v2.18.1 · dsh-Go 面板「开启并取码」在非会话入口直接执行（AtomGit issue #7，2026-11-28）
+
+**起因**：#6 的退化方案（复制 `/remote all` 让用户自己粘）能用，但不满足「点了就好」。
+
+**根因**：`/dsh-go/v1/invoke` 之前被当成「没有身份判据」，核对桥接源码后推翻 —— native 路由过的是
+`Connection` 守卫（与 `/api` 同一套 Host/Origin 栅栏 + cookie），能加载面板的客户端本来就能发命令。
+
+**改动**
+
+| 文件 | 改了什么 |
+| --- | --- |
+| `src/host/dsh-go-panel.ts` | 面板唯一的写操作：非会话入口直接 `openRemote('all')`，配对码与地址按 `data.pairingCode` / `data.pairingUrls` 绑定显示；慢活儿在 2 秒预算内先回「正在开」，开完推数据上屏 |
+| `src/host/remote-command.ts` | `openRemoteForCommand(options, scope, via?)`，`via` 进 `listener.enable` / `remote.pairing` 两处审计 |
+| `src/host/router.ts` / `src/index.ts` | 透传 `via`，面板注入 `openRemote: scope => router.openRemoteForCommand(scope, 'dsh-go-panel')` |
+| 文案 | 删 #6 的「复制 /remote all」三句，加配对码一节与成功/失败/进行中三种回执 |
+
+**兼容性**：面板视图只有一种形态（按钮不再随 scope 变文案）；`command` 效果仍在对话内入口保留。
+破坏性写（关远程、撤设备、改权限）仍然只留 WebUI 与 `/remote off`。
+
+**回归**：`tests/dsh-go-panel.spec.ts`（47 例，含无会话直接执行、失败回读、超预算先回话、码走绑定）、
+`tests/remote-command.spec.ts` › `via 参数进审计`。
+
+## v2.18.1 · dsh-Go 面板「开启并取码」在非会话入口退化成复制命令（AtomGit issue #6，2026-11-28）
+
+**为什么改**：从 dsh-Go 的「全部功能」入口打开接入面板，点「开启并取码」只弹一句「先打开一个对话」；
+即使 App 里已经开着对话也不跳转、不新建 —— App 执行 `command` 效果时要求 scope 里带 `sessionId`，
+而「全部功能」入口的 scope 没有。我们改不了 App，于是让按钮在那种入口下退化成能用的动作。
+
+- 面板动作按 scope 分支：带 `sessionId` → 仍回 `{type:'command', name:'remote', args:'all'}`；
+  不带 → 回 `{type:'copy'}`（`/remote all`）+ `{type:'toast'}`，用户粘到任意对话里发送。
+- 视图同步：非会话入口下按钮文案改「复制 /remote all」、图标换 `copy`，并在按钮上方加一行说明
+  「App 只会在当前对话里执行 /remote，不会替你开会话」。
+- 仍然**不在面板里写状态**（不调 `remote.enable()` / `createPairing()`）：`/dsh-go/v1/invoke`
+  没有回环判据，那等于让任意能连到内核端口的客户端开端口，见 `docs/project/SECURITY.md`。
+
+**兼容性**：`accessView(locale)` 的第二参默认 `true`，老调用方与老 App 行为不变；
+`session.tab` 入口打开时一切照旧。
+
+## v2.18.1 · dsh-Go 面板二维码挪到底部、并排小尺寸（AtomGit issue #5，2026-11-28）
+
+**为什么改**：手机「接入」面板里两张下载二维码是上下堆叠、各占满宽，一屏几乎全是码；
+位置还在动作按钮之前，看着像每次开面板都催人重下一遍客户端。
+
+- 二维码块移到面板**最后**（「开启并取码」「复制接入信息」之后）。
+- 两张图放进同一个 `row`，`style: {columns:'equal', gap:'S', align:'center'}`；根节点声明
+  `v: 2` —— v1 的 `row` 对 `image` 按 160dp 最小宽算列数，320dp 的窄屏会算成 1 列又堆回上下两张。
+- 每张仍是 `aspect: 1`（正方形），宽度由两列平分，实际尺寸约为改前的一半；`caption` 从整串下载页
+  地址改成短标签（`GitHub` / `Gitee`），窄屏不再折行。
+- 文案改成「第一次装客户端」+「已经有客户端就不用管下面的码；没有才扫」。
+
+**兼容性**：老 App 不认 `v`，退回 v1 排版（宽屏仍是一行两张，窄屏可能堆叠）；`asset:` 与清单
+`dshGo.assets` 要求不变。
+
+**回归锚**：`tests/dsh-go-panel.spec.ts` › `二维码在面板最底部、两张并排（v2 row + columns equal）`、
+› `二维码是 asset: 引用，指向清单 assets 目录里真实存在的文件`。
+
+## v2.18.0 · Windows 双栈与 cloudflared 三平台、地址范围（`/tunnel` + 设置面板）、不开 WebUI 开远程（2026-11-28，AtomGit issue #1 #2 #3 #4）
+
+**为什么有这一版**：一天之内用户报了四件事，根子都在「这台机器上能不能连上、码从哪拿」：
+
+1. **Windows 上的两个死路**（#1）：接入面板看不到那三条公网 IPv6；`/tunnel` 永远报
+   「下载 cloudflared 失败」。前者是默认绑 `0.0.0.0` 在 Windows 上只有 IPv4（`allowsAddress`
+   还把 IPv6 主动滤掉），后者是归档名只按 linux 拼、再看仓库里那份 `~/.dsh/cloudflared-bin/` 不认。
+2. **地址范围**（#2）：`/tunnel` 只回「隧道 + 全部本机地址」，在家被迫走公网隧道，
+   cloudflared 装不上时连一份家用码都拿不到。
+3. **面板与码**（#3）：设置面板没有范围选择，「新建配对码」只给一串码不显示地址，
+   配对码是 16 进制（手机上要在大写字母和数字之间来回认），还堆着一批纯展示内容。
+4. **不开 WebUI 开远程**（#4）：装了 dsh-Go 也只能看读数，开远程还得回电脑点面板；
+   客户端下载二维码只在 WebUI 里，手机上找不到「从哪装」。
+
+**本版内容**（明细见下方 `## v2.18.0 ·` 各段，一并生效）：
+
+- Windows：默认监听改为平台感知（`win32 → ::` 双栈、其余 `0.0.0.0`），启动时把库里存量的
+  `0.0.0.0` 就地迁成 `::`；回环仍固定 `127.0.0.1`（Windows 的 `::1` 与它不同栈）。
+- cloudflared：三平台归档名（`windows-amd64.exe` / `darwin-*.tgz`）、tgz 解包、`.exe` 落盘，
+  下载前先认三处本地副本（数据目录 → DSH 生态 `cloudflared-bin/` → `PATH`）。
+- 地址范围：`/tunnel [lan|wan|tun|all]`、设置面板四段选择器、`/manage/pairings` 与
+  `config/text` 的 `scope`；`lan`/`wan` 都不启动 cloudflared。
+- 配对码：10 位纯数字 `12345-67890`（10^10），码下面直接列出这批地址。
+- `/remote [lan|wan|all|off]` + `open_remote_access` 工具；dsh-Go 面板放两张下载二维码与
+  「开启并取码」（只回 `command` 效果，面板自己不写状态），清单新增 `dshGo.assets`。
+
+**兼容性**：默认范围仍是 `all`（2.17.x 行为）；老的十六进制配对码在有效期内照旧能兑换；
+`/tunnel`、`/manage/*` 的旧调用方式不变；dsh-Go 面板的 `assets`/`enable` 都是可选能力。
+**唯一的行为变更**是 Windows 上默认从「只听 IPv4」变成「双栈」——那是 #1 要修的东西。
+
+**验收**：`pnpm check` 四道门通过（typecheck / 99 测试文件 1169 用例 / docs:check / build）；
+新增回归 `tests/remote-command.spec.ts`、`tests/cloudflared.spec.ts`（archSuffix 三平台、
+tgz 解包、三处复用）、`tests/listener-config.spec.ts`（平台感知默认与回环）、
+`tests/config-text.spec.ts`（`filterCandidatesByScope` / `candidateUrlsFor`）、
+`tests/tunnel-create-config.spec.ts`（范围出码与不启隧道）、`tests/dsh-go-panel.spec.ts`（二维码与 command 效果）。
+
+## v2.18.0 · 不开 WebUI 也能开远程访问并取配对码、dsh-Go 面板放下载二维码（AtomGit issue #4，2026-11-28）
+
+**起因**：远程访问与配对码此前只有两个入口 —— 本机 WebUI 的「远程访问」卡，或手机 App 连上之后。
+装了 dsh-Go 的用户在手机上翻到「接入」面板，只能看见读数，要开远程还得回电脑上点。另一件事：
+客户端下载二维码只在 WebUI 的「App 下载」卡里，手机上没有「从哪装」的实物入口。
+
+**改动**：
+
+| 面 | 之前 | 现在 |
+| --- | --- | --- |
+| 宿主命令 | 只有 `/tunnel` | 新增 `/remote [lan\|wan\|all\|off]`：开远程访问（必要时）+ 签发配对码；回执第一行 `<urls>#<code>`，第二行范围/监听/有效期 + 客户端下载入口 |
+| 工具 | 只有 `open_tunnel_config` | 新增 `open_remote_access`（`{action?: enable\|disable, scope?}`），给「只会说话」的 IM 窗口 |
+| dsh-Go 面板 | 只读，唯一动作是复制接入信息 | 多一个「开启并取码」按钮：只回 `command` 效果让 App 在当前对话执行 `/remote`，**面板自己不写状态**；清单新增 `dshGo.assets`，面板里放两张 `asset:` 客户端下载二维码；`placement` 增加 `session.tab`（`command` 效果需要当前对话） |
+| 桌面面板 | 无变化 | 无变化（WebUI 那条路照旧） |
+
+**为什么不把 enable 直接放进面板**：`/dsh-go/v1/invoke` 只校验注册令牌与参数形状，没有回环判据，
+App 侧身份是「内核客户端」，与设备表无映射。面板里直接调 `remote.enable()` 等于给任意 dsh-Go
+客户端一个绕过管理面鉴权的开机按钮；改用 `command` 效果把动作交回用户自己的会话，等价于手打命令。
+「客户端没有二维码」的答案是**面板**：聊天回执只能放文字，`image` 组件的 `asset:` 正好读仓库里的
+`assets/app-qr-chat-*.png`（与 WebUI「App 下载」卡同一份文件）。
+
+**能力边界**：`/remote` 只接受 `lan` / `wan` / `all`（`tun` 明确指路 `/tunnel`），**不启动 cloudflared**
+（家用访问不该依赖它能否下载，见 issue #1），不读文件；没有授权根目录时报错且不动监听。
+
+**兼容性**：新增命令/工具都是加法，老客户端不受影响；面板的 `assets` 与 `enable` 都是可选能力 ——
+App 不认识时二维码不出现、按钮无反应，读数照常。新增 `assets` 字段要求宿主把 `dshGo.assets` 目录
+随包发布（`package.json` 的 `files` 已含 `assets/**`）。
+
+**回归锚**：`tests/remote-command.spec.ts`（16 例：默认 all、lan/wan 归一、off、tun 拒绝、无根目录、审计、
+工具 schema、下载入口与 `app-qr.ts` 一致）、`tests/dsh-go-panel.spec.ts`（二维码是 `asset:` 且文件存在、
+`enable` 只回一条 `command` 效果）。
+
+## v2.18.0 · 设置面板按 lan/wan/tun/all 出码、配对码显示地址并改纯数字（AtomGit issue #3，2026-11-28）
+
+**起因**：`/tunnel` 有了地址范围参数（issue #2），设置面板却没有；「新建配对码」只给一串码，
+手机上要输的「地址 + 码」得自己去别处找，两处口径还可能对不上（面板按 3090 拼、实际监听
+换过端口）。另外面板里堆了一批只读说明与整张「回收站」卡，用户反馈是纯展示、没有用。
+
+**改动**：
+
+| 面 | 之前 | 现在 |
+| --- | --- | --- |
+| 远程访问卡的地址范围 | 无 | 四段选择器（局域网 / 外网+虚拟网 / 隧道+IPv6 / 全部，默认全部），同时作用于「启用并创建配对」「新建配对码」「生成连接短码」 |
+| `POST /manage/pairings` | 只回 `{code, expiresAt}` | 多回 `scope` 与 `urls`（按范围裁好的地址表，带**实际监听端口**） |
+| 启用远程访问的 operation | 只带 `pairingCode` | 多带 `pairingUrls`，面板在码下面直接列出可复制地址 |
+| `POST /manage/config/text` | 只认 `includeTunnel` | 认 `scope`；`lan`/`wan` 时**即使 `includeTunnel: true` 也不拉起隧道** |
+| 配对码 | 10 位十六进制 `A1B2C-D3E4F`（2^40） | 10 位纯数字 `48291-30675`（10^10），见 SECURITY.md 的熵推导 |
+| 纯展示内容 | 回收站整卡、远程卡状态 pill 与「已配置/实际」两行、httpWarning、tunnelHint、tunnelSecurityWarning、configTextScopeNote、grantNotice、pluginTrashHint | 删除；「实际监听 ≠ 已配置」时才提示一行 |
+
+**兼容性**：不传 `scope` 一律等于 `all`，与 2.18.0 行为一致；`normalizePairingCode` 只剥
+非字母数字再大写，所以**老十六进制码照旧能兑换**（已签出的码在其 10 分钟窗口内仍有效）。
+回收站相关服务端端点（`/api/v1/trash*`、`/manage/trash*`）一个没删，只是桌面设置面板不再
+提供入口 —— 手机 App 与独立文件页仍在用。
+
+**回归锚**：`tests/database-auth.spec.ts`、`tests/config-text.spec.ts`（`candidateUrlsFor`）、
+`tests/tunnel-create-config.spec.ts`（`/manage/pairings` 与 `config/text` 的范围）、
+`tests/http-api.spec.ts`（operation 的 `pairingUrls`）。
+
+## v2.18.0 · `/tunnel` 地址范围参数 lan / wan / tun / all（AtomGit issue #2，2026-11-28）
+
+**起因**：`/tunnel` 只回一份「隧道 + 全部本机地址」的码。在家里发一次，手机偏要走公网隧道；
+在 Windows 上 cloudflared 装不起来（issue #1）时，连一份家用码都拿不到。
+
+**改动**（命令与工具同一个参数，缺省 `all`，行为与 2.17.x 一致）：
+
+| 参数 | 候选地址 | 启隧道 | 审计 action |
+| --- | --- | --- | --- |
+| `lan` | 局域网（含 IPv6 ULA / `.local`） | 否 | `cloudflare.pairing` |
+| `wan` | 公网 IPv4 + 虚拟网 + 所有 IPv6 | 否 | `cloudflare.pairing` |
+| `tun` | 隧道（第一）+ 所有 IPv6 | 是 | `cloudflare.create`（meta 带 `scope`） |
+| `all` | 隧道 + 全部本机地址 | 是 | `cloudflare.create` |
+
+- `src/host/config-text.ts`：新增 `CandidateScope` / `CANDIDATE_SCOPES` / `DEFAULT_CANDIDATE_SCOPE` /
+  `CANDIDATE_SCOPE_LABEL` / `parseCandidateScope()` / `filterCandidatesByScope()`。认隧道按
+  **归一化后的 baseUrl** 比，不按 `kind`（`trycloudflare.com` 是域名 → `UNKNOWN`，见
+  `PITFALLS.md` §隧道候选不能靠 kind 认）。
+- `src/host/im-command.ts`：命令接受一个位置参数（大小写/空白不敏感，动词仍拒），用法说明
+  改为 `用法：/tunnel [lan|wan|tun|all]（默认 all）`；回执第二行标 `本范围：<label>；`（`all` 时不标）；
+  工具 `open_tunnel_config` 的 schema 增加 `scope` 枚举（非法值抛给模型，不静默退回 `all`）。
+- `src/host/routes/cloudflare.ts`：`openTunnelForCommand(options, scope)` 按范围裁剪；`lan`/`wan`
+  **不要求、也不启动 cloudflared**；范围筛完为空抛可读错误（「按「局域网」筛完没有可用地址…」），
+  不再回一行只有配对码的残码。
+- **顺带修掉一个既有缺陷**：IM 这条路的候选表此前没传实际端口，用户改过监听端口后码里的地址
+  全是死的；现在与 `buildConfigText()` 一样用 `remote.status().port`（见 `PITFALLS.md`
+  §tunnel 候选表必须带实际端口）。
+
+**兼容性**：不带参数 = 2.17.x；`all` 的候选顺序不变（隧道第一），只认第一条的老客户端
+行为不变；新增的 `tunnelStage*` 词表未动（与 issue #1 无关）。
+
+**回归**：`tests/config-text.spec.ts`（`filterCandidatesByScope` 8 例）、
+`tests/im-tunnel-command.spec.ts`（命令与工具的参数面）、
+`tests/tunnel-create-config.spec.ts`（宿主入口：不启隧道 / 隧道复用 / 空表报错 / 非法范围）。
+
+## v2.18.0 · Windows 双栈监听与 cloudflared 三平台下载（AtomGit issue #1，2026-11-28）
+
+**起因**：Windows 11 上接入面板只列 IPv4（机器其实有 3 个公网 IPv6）；`/tunnel` 永远
+502 `TUNNEL_DOWNLOAD_FAILED`（"Failed to download or unpack cloudflared"）。
+
+**根因**：① 默认监听 `0.0.0.0`，而 Windows 的 `0.0.0.0` 是**纯 IPv4** socket（没有
+Linux 的自动双栈语义），`allowsAddress` 按监听地址族过滤候选，于是 IPv6 永远不出现；
+② `archSuffix()` 遇到非 linux 直接抛错，`ensureCloudflared()` 又只认
+`<dataDir>/cloudflared` —— Windows 上已有的 `~/.dsh/cloudflared-bin/2026.9.3-win32-x64.exe`
+用不上，下载也起不来。
+
+**改动**：
+
+- `src/host/listener-config.ts`：新增 `defaultRemoteHost()`（`win32` → `::`）、
+  `resolveListenerHost()`（把历史存下的 / 显式传的 `0.0.0.0` 在 Windows 上迁移成 `::`）、
+  `listenOptionsFor()`（绑 `::` 时显式 `ipv6Only: false`）。
+- `src/host/server.ts` / `src/index.ts`：默认值与 `readStoredHost` 改用上面三个函数；
+  升级后旧 `listener_host = 0.0.0.0` 自动写回 `::`。
+- `src/host/listener-config.ts`：`loopbackFor()` 在 Windows 上**固定**返回 `127.0.0.1`
+  （即使配置的是 IPv6）。Windows 的 `::1` 是独立的一套栈，只绑它会让
+  `http://127.0.0.1:PORT` 全断——而本机消费者（面板复制出的地址、`curl`、测试）全走
+  IPv4 回环。远程关闭时仍只监听回环，安全面不变。
+- `src/host/cloudflared.ts`：`archSuffix()` 补 `win32`（`windows-amd64.exe` /
+  `windows-386.exe`）与 `darwin`（`darwin-amd64.tgz` / `darwin-arm64.tgz`）；
+  `ensureCloudflared()` 先查 `<dataDir>` → DSH 生态 `cloudflared-bin/` → `PATH`，都没有
+  才下载；darwin `.tgz` 用系统 `tar` 解包（新增 `writeFromTgz`）；Windows 可执行文件名
+  带 `.exe`。
+- 面板新增进度键 `tunnelStageUnpackTgz`。
+
+**兼容性**：无 REST/帧变更。Windows 上 `0.0.0.0` 的语义从「只 IPv4」变为「双栈」，
+这正是 issue 要的行为；Linux / macOS 的默认值不变。deb 兜底仍只在 Linux 上启用。
+
 ## v2.17.6-asulada.1 · fork 首发（2026-11-28）：并入上游 v2.17.5，加媒体块投影与授权根 realpath
 
 **这一版是什么**：本仓（`asulada/host-remote-bridge`）的第一个 release —— 内容 = 上游
@@ -416,7 +826,7 @@ tunnel 单帧传输约 **4.5 s**（WS 帧到达 6.46 s），手机在移动网�
 含 `permessage-deflate`；显式关掉 → 不协商。注意 `ws` 客户端默认就提出压缩，测「不压」必须
 显式 `perMessageDeflate: false`）。真机收益要桥装新版才吃得到。
 
-## v2.17.6-asulada.1 · fork 首发（2026-11-28）：并入上游 v2.17.5，加媒体块投影与授权根 realpath
+## v2.18.0 · IM 取隧道配置回「地址 + 一次性配对码」（2026-11-22，issue #28）
 
 **症状**（真机）：在微信里让 DSH 执行 `/tunnel`，把回复里的 `DSH1:` 长文本原样贴进 dsh-Chat，
 连接报超时（1.0.28）或「配对令牌已失效」（1.0.29）；同一台电脑在 WebUI 里点「生成配对码」
@@ -648,7 +1058,7 @@ asyncapi 帧表。白名单 23 → 24 条，`tests/kernel-allowlist.spec.ts` 的
 4 条语义确实搬不过去的永久留桥（`approvals.respond` / `userQuestions.cancel` /
 `sessions.readHandoffImage` / `sessions.uploadAttachmentStream`，理由与可证伪断言见 ADR-0010）。
 
-**本版内容**（逐阶段明细见下方各 `## 未发布 · 内核端点归一 …` 段，一并生效）：
+**本版内容**（逐阶段明细见下方各 `## v2.18.0 · 内核端点归一 …` 段，一并生效）：
 
 - **九阶段换源**：帧词表收口（客户端 75 / 服务端 67 / 去重 108）→ 描述符驱动的统一调用封装
   （只读 224 个内核端点、参数本地预校验、子协议位置无关）→ 3a/3b/3c/3d 四批换源（10+9+6+6 条）
@@ -686,7 +1096,7 @@ data URL 防地址漂移。②`src/client/cards/app-download.tsx` 改成两客�
 桥侧这轮只做「承认 + 给下载入口」，没有改任何端点、帧或能力位。`COMPATIBILITY.md` 里那一行
 仍标「待实测」——本机没有 Android 设备，不做没有证据的兼容性声明。
 
-## v2.17.6-asulada.1 · fork 首发（2026-11-28）：并入上游 v2.17.5，加媒体块投影与授权根 realpath
+## v2.18.0 · 安卓真机跑通内核调用面（issue #26，2026-11-19）
 
 **为什么有这一段**：issue #26 九阶段完工后，验收里「真机 6 项」一次都没跑过 —— 单测用的
 端点目录是**假目录**，喂在 `createDsh02ApiProxy` 之前，所以「目录什么时候被读」这件事从来没被测过。
@@ -1280,7 +1690,7 @@ base64 膨胀 4/3，所以单条路径的原始文件实际上限约 **17.2 MiB*
 `docs:check` 四段全过（12 文档 / 39 tasks / 9 ADRs / STRUCTURE 84 锚点 / INTERFACES 87 锚点）；
 双产物 build 成功（host `lib/index.js` 628.64 kB、client `lib/client.cjs` 772.91 kB）。
 
-## v2.17.6-asulada.1 · fork 首发（2026-11-28）：并入上游 v2.17.5，加媒体块投影与授权根 realpath
+## v2.18.0 · issue #26 完工检修：白名单第二维、幂等/超时/取消三修、设备撤销即时生效（2026-11-19）
 
 > 触发：用户要求「把代码再检查一遍，对照 `dsh-plugin-mobile-gateway` 的功能看看，自己看看
 > 有遗漏或者 bug 方面检修一次」。三份只读审计（内核调用面 / 换源回归 / 竞品对照）落地成 11 处
@@ -1318,7 +1728,7 @@ base64 膨胀 4/3，所以单条路径的原始文件实际上限约 **17.2 MiB*
 - ⚠️ **真机未跑**：本批改的是授权/幂等/取消语义，单人无第二台设备与内核 CLI 会话，
   6 项真机清单**仍未执行**；「已修」只表示单测与类型门禁通过。
 
-## v2.17.6-asulada.1 · fork 首发（2026-11-28）：并入上游 v2.17.5，加媒体块投影与授权根 realpath
+## v2.18.0 · 内核端点归一（B2 全量换源）阶段 9：`chat-adapter.ts` 按端点族拆分（issue #26 / MOB-013，2026-11-19）
 
 > 承接旧 issue #9。`src/host/chat-adapter.ts` 2 110 行，是本仓最后一笔「用户可见行为全在一个
 > 文件里」的债（`TECH-DEBT.md` 台账在册）。本阶段**纯搬移、零行为变化**：不新增/删除任何端点、
@@ -1357,7 +1767,7 @@ base64 膨胀 4/3，所以单条路径的原始文件实际上限约 **17.2 MiB*
   `STATUS.md` / `TESTING.md` / `ROADMAP.md`（`MOB-013` → done）。`docs:check` 双向锚点零差异。
 - **未做**：真机（本阶段无行为面，wire schema 一行未动）；Kotlin SDK 无改动。
 
-## v2.17.6-asulada.1 · fork 首发（2026-11-28）：并入上游 v2.17.5，加媒体块投影与授权根 realpath
+## v2.18.0 · 内核端点归一（B2 全量换源）阶段 8：删掉只回 `NOT_IMPLEMENTED` 的 5 个声明（issue #26，2026-11-19）
 
 > 阶段 1 把所有帧收进类型系统时，有 5 个客户端帧**声明了但没有行为**：`search` / `directories` /
 > `defaults` / `set-default` / `queue-update` —— 它们回结构化 `NOT_IMPLEMENTED` + REST 兜底指引。
@@ -1394,7 +1804,7 @@ base64 膨胀 4/3，所以单条路径的原始文件实际上限约 **17.2 MiB*
   （22 + 100）。**未做**：真机（本阶段无行为面）；Kotlin SDK 无改动 —— 本仓 `grep` 证明 SDK 里本就
   没有发送这 5 个帧的入口，删的是服务端词表里从没被 SDK 用过的名字。
 
-## v2.17.6-asulada.1 · fork 首发（2026-11-28）：并入上游 v2.17.5，加媒体块投影与授权根 realpath
+## v2.18.0 · 内核端点归一（B2 全量换源）阶段 7：补齐插件与排程帧（issue #26，2026-11-19）
 
 - **帧词表**（`src/host/ws-protocol.ts`）：客户端 +11 → **88**（插件六：`plugin-detail` /
   `plugin-install-status` / `plugin-remove` / `plugin-update` / `plugin-versions` /
@@ -1424,7 +1834,7 @@ base64 膨胀 4/3，所以单条路径的原始文件实际上限约 **17.2 MiB*
 - **验收**：`pnpm check` 全绿（92 文件 / 987 用例）；`docs:check` 帧对账 client 88 / server 84
   双向零差异。**未做**：REST 响应逐字段快照对比与 6 项真机清单（本机无真机、无内核 CLI 会话）。
 
-## v2.17.6-asulada.1 · fork 首发（2026-11-28）：并入上游 v2.17.5，加媒体块投影与授权根 realpath
+## v2.18.0 · 内核端点归一（B2 全量换源）阶段 6：契约同步与跨仓（issue #26，2026-11-19）
 
 > 阶段 5 把通用调用面做出来，这一阶段把它**在四处说清楚**：本仓契约（AsyncAPI / API.md）、
 > Kotlin SDK、姊妹仓 App、以及坑位索引。**OpenAPI 一行未动** —— 本阶段不新增任何 REST 端点，
@@ -1457,7 +1867,7 @@ base64 膨胀 4/3，所以单条路径的原始文件实际上限约 **17.2 MiB*
   与 `ArchitectureGuardTest`）、`docsCheck` 通过（STRUCTURE 181 / INTERFACES 187 锚点）。
 - **未做**：6 项真机清单（本机无真机）；`dsh-companion` 的改动**未提交、未推送**，留在工作树等用户决定。
 
-## v2.17.6-asulada.1 · fork 首发（2026-11-28）：并入上游 v2.17.5，加媒体块投影与授权根 realpath
+## v2.18.0 · 内核端点归一（B2 全量换源）阶段 5：通用内核调用面（issue #26，2026-11-19）
 
 > 前四批换源把桥里 31 条内核语义入口改成走内核端点。这一阶段把「以后新增的内核端点
 > 怎么被手机调用」一次做对：**白名单 + 描述符**，而不是再造 35 个手抄入口。
@@ -1494,7 +1904,7 @@ base64 膨胀 4/3，所以单条路径的原始文件实际上限约 **17.2 MiB*
   `SECURITY.md` 的断言 1/2/3 各换成能跑红的具体用例名。
 - **未做**：REST 响应逐字段快照（本阶段无 REST 改动）与 §1.4 的 6 项真机清单。
 
-## v2.17.6-asulada.1 · fork 首发（2026-11-28）：并入上游 v2.17.5，加媒体块投影与授权根 realpath
+## v2.18.0 · 内核端点归一（B2 全量换源）阶段 4：delta 收口 + 永久留桥登记 + 门面瘦身（issue #26，2026-11-19）
 
 > 换源四批（3a~3d）做完之后，桥里剩下的每一行都应该有理由。这一阶段把那 11 条理由
 > 逐条**命名**、把 4 条永久留桥**登记**、把门面**瘦到预算内**。手机协议仍然零改动。
@@ -1528,7 +1938,7 @@ base64 膨胀 4/3，所以单条路径的原始文件实际上限约 **17.2 MiB*
 - **验收**：`pnpm check` 全绿（87 文件 / 930 用例）。**未做**：REST 逐字段快照相等与 6 项真机清单
   （本机无真机、无内核 CLI 会话），与 3a~3d 同样标注为未完成，不作为「已验证」宣称。
 
-## v2.17.6-asulada.1 · fork 首发（2026-11-28）：并入上游 v2.17.5，加媒体块投影与授权根 realpath
+## v2.18.0 · 内核端点归一（B2 全量换源）阶段 3d：附件/prompt/models/userQuestions 换源（issue #26，2026-11-19）
 
 > 第四批换源，也是 3a~3d 里语义最重的一批。**手机协议零改动**。
 
@@ -1564,7 +1974,7 @@ base64 膨胀 4/3，所以单条路径的原始文件实际上限约 **17.2 MiB*
   其余 55 例一行未改。`tests/kernel-local.spec.ts` 目录期望扩到 31 条。
 - **未做的验收**：同前几批 —— REST 逐字段快照与 6 项真机清单本机无法执行。
 
-## v2.17.6-asulada.1 · fork 首发（2026-11-28）：并入上游 v2.17.5，加媒体块投影与授权根 realpath
+## v2.18.0 · 内核端点归一（B2 全量换源）阶段 3c：模型目录与预设面 6 条换源（issue #26，2026-11-19）
 
 > 第三批换源。**手机协议零改动**：六条 REST 路径与响应形状照旧。
 
@@ -1591,7 +2001,7 @@ base64 膨胀 4/3，所以单条路径的原始文件实际上限约 **17.2 MiB*
 - **未做的验收**：同 3a/3b —— REST 逐字段快照与 6 项真机清单本机无法执行；`agentPresets.select` 的
   唤醒差异已写进 `STATUS.md`，真机时重点看「冷会话点选预设」与「已启动会话点选预设」两种路径。
 
-## v2.17.6-asulada.1 · fork 首发（2026-11-28）：并入上游 v2.17.5，加媒体块投影与授权根 realpath
+## v2.18.0 · 内核端点归一（B2 全量换源）阶段 3b：写侧与设置面 9 条换源（issue #26，2026-11-19）
 
 > 第二批换源。**手机协议零改动**：九条 REST 路径与响应形状照旧，改的仍是桥内部走哪条通道。
 
@@ -1613,7 +2023,7 @@ base64 膨胀 4/3，所以单条路径的原始文件实际上限约 **17.2 MiB*
 - **未做的验收**：同 3a —— 「该族 REST 响应逐字段快照相等」与「6 项真机清单」本机无法执行，
   `STATUS.md` 已标注待真机确认。
 
-## v2.17.6-asulada.1 · fork 首发（2026-11-28）：并入上游 v2.17.5，加媒体块投影与授权根 realpath
+## v2.18.0 · 内核端点归一（B2 全量换源）阶段 3a：会话/工作区读侧 10 条换源（issue #26，2026-11-19）
 
 > 第一批换源。**手机协议零改动**：REST 路径、响应形状、帧名全部照旧 —— 改的是桥内部
 > 从「调宿主方法」变成「调内核端点名」。
@@ -1640,7 +2050,7 @@ base64 膨胀 4/3，所以单条路径的原始文件实际上限约 **17.2 MiB*
 - **未做的验收**：施工卡里的「该族 REST 响应逐字段快照相等」与「6 项真机清单」本机无法执行
   （没有真机、没有可比对的上一个版本的响应快照），已在 `STATUS.md` 标注为待真机确认。
 
-## v2.17.6-asulada.1 · fork 首发（2026-11-28）：并入上游 v2.17.5，加媒体块投影与授权根 realpath
+## v2.18.0 · 内核端点归一（B2 全量换源）阶段 2：描述符驱动的统一调用封装（issue #26，2026-11-19）
 
 - **新增 `src/host/bridge/kernel-endpoints.ts`（230 行）**：把内核 Typert 登记表读成只读目录 ——
   `readTypertRegistry(reflect)`（`reflect.get('typert', false)`，`inject` 不加一行）、
@@ -1659,7 +2069,7 @@ base64 膨胀 4/3，所以单条路径的原始文件实际上限约 **17.2 MiB*
   `tests/kernel-invoke.spec.ts` 20 例、能力位 2 例、子协议 2 例。
 - **手机协议零改动**：本阶段不新增帧、不改 REST 形状，也没有换源 —— 两条能力位在手机上只是个特性探测。
 
-## v2.17.6-asulada.1 · fork 首发（2026-11-28）：并入上游 v2.17.5，加媒体块投影与授权根 realpath
+## v2.18.0 · 内核端点归一（B2 全量换源）阶段 1：帧词表收口（issue #26，2026-11-19）
 
 > 九阶段的第二阶段。仍然**不动手机协议**：REST 路径零改动、帧名零改动、App 不用发版 ——
 > 这一步只让「代码发的帧」与「契约声明的帧」变成同一个集合。
@@ -1707,7 +2117,7 @@ base64 膨胀 4/3，所以单条路径的原始文件实际上限约 **17.2 MiB*
 STRUCTURE 117 锚点 · INTERFACES 92 锚点 / 双产物 build 成功）。**手机协议零改动**；真机未跑
 （本阶段不动任何帧形状，风险面在类型层）。
 
-## v2.17.6-asulada.1 · fork 首发（2026-11-28）：并入上游 v2.17.5，加媒体块投影与授权根 realpath
+## v2.18.0 · 内核端点归一（B2 全量换源）阶段 0：地基四件（issue #26，2026-11-19）
 
 > 这是 issue #26 九阶段施工的第一阶段。本阶段**不动手机协议**：REST 路径零改动、
 > 帧名零改动、App 不用发版。方案与施工卡全文在 issue #26 的正文与附录 1/2/3；
@@ -1795,7 +2205,7 @@ STRUCTURE 117 锚点 · INTERFACES 92 锚点 / 双产物 build 成功）。**手
 - **真机端到端未做**：隧道端口经**真实 cloudflared** 的连通性（含 Cloudflare 边缘的
   WebSocket 升级）尚未验证；本阶段只用裸 TCP 转发器等价模拟。
 
-## v2.17.6-asulada.1 · fork 首发（2026-11-28）：并入上游 v2.17.5，加媒体块投影与授权根 realpath
+## v2.18.0 · 发版脚本的 tag 推送（issue #25，2026-11-19）
 
 **现象**：一键发版 `bash scripts/release.sh` 跑完，**两站 Release 建好了、npm 也发上去了**，
 但远端**没有** `v<ver>` 这个 tag。第 7 步「全渠道回读」才报 `gitee: tag vX.Y.Z 缺失` ——
@@ -1844,7 +2254,7 @@ Release 接口不校验远端有没有这个 tag** —— Release 照建、附�
 命中、`"refs/tags/v9.99.9"` 为空），但**没有走一次完整发版**来验证闸门触发路径 ——
 闸门在 tag 缺失时会 `exit 1`，而那正是「不该继续」的场景，不必真造一次失败发版。
 
-## v2.17.6-asulada.1 · fork 首发（2026-11-28）：并入上游 v2.17.5，加媒体块投影与授权根 realpath
+## v2.18.0 · npm 可信发布者（OIDC）自动发布链路（2026-11-11）
 
 **基于什么**：npm 已在 2025-12-09 吊销全部 classic token，`npm login` 现在只签发 2 小时会话令牌；
 长期令牌只剩细粒度令牌（GAT），而 npm 已公告 **GAT 的直接发布豁免 2027-01 结束** ——
@@ -1888,7 +2298,7 @@ key（生物识别或硬件钥匙），或 `npm profile enable-2fa auth-and-writ
 **当前状态**：工作流与文档已就位，**npm 网页端的 2FA 设备还没配，自动发布尚未跑通一次**；
 本机令牌路线（`dsh-local`，2027-02-09 到期）仍是当前实际在用的发布路径。
 
-## v2.17.6-asulada.1 · fork 首发（2026-11-28）：并入上游 v2.17.5，加媒体块投影与授权根 realpath
+## v2.18.0 · dsh-0.2-bridge.ts 按链路拆分（2026-10-31）
 
 **基于什么**：TECH-DEBT.md 行数表的 `src/host/dsh-0.2-bridge.ts` 条目（issue #2）——
 2 682 行（实测 2 796）超 600 预算：重建 0.1.x `apiProxy` 面容的适配层一个文件装了
@@ -1911,7 +2321,7 @@ re-export 面与拆分前逐一对应，15 处 import 零改动；7 处 `@patch`
 history-projections / permission-presets / approval-timeout / patch-discipline）；
 全量 80 文件 834 用例绿。
 
-## v2.17.6-asulada.1 · fork 首发（2026-11-28）：并入上游 v2.17.5，加媒体块投影与授权根 realpath
+## v2.18.0 · router.ts 按 capability 拆分（2026-10-31）
 
 **基于什么**：TECH-DEBT.md 行数表的 `src/host/router.ts` 条目（issue #3）——
 2 062 行（实测 2 094）超 600 预算，REST 路由、`/manage` 管理面、隧道装配、
@@ -1938,7 +2348,7 @@ plugins 54 / registry 45，全部 <600；`shared.ts` 承载路由上下文 `Rout
 `docs:check` 通过（STRUCTURE 登记 routes/ 8 个新锚点）。
 TECH-DEBT.md 同提交删掉 `router.ts` 条目（行数债消失，按「清账」规则）。
 
-## v2.17.6-asulada.1 · fork 首发（2026-11-28）：并入上游 v2.17.5，加媒体块投影与授权根 realpath
+## v2.18.0 · database.ts 按表族拆分（2026-10-31）
 
 **基于什么**：TECH-DEBT.md 行数表的 `src/host/database.ts` 条目（issue #5）——
 1 005 行超 600 预算，用户数据（根/设备/配对/回收站/幂等/审计）全在一个类里，
@@ -3124,7 +3534,7 @@ dsh-companion 设置页要对照官方 Web 界面（`dsh-client-ui-settings-mode
 - `pnpm exec vitest run tests/settings-adapter.spec.ts`：4 例全绿。
 - `pnpm exec tsc --noEmit` 无错误。
 
-## v2.17.6-asulada.1 · fork 首发（2026-11-28）：并入上游 v2.17.5，加媒体块投影与授权根 realpath
+## v2.18.0 · 推送拓扑改为「国内源为主」（2026-10-20）
 
 ### 基于什么
 

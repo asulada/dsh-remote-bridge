@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <img src="assets/promo-16x9.en.png" alt="dsh-remote-bridge: the Phone settings panel (five cards in the main list plus an Advanced settings group)" width="100%">
+  <img src="assets/promo-16x9.en.png" alt="dsh-remote-bridge: the Phone settings panel (four cards in the main list plus an Advanced settings group)" width="100%">
 </p>
 
 <p align="center">
@@ -17,13 +17,13 @@
 
 <p align="center">
   <a href="./README.md">中文</a> ·
-  <img alt="Version" src="https://img.shields.io/badge/version-v2.17.6-asulada.1-087f8c">
+  <img alt="Version" src="https://img.shields.io/badge/version-v2.19.1-asulada.1-087f8c">
   <img alt="DSH plugin" src="https://img.shields.io/badge/DeepSeek_Harness-plugin-1f2328">
   <img alt="Platforms" src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-586069">
   <img alt="License" src="https://img.shields.io/badge/license-AGPL--3.0-2da44e">
 </p>
 
-`dsh-remote-bridge` is the remote-access bridge plugin for DeepSeek Harness (DSH). It translates DSH's private remote protocol into **two device protocol surfaces**: the bidirectional `/ws/mobile` frames (every new capability lands only here, since v2.8) and the versioned REST `/api/v1` (legacy: frozen, shrink-only, being retired) so dsh-Chat ([GitHub](https://github.com/westanke/dsh-Chat) · [Gitee](https://gitee.com/westanke/dsh-Chat)), among other trusted clients, can keep using the same chat, workspace, and file capabilities while away from the machine. On the desktop it provides a **Phone settings** section inside your DSH settings, rendering collapsible cards inline: five in the main list (Remote / Public tunnel / Devices / Trash / App download) plus a collapsed-by-default **Advanced settings** group holding Roots, Image reading and Plugins — every card folds on its own and several may stay open at once.
+`dsh-remote-bridge` is the remote-access bridge plugin for DeepSeek Harness (DSH). It translates DSH's private remote protocol into **two device protocol surfaces**: the bidirectional `/ws/mobile` frames (every new capability lands only here, since v2.8) and the versioned REST `/api/v1` (legacy: frozen, shrink-only, being retired) so dsh-Chat ([GitHub](https://github.com/westanke/dsh-Chat) · [Gitee](https://gitee.com/westanke/dsh-Chat)), among other trusted clients, can keep using the same chat, workspace, and file capabilities while away from the machine. On the desktop it provides a **Phone settings** section inside your DSH settings, rendering collapsible cards inline: four in the main list (Remote / Public tunnel / Devices / App download) plus a collapsed-by-default **Advanced settings** group holding Roots, Image reading and Plugins — every card folds on its own and several may stay open at once.
 
 **Who it is for**: people who use DSH as their main tool but do not want to be tied to the desk. Remote access is **off by default** — until you enable it, the plugin listens on loopback only, so installing it never exposes the machine to the LAN by itself.
 
@@ -38,7 +38,7 @@ The interface is bilingual and defaults to Chinese. Prebuilt packages run on Win
 
 ## What it looks like
 
-The desktop entry lives **inside your DSH settings**: look for the section titled **📱 Phone settings**, which renders collapsible cards inline (five in the main list plus an Advanced settings group) — no second dialog. It is settings-only and contains **no file tree**: the standalone page `/dsh-workspace` and its file tree and CodeMirror editor were deleted in 2.2.0. The reason and the cost are covered in "No file-management UI on the desktop" below.
+The desktop entry lives **inside your DSH settings**: look for the section titled **📱 Phone settings**, which renders collapsible cards inline (four in the main list plus an Advanced settings group) — no second dialog. It is settings-only and contains **no file tree**: the standalone page `/dsh-workspace` and its file tree and CodeMirror editor were deleted in 2.2.0. The reason and the cost are covered in "No file-management UI on the desktop" below.
 
 Remote access remains disabled until a local administrator chooses a bind address, port, and initial device permissions.
 
@@ -145,10 +145,9 @@ The entry lives in DSH settings under the title **Phone settings**. It renders s
 | Section | Purpose |
 | --- | --- |
 | Roots | Add or remove authorized directories and set display labels. The current DSH workspace is registered automatically as a **default root** — it cannot be removed, but it stays fully accessible |
-| Remote | Set bind IP/port, enable remote access, and create pairing codes |
+| Remote | Set bind IP/port, pick an address range (LAN / WAN+private net / tunnel+IPv6 / everything), enable remote access, and create pairing codes — the addresses appear right under the code |
 | Devices | Inspect and revoke device scopes and per-root grants |
 | Image reading | Set the handoff directory (the image-reading path); shows the read-only factory default `.dsh-images` and the fallback directory |
-| Trash | View and restore deleted entries (only deletions made from the phone app appear here) |
 | Plugins | See what this profile has installed, enable or disable it, check for updates, and jump to the kernel's plugin list |
 | App download | Scan to install dsh-Chat; the codes point at both hosts' Releases list pages |
 
@@ -210,10 +209,15 @@ Once the app is installed, generate a **connection code** or a pairing code unde
 
 The connection code is one line, `<url1>,<url2>,…#<pairingCode>`: the left half is an
 **ordered candidate list** (tunnel first, then the LAN and virtual-network addresses detected on
-this machine), the right half is an 8-character, 10-minute, single-use pairing code. A client that
+this machine), the right half is a 10-digit, 10-minute, single-use pairing code (such as `48291-30675`). A client that
 probes picks the local address at home and the tunnel when you are away, so one line works in both
 places; older clients that only read the first entry still get the tunnel, which works everywhere.
 Add your own public address (DDNS + port forwarding, or IPv6) by passing it in `endpoints`.
+
+Both the host command `/tunnel` and the `open_tunnel_config` tool accept one optional address
+range — `lan` (LAN addresses only, no tunnel), `wan` (public IPv4 + virtual network + every IPv6,
+no tunnel), `tun` (tunnel + every IPv6) or `all` (the default, unchanged from 2.17.x). The range
+only trims which addresses come back; verbs such as `stop` are still rejected.
 
 Since 2.17.0 the long `DSH1:` text is no longer generated (issue #28): a 400+ character single-line
 credential gets **characters dropped** when forwarded through WeChat or email, which turned the
@@ -229,6 +233,28 @@ The public API is independent of DSH private wire protocols. Authorized clients 
 - select Agents, models, and reasoning effort;
 - inspect or update built-in and fully custom model providers;
 - manage files and trash within explicitly granted roots.
+
+### Turning remote access on without the WebUI: `/remote`
+
+The command above opens a tunnel. If all you need is the phone connecting **at home**, use `/remote`:
+it turns the listener on, issues a pairing code, and hands back **the addresses and the code together** —
+no trip back to the desktop UI.
+
+```
+/remote [lan|wan|all|off]
+```
+
+`lan` / `wan` return that class of address only (no tunnel, same meaning as the `/tunnel` arguments),
+`all` is the default (unchanged from 2.17.x), and `off` closes remote access (back to loopback only).
+`tun` is deliberately not accepted — use `/tunnel` when you want a public tunnel; `/remote` never starts
+cloudflared, because getting a LAN code should not depend on whether cloudflared can be downloaded (issue #1).
+In an IM window the agent can call the `open_remote_access` tool (`{action, scope}`) and replies with the
+same "addresses + code" pair, credential first so it can be forwarded verbatim.
+
+**No QR code on the client? You do not need one**: the one-line code is the credential — paste it into the
+app's import box. For installing the client itself, the dsh-Go **Access** panel shows two download QR codes
+(GitHub / Gitee, the same `assets/app-qr-chat-*.png` files the WebUI uses) plus an "Enable & get code"
+button that simply asks dsh-Go to run `/remote` in the current conversation.
 
 ## Remote access and security
 
@@ -248,7 +274,7 @@ The following controls remain active over both HTTP and HTTPS:
   provider that already stores a credential to a new host also requires a fresh API key
   (the kernel sends that key to the address, so this is a credential boundary, not just SSRF).
 
-Only a loopback client may add roots, change device grants, create pairing codes, configure the listener, or permanently purge trash.
+Only a loopback client may add roots, change device grants, create pairing codes, configure the listener, or permanently purge trash; the desktop settings panel no longer offers a trash card (the phone app and the REST file endpoints still do).
 
 ### Local LLM endpoints (ollama / LM Studio)
 
@@ -432,7 +458,7 @@ pnpm pack
 
 v2.5.0 was verified on DSH **0.2.1-rc.2** on real hardware: all 14/14 host services injected, the three jobs endpoints exercised, and the permission catalog returned the kernel's real three presets. **The current development baseline** is upstream `dsh-v0.2.2-rc.4` (commit `3f321d32bfe382212a8ed8785c1d47a5a300aa23`); see `engines.dsh` above for the supported range. CI covers Windows, Ubuntu, and macOS on **two kernel versions each** (`0.2.2-rc.1` and `0.2.2-rc.4`) — the lower bound and the near-upper bound of the range declared in `engines.dsh` (issue #26, phase 0.1).
 
-**Current HEAD (v2.17.6-asulada.1) test set**: 98 test files / **1114 cases** (`npx vitest list`). Unreleased changes include the read-only `questions` frame, frame-limit failure handling (`/ws/mobile` sends a `FRAME_TOO_LARGE` error frame before closing with `1009` and a `limitBytes` close reason), and the background-job fetch frames; the default 1 MiB frame limit is unchanged. Run `pnpm check` before merging for the full gate.
+**Current HEAD (v2.19.1-asulada.1) test set**: 99 test files / **1228 cases** (`npx vitest list`). v2.19.0 fixes three things in the phone access panel (QR codes moved to the end, side by side and smaller; "enable and get code" runs directly from the non-chat entry; `/remote` no longer stops on an empty root list), and keeps everything from the v2.18.0 line (details in `docs/project/CHANGELOG-DEV.md`); the default 1 MiB frame limit is unchanged. Run `npm run check` before merging for the full gate.
 
 **v2.14.0 verification status**: 93 test files / **1021 cases** green; `typecheck`, `docs:check`,
 and the build all pass. This release catches dsh-Chat up on queue management and goal activation
@@ -508,7 +534,7 @@ was not exercised once over IM on real hardware.
 the build pass. This release turns the config text into an **ordered candidate list** (`MOB-016`,
 issue IKX5K7): one `DSH1:` now carries the tunnel, the LAN address and the virtual-network address,
 with the tunnel first (the tunnel works both at home and away, and older clients that only read
-`endpoints[0]` still work); preferring LAN is the client's job — probing and ranking (`dsh-companion`
+`endpoints[0]` still work); preferring LAN is the client's job — probing and ranking (`dsh-Chat`; the historical `dsh-companion` is no longer maintained)
 already does it, and both `dsh-Chat` clients now do too). New `composeCandidates()`; `POST /manage/config/text`
 accepts `includeTunnel: true` (**off by default** — generating text is a read-only action and must
 not silently open a public ingress). The `open_tunnel_config` tool now tells the model to put the
@@ -586,7 +612,7 @@ inside the zero-change set, and 4 slots retained with 0 removed.
 
 ## Project
 
-- Version: `v2.17.6-asulada.1`
+- Version: `v2.19.1-asulada.1`
 - **v2.9.0 makes teammates (sub-sessions) readable**: the phone's team panel could list members and
   sub-sessions but could not open a single one, because `sessions.list` filters out every row with
   `origin === 'subagent'` (the bridge's own `dsh-0.2-bridge.ts:2327`, with a comment explaining that

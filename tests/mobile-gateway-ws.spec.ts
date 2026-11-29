@@ -603,6 +603,105 @@ describe('mobile gateway WebSocket (/ws/mobile) — WS-first RPC', () => {
     socket.close()
   })
 
+  it('carries the pinned session set on the workspaces frame', async () => {
+    const { database, root, url } = await startHarness({
+      apiOverrides: api => ({
+        workspace: {
+          ...api.workspace,
+          list: async (request: { rpcId: string }) => ({
+            rpcId: request.rpcId,
+            result: {
+              ok: true,
+              value: { items: [], archivedSessionIds: [], pinnedSessionIds: ['sess-1', 'sess-2'] },
+            },
+          }),
+        },
+      }),
+    })
+    const { socket, frames } = await authed(database, root.id, url)
+
+    socket.send(JSON.stringify({ type: 'workspaces' }))
+    await nextKind(frames, 'workspaces')
+
+    const data = frames.find(frame => frame.kind === 'workspaces')?.data as
+      { pinnedSessionIds?: string[]; workspaces?: unknown[] }
+    // 内核 pin 顺序 = 最近置顶在前，桥原样透传，不重排。
+    expect(data.pinnedSessionIds).toEqual(['sess-1', 'sess-2'])
+    expect(data.workspaces).toEqual([])
+    socket.close()
+  })
+
+  it('pins and unpins a visible session over frames, idempotently', async () => {
+    let pinned: string[] = []
+    const kernelCalls: Array<{ op: string; sessionId: string }> = []
+    const { database, root, url } = await startHarness({
+      apiOverrides: api => ({
+        workspace: {
+          ...api.workspace,
+          list: async (request: { rpcId: string }) => ({
+            rpcId: request.rpcId,
+            result: {
+              ok: true,
+              value: { items: [], archivedSessionIds: [], pinnedSessionIds: [...pinned] },
+            },
+          }),
+          pinSession: async (request: { rpcId: string; payload: { sessionId: string } }) => {
+            kernelCalls.push({ op: 'pin', sessionId: request.payload.sessionId })
+            // 内核语义：已置顶 → no-op；新置顶 → 插到最前。
+            if (!pinned.includes(request.payload.sessionId)) pinned = [request.payload.sessionId, ...pinned]
+            return { rpcId: request.rpcId, result: { ok: true, value: { pinnedSessionIds: [...pinned] } } }
+          },
+          unpinSession: async (request: { rpcId: string; payload: { sessionId: string } }) => {
+            kernelCalls.push({ op: 'unpin', sessionId: request.payload.sessionId })
+            pinned = pinned.filter(id => id !== request.payload.sessionId)
+            return { rpcId: request.rpcId, result: { ok: true, value: { pinnedSessionIds: [...pinned] } } }
+          },
+        },
+      }),
+    })
+    const { socket, frames } = await authed(database, root.id, url)
+
+    const reply = async (kind: string, requestId: string) => {
+      const frame = await awaitNewFrame(
+        frames,
+        frames.length - 1,
+        candidate => candidate.kind === kind && (candidate.data as { requestId?: string } | undefined)?.requestId === requestId,
+        `${kind} ${requestId}`,
+      )
+      return frame.data as { sessionId?: string; pinnedSessionIds?: string[] }
+    }
+
+    socket.send(JSON.stringify({ type: 'session-pin', sessionId: 'sess-1', requestId: 'pin-1' }))
+    const first = await reply('session-pinned', 'pin-1')
+    expect(first.sessionId).toBe('sess-1')
+    expect(first.pinnedSessionIds).toEqual(['sess-1'])
+
+    // 幂等：重复 pin 不报错、集合不重复。
+    socket.send(JSON.stringify({ type: 'session-pin', sessionId: 'sess-1', requestId: 'pin-2' }))
+    const second = await reply('session-pinned', 'pin-2')
+    expect(second.pinnedSessionIds).toEqual(['sess-1'])
+
+    socket.send(JSON.stringify({ type: 'session-unpin', sessionId: 'sess-1', requestId: 'unpin-1' }))
+    const third = await reply('session-unpinned', 'unpin-1')
+    expect(third.pinnedSessionIds).toEqual([])
+
+    // 未置顶的 id 再 unpin 也是 no-op（内核保证）。
+    socket.send(JSON.stringify({ type: 'session-unpin', sessionId: 'sess-1', requestId: 'unpin-2' }))
+    const fourth = await reply('session-unpinned', 'unpin-2')
+    expect(fourth.pinnedSessionIds).toEqual([])
+
+    // 越权：不在本设备可见集合里的会话必须被桥拒掉，根本到不了内核。
+    socket.send(JSON.stringify({ type: 'session-pin', sessionId: 'sess-hidden', requestId: 'pin-hidden' }))
+    await nextKind(frames, 'error')
+    const denied = frames.filter(frame => frame.kind === 'error').at(-1)?.data as
+      { code?: string; requestId?: string }
+    expect(denied.code).toBe('SESSION_NOT_FOUND')
+    expect(denied.requestId).toBe('pin-hidden')
+    // 四次合法调用之后没有第五次 → 越权请求在桥内就被挡住。
+    expect(kernelCalls).toHaveLength(4)
+    socket.close()
+  })
+
   it('cancels a pending question over question-cancel (rpcId) and echoes action:cancel', async () => {
     const cancelCalls: Array<{ sessionId: string; rpcId?: string; callId?: string }> = []
     const { database, root, url } = await startHarness({
@@ -1318,8 +1417,10 @@ describe('mobile gateway WebSocket (/ws/mobile) — schedule & speech remote fal
     return { handle, calls }
   }
 
-  async function authed(database: WorkspaceDatabase, rootId: string, url: string) {
-    const pairing = database.createPairing([rootId], ['chat.read'] as never)
+  // 定时任务帧自 v2.18.x 起按读/写分档校验 scope；既有用例都在「两档齐备」的正常路径上，
+  // 单 scope 的拒绝矩阵见下方专门的用例。
+  async function authed(database: WorkspaceDatabase, rootId: string, url: string, scopes: string[] = ['chat.read', 'chat.write']) {
+    const pairing = database.createPairing([rootId], scopes as never)
     const credentials = database.exchangePairing(pairing.code, 'Mobile device')
     const socket = connect(url, {
       protocols: 'dsh-mobile-v1',
@@ -1366,6 +1467,80 @@ describe('mobile gateway WebSocket (/ws/mobile) — schedule & speech remote fal
     await nextKind(frames, 'error')
     const error = frames.find(frame => frame.kind === 'error')?.data as { code?: string }
     expect(error.code).toBe('BAD_REQUEST')
+    socket.close()
+  })
+
+  /** 等 schedule 自回的 error 帧（它不是连接级错误，不能走 awaitNewFrame 的「见 error 即抛」）。 */
+  async function scheduleError(frames: Array<{ kind?: string; data?: unknown }>, requestType: string) {
+    for (let index = 0; index < 100; index += 1) {
+      const hit = frames.find(frame => frame.kind === 'error'
+        && (frame.data as { requestType?: string } | undefined)?.requestType === requestType)
+      if (hit !== undefined) return hit.data as { code?: string; message?: string; requestType?: string; requestId?: string }
+      await new Promise(resolve => setTimeout(resolve, 10))
+    }
+    throw new Error(`Timed out waiting for schedule error requestType=${requestType}`)
+  }
+
+  it('lets a chat.read device read catalog/view but refuses every schedule write frame', async () => {
+    const remote = fakeRemote()
+    const { database, root, url } = await startHarness({ hostRemote: remote.handle })
+    const { socket, frames } = await authed(database, root.id, url, ['chat.read'])
+    socket.send(JSON.stringify({ type: 'schedule-catalog', requestId: 'ro-catalog' }))
+    await nextKind(frames, 'schedule-catalog')
+    socket.send(JSON.stringify({ type: 'schedule-list', requestId: 'ro-list', sessionId: 'sess-1' }))
+    await nextKind(frames, 'schedule-list')
+    socket.send(JSON.stringify({ type: 'schedule-history', requestId: 'ro-history', sessionId: 'sess-1', id: 's1', limit: 10 }))
+    await nextKind(frames, 'schedule-history')
+    socket.send(JSON.stringify({ type: 'schedule-view', requestId: 'ro-view', request: { id: 's1' } }))
+    await nextKind(frames, 'schedule-view')
+
+    for (const [type, extra] of [
+      ['schedule-create', { request: { id: 's1', cron: '0 9 * * *' } }],
+      ['schedule-edit', { request: { id: 's1' } }],
+      ['schedule-run', { request: { id: 's1' } }],
+      ['schedule-delete', { sessionId: 'sess-1', id: 's1' }],
+    ] as const) {
+      const requestId = `ro-${type}`
+      socket.send(JSON.stringify({ type, requestId, ...extra }))
+      const error = await scheduleError(frames, type)
+      expect(error).toMatchObject({ code: 'FORBIDDEN_SCOPE', message: `${type} needs chat.write scope.`, requestType: type, requestId })
+    }
+    socket.close()
+  })
+
+  it('lets a chat.write device create but refuses the schedule read frames', async () => {
+    const remote = fakeRemote()
+    const { database, root, url } = await startHarness({ hostRemote: remote.handle })
+    const { socket, frames } = await authed(database, root.id, url, ['chat.write'])
+    socket.send(JSON.stringify({ type: 'schedule-create', requestId: 'wo-create', request: { id: 's1', cron: '0 9 * * *' } }))
+    await nextKind(frames, 'schedule-create')
+
+    socket.send(JSON.stringify({ type: 'schedule-catalog', requestId: 'wo-catalog' }))
+    expect(await scheduleError(frames, 'schedule-catalog')).toMatchObject({
+      code: 'FORBIDDEN_SCOPE', message: 'schedule-catalog needs chat.read scope.', requestType: 'schedule-catalog', requestId: 'wo-catalog',
+    })
+    socket.send(JSON.stringify({ type: 'schedule-history', requestId: 'wo-history', sessionId: 'sess-1', id: 's1', limit: 10 }))
+    expect(await scheduleError(frames, 'schedule-history')).toMatchObject({
+      code: 'FORBIDDEN_SCOPE', message: 'schedule-history needs chat.read scope.', requestType: 'schedule-history', requestId: 'wo-history',
+    })
+    socket.close()
+  })
+
+  it('refuses both schedule read and write frames for a device without any chat scope', async () => {
+    const remote = fakeRemote()
+    const { database, root, url } = await startHarness({ hostRemote: remote.handle })
+    const { socket, frames } = await authed(database, root.id, url, ['files.read', 'files.write'])
+    socket.send(JSON.stringify({ type: 'schedule-catalog', requestId: 'no-catalog' }))
+    expect(await scheduleError(frames, 'schedule-catalog')).toMatchObject({
+      code: 'FORBIDDEN_SCOPE', message: 'schedule-catalog needs chat.read scope.', requestType: 'schedule-catalog', requestId: 'no-catalog',
+    })
+    socket.send(JSON.stringify({ type: 'schedule-create', requestId: 'no-create', request: { id: 's1', cron: '0 9 * * *' } }))
+    expect(await scheduleError(frames, 'schedule-create')).toMatchObject({
+      code: 'FORBIDDEN_SCOPE', message: 'schedule-create needs chat.write scope.', requestType: 'schedule-create', requestId: 'no-create',
+    })
+    // 被拒的帧不得触达内核（授权先于业务，连服务可用性都不该暴露）。
+    expect(remote.calls).not.toContainEqual({ namespace: 'schedule', method: 'catalog' })
+    expect(remote.calls).not.toContainEqual({ namespace: 'schedule', method: 'create' })
     socket.close()
   })
 
@@ -1535,6 +1710,7 @@ function fakeApi(initialMuxFrames: unknown[] = [], projection: 'sequenced' | 'mi
           value: {
             items: workspaceItems,
             archivedSessionIds: [],
+            pinnedSessionIds: [],
           },
         },
       }),
@@ -1546,6 +1722,15 @@ function fakeApi(initialMuxFrames: unknown[] = [], projection: 'sequenced' | 'mi
           result: { ok: true, value: { workspace } },
         }
       },
+      // 置顶写面：默认桩只验证 wire 形状；需要真实集合语义的用例用 apiOverrides 覆盖。
+      pinSession: async (request: { rpcId: string; payload: { sessionId: string } }) => ({
+        rpcId: request.rpcId,
+        result: { ok: true, value: { pinnedSessionIds: [request.payload.sessionId] } },
+      }),
+      unpinSession: async (request: { rpcId: string }) => ({
+        rpcId: request.rpcId,
+        result: { ok: true, value: { pinnedSessionIds: [] } },
+      }),
     },
     events: { mux: muxWithInitial, host: empty },
     userQuestions: {

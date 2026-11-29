@@ -1,10 +1,10 @@
 /**
  * 会话生命周期 WS 处理器（/ws/mobile）。
  *
- * 处理 session-create / session-cancel / session-archive / session-rename / fork /
- * workspace-create，与 `dsh-plugin-mobile-gateway` 对齐：session-create 提前创建空会话，
- * cancel 只停当前回合，archive/rename 同步投影，fork 从历史某轮分叉，
- * workspace-create 对已存在目录幂等创建工作区。
+ * 处理 session-create / session-cancel / session-archive / session-rename / session-pin /
+ * session-unpin / fork / workspace-create，与 `dsh-plugin-mobile-gateway` 对齐：session-create
+ * 提前创建空会话，cancel 只停当前回合，archive/rename 同步投影，pin/unpin 改注册表级
+ * 置顶集合，fork 从历史某轮分叉，workspace-create 对已存在目录幂等创建工作区。
  */
 import { resolve as resolvePath } from 'node:path'
 import type { Principal } from '../shared/contracts.ts'
@@ -33,12 +33,20 @@ export class SessionHandler {
         return await this.handleSessionArchive(principal, frame)
       case 'session-rename':
         return await this.handleSessionRename(principal, frame)
+      case 'session-pin':
+        return await this.handleSessionPin(principal, frame)
+      case 'session-unpin':
+        return await this.handleSessionUnpin(principal, frame)
       case 'session-wait':
         return await this.handleSessionWait(principal, frame as SessionWaitFrame)
       case 'fork':
         return await this.handleFork(principal, frame)
       case 'workspace-create':
         return await this.handleWorkspaceCreate(principal, frame)
+      case 'workspace-update':
+        return await this.handleWorkspaceUpdate(principal, frame)
+      case 'workspace-delete':
+        return await this.handleWorkspaceDelete(principal, frame)
       default:
         return false
     }
@@ -114,6 +122,36 @@ export class SessionHandler {
       this.sendFrame({ kind: 'session-archived', data: { sessionId } })
     } catch (error) {
       this.reportError(error, 'Failed to archive session.')
+    }
+    return true
+  }
+
+  private async handleSessionPin(principal: Principal, frame: ClientFrame): Promise<boolean> {
+    const sessionId = typeof frame.sessionId === 'string' ? frame.sessionId : undefined
+    if (sessionId === undefined) {
+      this.sendFrame({ kind: 'error', data: { code: 'MISSING_PARAMS', message: 'session-pin needs sessionId.' } })
+      return true
+    }
+    try {
+      const pinnedSessionIds = await this.chat.pinSession(principal, sessionId)
+      this.sendFrame({ kind: 'session-pinned', data: { sessionId, pinnedSessionIds } })
+    } catch (error) {
+      this.reportError(error, 'Failed to pin session.')
+    }
+    return true
+  }
+
+  private async handleSessionUnpin(principal: Principal, frame: ClientFrame): Promise<boolean> {
+    const sessionId = typeof frame.sessionId === 'string' ? frame.sessionId : undefined
+    if (sessionId === undefined) {
+      this.sendFrame({ kind: 'error', data: { code: 'MISSING_PARAMS', message: 'session-unpin needs sessionId.' } })
+      return true
+    }
+    try {
+      const pinnedSessionIds = await this.chat.unpinSession(principal, sessionId)
+      this.sendFrame({ kind: 'session-unpinned', data: { sessionId, pinnedSessionIds } })
+    } catch (error) {
+      this.reportError(error, 'Failed to unpin session.')
     }
     return true
   }
@@ -209,6 +247,49 @@ export class SessionHandler {
     } catch (error) {
       this.reportError(error, 'Failed to create workspace.')
     }
+    return true
+  }
+
+  // ───────────────────────── workspace-update / workspace-delete ─────────────────────────
+
+  /**
+   * workspace-update：{workspaceId, name} → `workspace-updated {workspace}`。
+   *
+   * 与 REST `PATCH /chat/workspaces/{workspaceId}` 同源（都走 `chat.renameWorkspace`：
+   * 工作区不可见 → 404 `WORKSPACE_NOT_FOUND`；名字去空白后为空 → 400
+   * `WORKSPACE_TITLE_INVALID`；改名后落到授权根外 → 403 `WORKSPACE_OUTSIDE_ROOT`）。
+   * 与 REST 一样先判 `chat.write`：写权限缺失不该等到业务分支深处才报。
+   */
+  private async handleWorkspaceUpdate(principal: Principal, frame: ClientFrame): Promise<boolean> {
+    if (!principal.scopes.has('chat.write')) {
+      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'workspace-update needs chat.write scope.')
+    }
+    const workspaceId = typeof frame.workspaceId === 'string' && frame.workspaceId !== '' ? frame.workspaceId : undefined
+    const name = typeof frame.name === 'string' ? frame.name : undefined
+    if (workspaceId === undefined || name === undefined) {
+      throw new ApiError(400, 'MISSING_PARAMS', 'workspace-update needs workspaceId and name.')
+    }
+    const workspace = await this.chat.renameWorkspace(principal, workspaceId, name)
+    this.sendFrame({ kind: 'workspace-updated', data: { workspace } })
+    return true
+  }
+
+  /**
+   * workspace-delete：{workspaceId} → `workspace-deleted {workspaceId}`。
+   *
+   * 与 REST `DELETE /chat/workspaces/{workspaceId}` 同源（`chat.deleteWorkspace`；
+   * 只注销工作区，**不动**磁盘目录 —— 与 REST 完全一致，避免「删卡片连文件一起删」）。
+   */
+  private async handleWorkspaceDelete(principal: Principal, frame: ClientFrame): Promise<boolean> {
+    if (!principal.scopes.has('chat.write')) {
+      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'workspace-delete needs chat.write scope.')
+    }
+    const workspaceId = typeof frame.workspaceId === 'string' && frame.workspaceId !== '' ? frame.workspaceId : undefined
+    if (workspaceId === undefined) {
+      throw new ApiError(400, 'MISSING_PARAMS', 'workspace-delete needs workspaceId.')
+    }
+    await this.chat.deleteWorkspace(principal, workspaceId)
+    this.sendFrame({ kind: 'workspace-deleted', data: { workspaceId } })
     return true
   }
 

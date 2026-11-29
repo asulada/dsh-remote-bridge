@@ -25,7 +25,8 @@ import { PLUGIN_VERSION } from '../shared/version.ts'
  * 这份清单同时服务两个目的，**同一项能力位对它们意味着不同的事**：
  *
  * 1. **我方客户端的分支判据** —— 目前只有 3 项：
- *    `approvals-v1` / `questions-v1`（`dsh-companion` 的 `REQUIRED_CAPABILITIES`：
+ *    `approvals-v1` / `questions-v1`（历史 `dsh-companion` 的 `REQUIRED_CAPABILITIES`，
+ *    该仓已停止更新；仅作历史兼容依据：
  *    缺了就明说「插件过旧、卡片不会出现」）与 `session-archive-list-v1`
  *    （决定会话面板是否显示「已归档」入口）。
  * 2. **对外声明** —— 其余所有能力位（数量以本文件数组为准，勿在注释里写数字，
@@ -55,26 +56,32 @@ export const BRIDGE_CAPABILITIES: readonly string[] = [
   'device-pairing-v1', // POST /pairings/exchange、GET /devices/self
   // —— 文件 ——
   'file-browse-v1', // GET /roots、GET /roots/{rootId}/entries、GET /roots/{rootId}/content
-  'file-write-v1', // POST/PATCH/DELETE /roots/{rootId}/entries、PUT /roots/{rootId}/content
-  'file-trash-v1', // GET /trash、POST /trash/{trashId}/restore
+  // 2026-11-28 起帧面补齐：写/改名/删除走 file-write、file-rename、file-delete，
+  // 回收站走 trash-list、trash-restore（与列出的 REST 路径同一实现）。
+  'file-write-v1', // 帧 file-write/file-rename/file-delete + POST/PATCH/DELETE /roots/{rootId}/entries、PUT /roots/{rootId}/content
+  'file-trash-v1', // 帧 trash-list/trash-restore + GET /trash、POST /trash/{trashId}/restore
   // —— 会话 ——
   'session-list-v1', // GET /chat/sessions、POST /chat/sessions
   'session-rename-v1', // PATCH /chat/sessions/{sessionId}
   'session-fork-v1', // POST /chat/sessions/{sessionId}/fork
   'session-archive-v1', // POST /chat/sessions/{sessionId}/archive
   'session-archive-list-v1', // GET /chat/sessions?archived=true（列出已归档；恢复不在本桥能力内）
+  // 会话置顶（2026-11-28）：只有帧，没有 REST —— 新能力只进 `/ws/mobile`。依据是
+  // AsyncAPI 的四个帧名（session-pin / session-unpin 及其同名应答 session-pinned /
+  // session-unpinned）；`workspaces` 帧同时开始带 `pinnedSessionIds`。
+  'session-pin-v1', // WS: session-pin / session-unpin / session-pinned / session-unpinned
   'history-v1', // GET/POST /chat/sessions/{sessionId}/messages
   // 子会话（团队成员）历史的**只读**窄口（2026-10-30）。为什么必须是独立一位：
   // 子会话被 `sessions.list` 刻意滤掉，`history-v1` 那条路径对子会话 id 永远 404 ——
   // 客户端拿 history-v1 探测不到「这个桥能不能读团队成员的历史」。依据是新路径本身。
-  'subagent-history-v1', // GET /chat/sessions/{leadSessionId}/subagents/{subagentId}/messages
+  'subagent-history-v1', // 帧 subagent-history + GET /chat/sessions/{leadSessionId}/subagents/{subagentId}/messages
   'turn-cancel-v1', // POST /chat/runs/{id}/cancel
   'session-config-v1', // GET /chat/sessions/{id}/models、PUT …/model、PUT …/agent-preset
   'commands-v1', // GET/POST /chat/sessions/{sessionId}/commands
   'agent-presets-v1', // GET /chat/agent-presets
   // —— 工作区与设置 ——
   'workspace-list-v1', // GET/POST /chat/workspaces
-  'workspace-manage-v1', // PATCH/DELETE /chat/workspaces/{workspaceId}
+  'workspace-manage-v1', // 帧 workspace-update/workspace-delete + PATCH/DELETE /chat/workspaces/{workspaceId}
   'provider-settings-v1', // GET/POST /settings/providers（含 PATCH/DELETE 与 discover）
   'model-catalog-v1', // GET /settings/models
   'plugin-inventory-v1', // GET /settings/plugins

@@ -1,7 +1,23 @@
-# 当前状态
-
-- 日期：2026-11-27（**已发版 v2.17.5：帧上限失败体验、后台任务三帧、待处理提问 `questions` 帧、内核 RPC 超时归一**；上一版 v2.17.4 是 IPv6 支持、设备名同步与 App 下载二维码收口，v2.16.0 是多路配置码 + `open_tunnel_config` 回执改形，v2.15.0 是 dsh-Go 原生界面 + kernel-call 白名单放行 `skills/list`）
-- **v2.17.5（2026-11-27）· 帧上限失败体验 + `questions` 帧 + 后台任务拉取帧**：
+- 日期：2026-11-28（**已发版 v2.18.1：dsh-Go 面板二维码挪到最后并排缩小、非会话入口「开启并取码」直接执行、`/remote` 空根不再拦路**；上一版 v2.18.0 是 Windows 双栈与 cloudflared 三平台下载、`/tunnel` 与设置面板的地址范围、`/remote` 不开 WebUI 开远程 + dsh-Go 面板下载二维码，v2.17.5 是帧上限失败体验与 `questions` 帧）
+- **v2.18.1（2026-11-28）· dsh-Go 面板排布与按钮、空根不再拦路**（AtomGit issue #5 #6 #7 #8）：
+  接入面板两张下载二维码挪到**最底部**、放进一个 `row`（`style.columns:'equal'`、`gap:'S'`、`align:'center'`，
+  根节点 `v: 2` 让老 App 之外的渲染器按 flex 平分而不是按 160dp 最小宽塌成一列）、`aspect: 1`，
+  窄屏实际尺寸约为改前一半；`caption` 从下载页 URL 改成 `GitHub` / `Gitee` 短标签，文案改「第一次装客户端」。
+  面板「开启并取码」在**非会话入口直接执行**（后台 `openRemoteForCommand('all','dsh-go-panel')`，
+  2 秒内完成就把码与地址写进 `data.pairingCode` / `data.pairingUrls`，超时回「完成后会自己出现」；
+  会话入口仍走 `command` 效果），审计带 `via: 'dsh-go-panel'`。
+  `/remote` 空根不再拦路：`rootIdsOrThrow` → async `rootIdsFor`（为空先现场补登记一次工作区根再读，
+  仍为空也照开照发码），`RemoteCommandResult.rootCount` 让回执在空根时追加 `NO_ROOT_HINT`。
+  测试集 99 文件 / **1182 用例**；**验证**：`pnpm check` 四道门通过。
+- **v2.18.0（2026-11-28）· Windows 双栈 + cloudflared 三平台 + 两处地址范围 + `/remote`**（AtomGit issue #1 #2 #3 #4）：
+  Windows 默认监听改为 `::` 双栈（存量 `0.0.0.0` 启动时就地迁移），回环仍固定 `127.0.0.1`；
+  cloudflared 认三平台归档名（`windows-amd64.exe` / `darwin-*.tgz`）、tgz 解包、`.exe` 落盘，
+  下载前先找数据目录 → `~/.dsh/cloudflared-bin/` → `PATH`；`/tunnel [lan|wan|tun|all]` 与设置面板
+  四段选择器共用 `filterCandidatesByScope`，`lan`/`wan` 不启 cloudflared；配对码改 10 位纯数字
+  并在码下列出地址；新增宿主命令 `/remote [lan|wan|all|off]` 与 `open_remote_access` 工具
+  （不开 WebUI 也能开远程取码），dsh-Go 面板加两张下载二维码与「开启并取码」（`command` 效果，
+  面板不写状态）。测试集 99 文件 / **1169 用例**；**验证**：`pnpm check` 四道门通过。
+- **已发版（v2.17.5，2026-11-27）· 帧上限失败体验 + `questions` 帧 + 后台任务拉取帧**：
   `/ws/mobile` 入站单帧超过 `maxFrameBytes` 时，先发 `kind:'error'`（`code:'FRAME_TOO_LARGE'`、
   `retryable:true`、`details.limitBytes`）再以 `1009` 关闭；close reason 为
   `FRAME_TOO_LARGE limitBytes=…`。`/api/v1/events` 的帧格式没有 `kind:'error'`，只带 close reason。
