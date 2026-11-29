@@ -51,8 +51,17 @@
 #   bash scripts/bump-release.sh rev        # 同一核心号再发一次：N +1
 #   bash scripts/bump-release.sh minor      # 次版本 +1
 #   bash scripts/bump-release.sh major      # 主版本 +1
+#   bash scripts/bump-release.sh tag        # 版本号已经写好、只差发版：不抬版本、不提交，只打 tag
 #   bash scripts/bump-release.sh --dry-run  # 只算、只打印，不动任何文件、不推
 #   PUSH_TAG=0 bash scripts/bump-release.sh # 提交与 tag 都留在本地，一个字节都不推
+#
+# ## tag 模式（版本号已经落盘的时候）
+#
+# `tag` 子命令不碰版本号、不写任何文件、不提交。它只验四件事 —— tag 名等于 package.json 的
+# 版本、该版本在 CHANGELOG 里有条目、文档门禁绿、工作区 tracked 改动为零 —— 然后在当前 HEAD
+# 上打 annotated tag，按 `PUSH_TAG` 决定推不推。用在「版本号已经随功能提交写好、门禁也绿了，
+# 只差把 tag 推上去」：`v2.19.1-asulada.1` 就是这么发的（bump 模式会把它跳成 -asulada.2，
+# 而那一版其实一次都没发过）。
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -66,6 +75,8 @@ CHANGELOG="docs/project/CHANGELOG-DEV.md"
 BRANCH="${BRANCH:-main}"
 LEVEL="patch"
 DRY_RUN=0
+# 1 = tag 模式：不抬版本号、不改文件、不提交，只给 package.json 里现有的版本打 tag。
+TAG_ONLY=0
 # 版本后缀的固定字（`X.Y.Z-asulada.N`）：换它就等于换一套版本号口径，别随手改。
 STEM="asulada"
 # 1 = 打 tag 后推 origin（默认）；0 = 连 tag 都不推，全留在本地（本机没网/没授权时用）。
@@ -75,12 +86,42 @@ say() { printf '\033[36m%s\033[0m\n' "$*"; }
 die() { printf '\033[31m✗ %s\033[0m\n' "$*" >&2; exit 1; }
 warn() { printf '\033[33m! %s\033[0m\n' "$*" >&2; }
 
+# 打完 tag 之后的收尾：推不推、以及告诉人接下来看哪里。bump 模式与 tag 模式共用一份，
+# 免得两条路径对「分支要不要自己推」说法不一致。
+finish_tag() { # $1=tag 名
+  local tag="$1" remote slug ahead
+  if [ "${PUSH_TAG}" = "1" ]; then
+    say "推 tag ${tag} …（tag 那趟会跑 pnpm pack，把 tgz 挂上 GitHub Release）"
+    git push origin "$tag"
+  else
+    warn "PUSH_TAG=0：tag ${tag} 只在本机，没推。要发版时自己跑：git push origin ${tag}"
+  fi
+  remote="$(git remote get-url origin 2>/dev/null || echo '')"
+  slug="$(printf '%s' "$remote" | sed -E 's#.*[:/]([^/:]+/[^/:]+?)(\.git)?$#\1#')"
+  # 分支落后就明说：tag 已经指到这个提交上了，但 origin 的 main 还没走到它。
+  if git rev-parse --verify --quiet "origin/${BRANCH}" >/dev/null 2>&1; then
+    ahead="$(git rev-list --count "origin/${BRANCH}..HEAD" 2>/dev/null || echo 0)"
+    if [ "${ahead:-0}" -gt 0 ]; then
+      warn "origin/${BRANCH} 比本地少 ${ahead} 个提交（含这次的提交）；本脚本不推分支，记得自己 git push origin ${BRANCH}"
+    fi
+  fi
+  if [ "${PUSH_TAG}" = "1" ]; then
+    say "tag 推完了。看进度：https://github.com/${slug}/actions"
+    say "Release 会落在：https://github.com/${slug}/releases/tag/${tag}"
+    say "分工：分支那趟跑 pnpm check（你自己推触发），tag 那趟 pnpm pack + 发版。"
+  else
+    say "一个字节都没推。要发版就先把分支推上去让 ci.yml 绿，再 git push origin ${tag}"
+    say "Release 会落在：https://github.com/${slug}/releases/tag/${tag}"
+  fi
+}
+
 for arg in "$@"; do
   case "$arg" in
+    tag) TAG_ONLY=1 ;;
     major|minor|patch|rev) LEVEL="$arg" ;;
     --dry-run) DRY_RUN=1 ;;
-    -h|--help) sed -n '2,55p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
-    *) die "不认识的参数：${arg}（只接 major|minor|patch|rev、--dry-run）" ;;
+    -h|--help) awk 'NR > 1 && /^set -euo pipefail/ { exit } NR > 1 { sub(/^# ?/, ""); print }' "$0"; exit 0 ;;
+    *) die "不认识的参数：${arg}（只接 tag|major|minor|patch|rev、--dry-run）" ;;
   esac
 done
 
@@ -110,6 +151,44 @@ esac
 case "${SUF:-0}" in
   *[!0-9]*) die "后缀计数器不是整数：${CUR_VER}" ;;
 esac
+
+# ── 0. tag 模式：版本号已经落盘，只打 tag ─────────────────────────────────
+# 不抬版本号、不写任何文件、不提交。四条判据全过才打 tag：工作区 tracked 改动为零、
+# tag 名等于 package.json 的版本、CHANGELOG 有这一版的条目、文档门禁绿。
+if [ "$TAG_ONLY" = 1 ]; then
+  NEW_VER="$CUR_VER"
+  NEW_TAG="v$NEW_VER"
+  say "tag 模式：不抬版本号、不改文件、不提交 —— 只给 ${PKG} 里现有的 ${NEW_VER} 打 tag"
+  say "目标：${NEW_TAG} ｜ 分支 ${BRANCH} ｜ PUSH_TAG=${PUSH_TAG}（1 = 打完就推）"
+  if [ "$DRY_RUN" = 1 ]; then
+    say "DRY_RUN=1：到此为止，没打 tag、没推送。"
+    exit 0
+  fi
+  DIRTY="$(git status --porcelain --untracked-files=no || true)"
+  if [ -n "$DIRTY" ]; then
+    printf '%s\n' "$DIRTY" >&2
+    die "工作区不干净。tag 模式不提交任何东西，要求 tracked 改动为零（先提交或 stash）。"
+  fi
+  CUR_BRANCH="$(git rev-parse --abbrev-ref HEAD)"
+  [ "$CUR_BRANCH" = "$BRANCH" ] || die "当前在 ${CUR_BRANCH}，不是 ${BRANCH}（用 BRANCH=$CUR_BRANCH 覆盖）"
+  if git rev-parse -q --verify "refs/tags/$NEW_TAG" >/dev/null; then
+    die "tag ${NEW_TAG} 已存在。重发同一版请先 git tag -d ${NEW_TAG} && git push origin :refs/tags/${NEW_TAG}"
+  fi
+  grep -qE "^## v?$NEW_VER([ ·-]|$)" "$CHANGELOG" ||
+    die "${CHANGELOG} 里没有 ${NEW_VER} 的条目标题 —— 先把这一版的变更记录补上，再打 tag。"
+  say "自查：tag 名 = package.json 版本、CHANGELOG 有 ${NEW_VER} 条目"
+  if [ -x node_modules/.bin/tsx ]; then
+    say "跑文档门禁：node_modules/.bin/tsx scripts/check-project-docs.ts"
+    node_modules/.bin/tsx scripts/check-project-docs.ts || die "文档门禁红了，tag 没打。"
+    say "文档门禁通过"
+  else
+    warn "没找到 node_modules/.bin/tsx（没装依赖？），跳过文档门禁 —— tag 那趟 CI 会兜住"
+  fi
+  git tag -a "$NEW_TAG" -m "$NEW_TAG" "$(git rev-parse HEAD)"
+  say "已打 tag：${NEW_TAG} → $(git rev-parse --short HEAD)"
+  finish_tag "$NEW_TAG"
+  exit 0
+fi
 
 LAST_TAG="$(git tag --list 'v[0-9]*' --sort=-v:refname | head -n1 || true)"
 
@@ -251,31 +330,6 @@ say "已提交：chore(release): $NEW_TAG"
 git tag -a "$NEW_TAG" -m "$NEW_TAG" "$(git rev-parse HEAD)"
 say "已打 tag：$NEW_TAG"
 
-# 只推 tag。分支（${BRANCH}）由你自己推 —— 脚本把这次版本号提交留在本地，等你 push 分支时
-# 一起上去。这样「什么时候发版」由人决定：先 push 分支等 ci.yml 绿，再回来跑本脚本。
-if [ "${PUSH_TAG}" = "1" ]; then
-  say "推 tag ${NEW_TAG} …（tag 那趟会跑 pnpm pack，把 tgz 挂上 GitHub Release）"
-  git push origin "$NEW_TAG"
-else
-  warn "PUSH_TAG=0：tag ${NEW_TAG} 只在本机，没推。要发版时自己跑：git push origin ${NEW_TAG}"
-fi
-
-REMOTE_URL="$(git remote get-url origin 2>/dev/null || echo '')"
-SLUG="$(printf '%s' "$REMOTE_URL" | sed -E 's#.*[:/]([^/:]+/[^/:]+?)(\.git)?$#\1#')"
-
-# 分支落后就明说：tag 已经指到这个提交上了，但 origin 的 main 还没走到它。
-if git rev-parse --verify --quiet "origin/$BRANCH" >/dev/null 2>&1; then
-  AHEAD="$(git rev-list --count "origin/$BRANCH..HEAD" 2>/dev/null || echo 0)"
-  if [ "${AHEAD:-0}" -gt 0 ]; then
-    warn "origin/$BRANCH 比本地少 $AHEAD 个提交（含这次版本号提交）；本脚本不推分支，记得自己 git push origin $BRANCH"
-  fi
-fi
-
-if [ "${PUSH_TAG}" = "1" ]; then
-  say "tag 推完了。看进度：https://github.com/${SLUG}/actions"
-  say "Release 会落在：https://github.com/${SLUG}/releases/tag/${NEW_TAG}"
-  say "分工：分支那趟跑 pnpm check（你自己推触发），tag 那趟 pnpm pack + 发版。"
-else
-  say "一个字节都没推。要发版就先把分支推上去让 ci.yml 绿，再 git push origin ${NEW_TAG}"
-  say "Release 会落在：https://github.com/${SLUG}/releases/tag/${NEW_TAG}"
-fi
+# 推送与后续提示交给 finish_tag：它只推 tag（分支由你自己推，好让「什么时候发版」由人定），
+# tag 模式走同一份，两条路径对「分支还要自己推」的说法才不会漂。
+finish_tag "$NEW_TAG"

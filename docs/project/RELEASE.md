@@ -54,9 +54,16 @@ bash scripts/bump-release.sh            # patch：核心号 +1、N 归 1（默�
 bash scripts/bump-release.sh rev        # 同一核心号再发一次：`-asulada.N` 的 N +1
 bash scripts/bump-release.sh minor      # 次版本 +1
 bash scripts/bump-release.sh major      # 主版本 +1
+bash scripts/bump-release.sh tag        # 版本号已经写好、只差发版：不抬版本、不提交，只打 tag
 bash scripts/bump-release.sh --dry-run  # 只算、只打印，不动任何文件
 PUSH_TAG=0 bash scripts/bump-release.sh # 提交与 tag 都留在本地，一个字节都不推
 ```
+
+`tag` 模式用在「版本号已经随功能提交写好、门禁也绿了，只差把 tag 推上去」的时候。它不碰
+版本号、不写文件、不提交，只验四件事：tag 名等于 `package.json` 的版本、该版本在
+`CHANGELOG-DEV.md` 里有条目标题、文档门禁绿、工作区 tracked 改动为零。首发
+`v2.19.1-asulada.1` 就是这么发的 —— 那一刻 `package.json` 已经是 `2.19.1-asulada.1`，
+跑默认的 bump 反而会跳到 `2.19.2-asulada.1`，而 `2.19.1` 一次都没发过。
 
 **版本号口径（后缀区分，2026-11-28 用户定）**：本仓的版本形如 `X.Y.Z-asulada.N` ——
 核心号跟上游对齐（目前是并入的 v2.17.5 之后 → `2.17.6`），`-asulada.N` 是本仓在这个核心号
