@@ -817,6 +817,11 @@ assistant 消息，只有最后那条含正文。桥此前只送了 `role`，客
 | 历史 | `assistant/message` 事件的 `data.message.content` 末尾**追加**（REST `GET /chat/sessions/{id}/messages` 与 WS `history` 帧同源） |
 | 实时 | `chat.message.committed` 的 `data.media` 数组，**空则不带该字段** |
 
+**`content` 也可以是字符串**：内核历史里 `assistant/message` 的 `data.message.content` 有时不是
+块数组而是一整串文本（`hasReplyContentOf` 的 `typeof content === 'string'` 分支就是为它留的）。
+这种形状同样投影：桥把它转成 `[{type:'text',text:<原文>}, …媒体块]`，正文一个字符不改，
+只是从「字符串」变成「一个 text 块 + 追加的媒体块」。**客户端两种形状都要认**。
+
 **为什么桥来做**：手机端的 markdown 渲染器没有图片能力（`host-Chat` 的 `app/lib/ui/md_view.dart`
 全文无 image），路径点击又只认 `/` 开头的绝对路径（`app/lib/ui/workspace_link.dart:44`）——
 于是 Windows 的 `D:/…/x.png` 点不动、`D:/…/x.md` 被拼成相对路径后 404。让每个客户端各写一遍

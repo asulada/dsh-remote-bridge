@@ -161,6 +161,29 @@ describe('projectMediaIntoHistory', () => {
     const quiet = { events: [{ type: 'assistant/message', seq: 1, data: { message: { content: [{ type: 'text', text: 'hello' }] } } }], hasMore: false }
     expect(projectMediaIntoHistory(quiet)).toBe(quiet)
   })
+
+  // 内核历史里 `content` 有时是**纯字符串**（见 `hasReplyContentOf` 的 string 分支）。
+  // 早先投影只认数组，这类消息一个块都长不出来 —— 2026-11-30 真机复现：
+  // 手机端只能看到 markdown 渲染器把 `![](D:/…x.png)` 当坏图。
+  it('接受字符串 content：补一个 text 块并追加媒体块', () => {
+    const text = `![左人放大](${png})`
+    const event = { type: 'assistant/message', seq: 9, data: { message: { role: 'assistant', content: text } } }
+    // `as unknown as`：入参的事件形状与实际投影后的形状不同（content 从字符串变数组），
+    // 直接断言会被 TS 判成「两个类型不相干」，故先过一层 unknown。
+    const projected = projectMediaIntoHistory({ events: [event], hasMore: false }) as unknown as {
+      events: Array<{ data: { message: { content: Array<Record<string, unknown>> } } }>
+    }
+    const content = projected.events[0]?.data.message.content ?? []
+    expect(content).toHaveLength(2)
+    expect(content[0]).toEqual({ type: 'text', text })
+    expect(content[1]).toMatchObject({ type: 'media', mediaType: 'image/png', name: 'frame1s.png', path: fwd(png) })
+  })
+
+  it('字符串里没有媒体路径时原样返回同一个事件', () => {
+    const event = { type: 'assistant/message', seq: 10, data: { message: { role: 'assistant', content: 'hello' } } }
+    const page = { events: [event], hasMore: false }
+    expect(projectMediaIntoHistory(page)).toBe(page)
+  })
 })
 
 describe('chat.message.committed 带上 media', () => {

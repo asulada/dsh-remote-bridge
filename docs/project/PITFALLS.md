@@ -1912,3 +1912,26 @@ repo="${url##*[/:]}"; rest="${url%[/:]*}"; owner="${rest##*[/:]}"
 
 **回归锚**：`tests/shell-portability.spec.ts` › `sed 表达式里不许用 lazy 量词 \`+?\`（BSD sed 直接报错退出）`
 与 `tests/release-tag-only.spec.ts` 全 6 例（它们真跑 `bump-release.sh` 直到 `finish_tag` 打印完毕）。
+
+### 历史里的 content 可能是字符串
+
+**症状**：媒体块能力上线后，手机上某些助手回复**完全没有图块**，正文里那张图退化成
+markdown 渲染器的灰色破图方块（`![](D:/…)` 被当本地图片去加载，加载不到）；同一会话里
+另一些消息却正常出块。桥的 `/roots/resolve` 与 `/roots/{id}/content` 拿这条路径手工调是通的，
+授权根也覆盖得到，于是很容易一路怀疑到令牌、根匹配、反斜杠、中文目录上去。
+
+**原因**：内核历史里 `assistant/message` 的 `data.message.content` **有时是纯字符串**
+（`src/host/chat/access.ts` 的 `hasReplyContentOf` 早为它留了 `typeof content === 'string'` 分支），
+而投影 `projectIntoEvent` 当时只认数组，`if (!Array.isArray(content)) return event` 直接把这类
+消息整条放走 —— 一个媒体块都长不出来。同一模块的 `mediaBlocksOfMessage` 反而认字符串，
+两个函数形状不一致，问题就藏在缝里。
+
+**怎么改**：`projectIntoEvent` 里补字符串分支，投影成 `[{type:'text',text:<原文>}, ...媒体块]`，
+形状与数组分支对齐；`tests/media-blocks.spec.ts` 的「接受字符串 content」两例盯着它
+（含「字符串里没有媒体路径时原样返回同一个事件」）。
+
+**怎么验**：拿真的内核历史看一眼 `content` 的 JS 类型（`typeof`），别只读文档示例；
+再跑 `vitest run tests/media-blocks.spec.ts`。
+
+**排查口径**：出现「有的消息有块、有的没有」而不是「全都没有」，先怀疑**数据形状**差异
+（字符串 vs 数组、`kind` vs `type`），别怀疑授权 —— 授权错是整片报错，不是静默漏掉。

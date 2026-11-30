@@ -258,6 +258,25 @@ function projectIntoEvent(event: unknown, options: { maxBlocks?: number }): unkn
   const message = (data as { message?: unknown }).message
   if (message === null || typeof message !== 'object') return event
   const content = (message as { content?: unknown }).content
+  // 内核历史里 `content` 有时是**纯字符串**（不是块数组）—— `hasReplyContentOf`
+  // 就是为这个形状留了分支（access.ts 的 `typeof content === 'string'`）。
+  // 早先这里只认数组，于是这类消息一个媒体块都长不出来：手机端正文里的
+  // `![](D:/…/x.png)` 只能被 markdown 渲染器当成坏图（2026-11-30 真机复现）。
+  // 统一转成「一个 text 块 + 追加的媒体块」，形状与数组分支一致。
+  if (typeof content === 'string') {
+    const fresh = mediaBlocksOfText(content, options)
+    if (fresh.length === 0) return event
+    return {
+      ...record,
+      data: {
+        ...(data as Record<string, unknown>),
+        message: {
+          ...(message as Record<string, unknown>),
+          content: [{ type: 'text', text: content }, ...fresh],
+        },
+      },
+    }
+  }
   if (!Array.isArray(content)) return event
 
   const existing = new Set<string>()
