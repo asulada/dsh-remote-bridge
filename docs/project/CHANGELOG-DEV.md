@@ -14,6 +14,12 @@
 上打 annotated tag，按 `PUSH_TAG` 决定推不推。推送与「分支还要自己推」的提示与 bump 模式
 共用同一个 `finish_tag`，两条路径的说法不会漂。
 
+**顺手修掉 macOS 上的误红**：`finish_tag` 里取 `owner/repo` 的那条 sed 用了 GNU 才认的
+lazy 量词 `+?`，BSD sed 报 `RE error: repetition-operator operand invalid`，而且报在活已经
+干完之后 —— tag 打完、推送也做完了，脚本却以 1 退出。改成纯 bash 参数展开（`remote_slug()`），
+并在 `tests/shell-portability.spec.ts` 加一条静态断言：sed 命令行里出现字符类之外的 `+?` 就红。
+坑位见 `PITFALLS.md` §sed 的 lazy 量词 `+?`。
+
 ## v2.19.1-asulada.1 · 并入上游 v2.19.0（2026-11-29）
 
 **这一版是什么**：本仓（`asulada/host-remote-bridge`）把上游 `westanke` 从 v2.17.5 跟到 v2.19.0

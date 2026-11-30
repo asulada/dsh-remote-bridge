@@ -1884,3 +1884,31 @@ App 里看得到候选、连哪条都超时。
 
 **回归锚**：`tests/remote-command.spec.ts` › `库里一条根都没有时：现场补登记一次工作区根，再用它发码`
 与 `补登记也补不出来时照发码，回执里提醒还没有授权根目录`。
+
+### sed 的 lazy 量词 +?：Linux 绿、macOS 红，且报错发生在活干完之后
+
+**症状**：只挂 `macos-latest` 作业，ubuntu / windows 全绿，失败断言只有两行，报错文本里夹着
+`sed: 1: "s#.*[:/]([^/:]+/[^/:]+? ...": RE error: repetition-operator operand invalid`
+和一句 `expected 1 to be +0`（2026-11-30，`tests/release-tag-only.spec.ts` 两个用例）。
+
+**根因**：`finish_tag` 用 `sed -E 's#.*[:/]([^/:]+/[^/:]+?)(\.git)?$#\1#'` 从 remote URL 取
+`owner/repo`。`+?`（非贪婪）是 **GNU sed 的扩展**，macOS 自带的 **BSD sed 不认**，整句以 1 退出；
+而 `set -euo pipefail` 让脚本当场终止。最坑的是位置：那句在 tag 模式的最末尾，
+**tag 已经打完、推送也真的做完了**，脚本却报失败 —— 看输出像「什么都没做」，实际已经发出去了。
+
+**现在怎么办**：别用 sed 做这种「取 URL 里最后两段」的活，纯 bash 参数展开就够：
+
+```sh
+url="${1%.git}"; url="${url%/}"
+repo="${url##*[/:]}"; rest="${url%[/:]*}"; owner="${rest##*[/:]}"
+```
+
+`git@github.com:o/r.git`、`https://github.com/o/r`、`ssh://git@host:2222/o/r.git`、本地裸仓路径
+四种形态都覆盖到了（`scripts/bump-release.sh` 的 `remote_slug()`）。静态防线：
+`tests/shell-portability.spec.ts` 扫 `scripts/**.sh`，sed 命令行里出现字符类之外的 `+?` 就红。
+
+**同类**：任何「只在 macOS 上炸」的 shell 片段先怀疑 BSD 工具链差异 —— `sed -i` 要带备份后缀、
+`readlink -f`、`date -d`、`grep -P`、`mktemp` 的模板形状都属于这一类。
+
+**回归锚**：`tests/shell-portability.spec.ts` › `sed 表达式里不许用 lazy 量词 \`+?\`（BSD sed 直接报错退出）`
+与 `tests/release-tag-only.spec.ts` 全 6 例（它们真跑 `bump-release.sh` 直到 `finish_tag` 打印完毕）。

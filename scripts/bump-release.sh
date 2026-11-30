@@ -86,6 +86,23 @@ say() { printf '\033[36m%s\033[0m\n' "$*"; }
 die() { printf '\033[31m✗ %s\033[0m\n' "$*" >&2; exit 1; }
 warn() { printf '\033[33m! %s\033[0m\n' "$*" >&2; }
 
+# 从 remote URL 取 `owner/repo`。
+# 不用 sed 的 lazy 量词（`+?`）：BSD sed 不认，macOS 上会报
+# `RE error: repetition-operator operand invalid` 并让整个脚本非零退出 ——
+# 功能已经做完了、tag 也打上了，却在最后一句打印提示时失败（2026-11-30 撞到）。
+remote_slug() { # $1=remote url
+  local url="${1%.git}" repo rest owner
+  url="${url%/}"
+  repo="${url##*[/:]}"
+  rest="${url%[/:]*}"
+  owner="${rest##*[/:]}"
+  if [ -n "${owner}" ] && [ -n "${repo}" ] && [ "${repo}" != "${url}" ]; then
+    printf '%s/%s' "${owner}" "${repo}"
+  else
+    printf '%s' "${url}"
+  fi
+}
+
 # 打完 tag 之后的收尾：推不推、以及告诉人接下来看哪里。bump 模式与 tag 模式共用一份，
 # 免得两条路径对「分支要不要自己推」说法不一致。
 finish_tag() { # $1=tag 名
@@ -97,7 +114,7 @@ finish_tag() { # $1=tag 名
     warn "PUSH_TAG=0：tag ${tag} 只在本机，没推。要发版时自己跑：git push origin ${tag}"
   fi
   remote="$(git remote get-url origin 2>/dev/null || echo '')"
-  slug="$(printf '%s' "$remote" | sed -E 's#.*[:/]([^/:]+/[^/:]+?)(\.git)?$#\1#')"
+  slug="$(remote_slug "$remote")"
   # 分支落后就明说：tag 已经指到这个提交上了，但 origin 的 main 还没走到它。
   if git rev-parse --verify --quiet "origin/${BRANCH}" >/dev/null 2>&1; then
     ahead="$(git rev-list --count "origin/${BRANCH}..HEAD" 2>/dev/null || echo 0)"

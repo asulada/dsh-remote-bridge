@@ -380,6 +380,7 @@ minor、`openapi.yaml` 里 `deprecated` 已存在至少一个 minor、`dsh-Chat`
 - `读源码做正则抽取的用例要先归一 CRLF`
 - `显示层换名：绝对路径会写出一个平行目录`
 - `订阅不补推轮状态`
+- `sed 的 lazy 量词 +?：Linux 绿、macOS 红，且报错发生在活干完之后`
 
 > 新坑位：名字加进上面清单 + 原文写进 `PITFALLS.md` 并补 `### 同名` 锚点。
 

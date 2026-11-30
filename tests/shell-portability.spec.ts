@@ -106,6 +106,40 @@ describe('shell scripts stay bash 3.2 portable', () => {
     expect(violations).toEqual([])
   })
 
+  it('sed 表达式里不许用 lazy 量词 `+?`（BSD sed 直接报错退出）', () => {
+    // 2026-11-30 macOS CI：`scripts/bump-release.sh` 用
+    // `sed -E 's#.*[:/]([^/:]+/[^/:]+?)(\.git)?$#\1#'` 从 remote 取 owner/repo。
+    // GNU sed 认 `+?`，**BSD sed 不认**，报
+    // `sed: 1: "s#.*[:/](…": RE error: repetition-operator operand invalid`；
+    // 当时那句在 tag 模式的最末尾，tag 已经打完、推送也做完了，脚本却以非零退出。
+    // 静态扫：任何 sed 命令行里出现 `+?` 就红，并提示改用纯 bash 参数展开。
+    // `+?` 出现在方括号字符类里不算（`sed 's/[][\\.^$*+?(){}|]/\\&/g'` 是转义元字符用的，
+    // 逐个字符判断「在不在类里」才不至于把它当成 lazy 量词误报）。
+    const LAZY_OUTSIDE_CLASS = (line: string): boolean => {
+      let inClass = false
+      for (let i = 0; i < line.length; i += 1) {
+        const c = line[i]
+        if (c === '\\') { i += 1; continue }
+        if (c === '[') inClass = true
+        else if (c === ']') inClass = false
+        else if (!inClass && c === '+' && line[i + 1] === '?') return true
+      }
+      return false
+    }
+    const violations: string[] = []
+    for (const file of shellScripts(SCRIPTS)) {
+      const relative = file.slice(SCRIPTS.length)
+      readFileSync(file, 'utf8')
+        .split('\n')
+        .forEach((line, index) => {
+          if (line.trimStart().startsWith('#')) return // 注释不算（本条坑位的说明文字就带 `+?`）
+          if (!/\bsed\b/.test(line) || !LAZY_OUTSIDE_CLASS(line)) return
+          violations.push(`scripts/${relative}:${index + 1}  sed 里的 lazy 量词 +? —— BSD sed 不认，改用 bash 参数展开`)
+        })
+    }
+    expect(violations).toEqual([])
+  })
+
   it('keeps the release scripts that CI exercises free of the pattern', () => {
     // 这两支脚本会被 `tests/release-tag-push.spec.ts` 真跑，也是 macOS 上最先撞到的那两个。
     for (const name of ['push-all.sh', 'release.sh']) {
