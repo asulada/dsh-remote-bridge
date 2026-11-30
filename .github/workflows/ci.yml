@@ -56,6 +56,7 @@ jobs:
         with:
           name: host-remote-bridge-tgz
           path: artifacts/*.tgz
+          retention-days: 14
       # 打 tag 即发版：发布件就是上一步 pack 出来的 tgz，不重编第二次 ——
       # 重编会多一条可能与 CI 产物不一致的字节，等于给「Release 里到底是什么」留了个洞。
       # 幂等：同名 Release 已存在就只补附件（--clobber 覆盖同名旧件）。
@@ -73,7 +74,23 @@ jobs:
           fi
           # README 的两条安装命令引用的是**带 v** 的名字，而 pnpm pack 产出不带 v
           # （PITFALLS.md / scripts/pack-release.sh 记的 v2.2.x 死链就是这个）。
-          cp "artifacts/host-remote-bridge-${ver}.tgz" "artifacts/host-remote-bridge-v${ver}.tgz"
+          #
+          # 不写字面量去猜打包产物的名字：猜错的表现是 `cp: cannot stat …` ——
+          # 看着像「根本没打包」，实际只是名字对不上（pkg 名改过一次：
+          # host-workspace → host-remote-bridge）。这里直接数 artifacts/ 里的 tgz，
+          # 数量不是 1 就带着目录清单报错，省得再去翻上一步的日志。
+          set -- artifacts/*.tgz
+          if [ "$#" -ne 1 ] || [ ! -f "$1" ]; then
+            if [ ! -f "$1" ]; then
+              echo "::error::artifacts/ 里一个 tgz 都没有 —— 上一步 pnpm pack 的产物没落在这里"
+            else
+              echo "::error::artifacts/ 里应当恰好一个 tgz，实际 ${#} 个"
+            fi
+            ls -l artifacts || true
+            exit 1
+          fi
+          bare="$1"
+          cp "$bare" "artifacts/host-remote-bridge-v${ver}.tgz"
           ( cd artifacts && sha256sum *.tgz > SHA256SUMS.txt )
           body="docs/project/.release-body-${ver}.md"
           if [ ! -f "$body" ]; then
@@ -90,7 +107,6 @@ jobs:
               artifacts/*.tgz artifacts/SHA256SUMS.txt
           fi
           gh release view "$tag" --json url,assets --jq '.url, (.assets[].name)'
-          retention-days: 14
 
   browser:
     runs-on: ubuntu-latest
