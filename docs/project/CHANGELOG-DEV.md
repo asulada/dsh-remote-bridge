@@ -1,12 +1,24 @@
 > **历史说明：`dsh-companion` 已停止更新（2026-11-28）。** 本文件里提到它、以它为验证对象或
 > 兼容对象的条目都是历史记录，不再要求与它同步；当前唯一在更新的客户端是 `dsh-Chat`。
 
-## v2.19.2-asulada.1 · 发版脚本新增 `tag` 子命令：版本号已落盘时只打 tag，不抬版本
+## v2.19.0-asulada.2 · 版本号口径收紧：核心号恒等于所含上游版本；发版脚本加 `tag` 与 `upstream`
 
-**为什么**：版本号常常随功能提交一起写好（比如这次并入上游 v2.19.0 时就把 7 处一起改了），
-那种情况下跑默认的 `bump-release.sh` 只会把版本再抬一格 —— `2.19.1-asulada.1` 变成
-`2.19.2-asulada.1`，而 `2.19.1` 一版都没发过，版本序列里留个空洞；手打 `git tag` 又绕开了
-脚本自带的自查与文档门禁。首发 `v2.19.1-asulada.1` 就是撞上这个缺口后手打的 tag。
+**版本号口径改回来了（2026-11-30 用户定）**：核心号**恒等于所含的上游版本**，`-asulada.N`
+是本仓在这个上游版本上的第 N 次发布。现在的树 = 上游 v2.19.0 + 本仓三项，所以是
+`2.19.0-asulada.2`。上一版的 `2.19.1-asulada.1` / `2.19.2-asulada.1` 是旧口径留下的错号：
+前者一版都没发过（版本序列里的空洞），后者把核心号推到了上游根本没有的 2.19.2。根因是旧口径
+让核心号跟上游脱钩、又让后缀每次 bump 都重置成 1，「本仓第几次发布」这个信息等于没记。
+理由与后果见 `docs/decisions/2026-11.md` 的「核心号恒等于所含上游版本」。
+
+**发版脚本只留两个动作**：删掉 `patch` / `minor` / `major`（它们编码的是「本仓自己的语义版本」，
+正是脱钩的来源）—— `rev`（默认）：核心号不动、后缀 +1；`upstream X.Y.Z`：并入新的上游版本时
+换核心号、后缀归 1。
+
+**为什么还要 `tag` 子命令**：版本号常常随功能提交一起写好（这次并入上游时就把 7 处一起改了），
+那种情况下再跑一次 bump 只会把版本白白抬一格、在序列里留空洞；手打 `git tag` 又绕开了脚本自带
+的自查与文档门禁。`tag` 模式只验四件事 —— tag 名等于 `package.json` 的版本、该版本在
+`CHANGELOG-DEV.md` 里有条目标题、文档门禁绿、工作区 tracked 改动为零 —— 然后在当前 HEAD 上打
+annotated tag，不碰版本号、不写文件、不提交。
 
 **怎么用**：`bash scripts/bump-release.sh tag`（加 `--dry-run` 只打印）。它不碰版本号、
 不写任何文件、不提交，只验四件事 —— tag 名等于 `package.json` 的版本、该版本在
@@ -20,7 +32,16 @@ lazy 量词 `+?`，BSD sed 报 `RE error: repetition-operator operand invalid`�
 并在 `tests/shell-portability.spec.ts` 加一条静态断言：sed 命令行里出现字符类之外的 `+?` 就红。
 坑位见 `PITFALLS.md` §sed 的 lazy 量词 `+?`。
 
-## v2.19.1-asulada.1 · 并入上游 v2.19.0（2026-11-29）
+### CI 发版步骤不再按字面量猜 tgz 的名字
+
+`ci.yml` 里发布那一步原本写的是 `cp "artifacts/host-remote-bridge-${ver}.tgz" …` —— 拿
+`name` 加 `version` 去猜打包产物的文件名。猜错的唯一表现是 `cp: cannot stat …`，看着像「根本
+没打包」（包名改过一次：`host-workspace` → `host-remote-bridge`）。改成先数 `artifacts/*.tgz`：
+一个都没有、或者多于一个，都带着 `ls -l artifacts` 的清单报错，下一次红就能直接看出是没打包、
+还是打包去了别处。顺手修掉一处 `retention-days: 14` 被误缩进进 `run:` 脚本体的问题 —— 即使
+发版全成功，bash 也会把它当命令执行并以 127 退出。
+
+## v2.19.0-asulada.1 · 并入上游 v2.19.0（2026-11-29）
 
 **这一版是什么**：本仓（`asulada/host-remote-bridge`）把上游 `westanke` 从 v2.17.5 跟到 v2.19.0
 （19 个提交）合进来；本仓自己的三项（媒体块投影 `media-blocks-v1`、授权根 realpath 归一、
@@ -40,8 +61,9 @@ lazy 量词 `+?`，BSD sed 报 `RE error: repetition-operator operand invalid`�
 - **文档**：新增 `CLIENT-INTEGRATION.md`、`CAPABILITY-CLIENT-MATRIX.md`、`PIN-AND-UNREAD.md`，
   并标注 `host-companion` 已停止更新（当前唯一在更新的客户端是 `host-Chat`）。
 
-**版本号**：核心号必须高于上游（本仓内容 = 上游 2.19.0 + 本仓三项），故取 `2.19.1-asulada.1`；
-`-asulada.N` 是同一核心号上本仓的第 N 次发布。口径见 `docs/decisions/2026-11.md`。
+**版本号**：核心号恒等于所含的上游版本（本仓内容 = 上游 2.19.0 + 本仓三项），故为
+`2.19.0-asulada.1`；`-asulada.N` 是本仓在这个上游版本上的第 N 次发布。首发当时按旧口径记成了
+`2.19.1-asulada.1`，2026-11-30 改回。口径见 `docs/decisions/2026-11.md`。
 
 ## v2.19.0 · 文件写/回收站/工作区管理/子会话历史补齐 WS 帧 + `hello.frames`（2026-11-28）
 

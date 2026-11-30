@@ -28,17 +28,20 @@
 # `## 未发布 · …` 抬成 `## vX.Y.Z-asulada.N · …`（其余「未发布」条目留着，
 # 它们是下一版的内容）。
 #
-# ## 版本号怎么算（后缀区分，2026-11-28 用户定）
+# ## 版本号怎么算（核心号 = 所含上游版本，2026-11-30 用户定，收紧 11-28 那版）
 #
-# 形如 `X.Y.Z-asulada.N`：核心号跟上游对齐，`-asulada.N` 是本仓在这个核心号上的第 N 次
-# 发布。口径与理由见 docs/decisions/2026-11.md 的「版本号后缀区分」。
+# 形如 `X.Y.Z-asulada.N`：`X.Y.Z` **恒等于已并入的上游版本**，`-asulada.N` 是本仓在这个上游
+# 版本上的第 N 次发布。口径与理由见 docs/decisions/2026-11.md 的「核心号恒等于所含上游版本」。
 #
-#   patch/minor/major   核心号抬位、N 归 1：2.17.5 → 2.17.6-asulada.1
-#   rev                 核心号不动、N +1：2.17.6-asulada.1 → 2.17.6-asulada.2
+#   rev（默认）        核心号不动、N +1：2.19.0-asulada.1 → 2.19.0-asulada.2
+#   upstream X.Y.Z     换了上游版本：核心号换成 X.Y.Z、N 归 1：2.19.0-asulada.2 → 2.20.0-asulada.1
+#
+# 没有 `patch` / `minor` / `major`：那三个抬的是「本仓自己的语义版本」，会让核心号与上游脱钩
+# （2026-11-30 之前就漂成了 `2.19.2-asulada.1`，而上游停在 2.19.0），所以删掉了。
 #
 # 后缀不改变任何运行时行为：客户端的能力判断走 `connection.ready` 的能力位，「最低版本」
-# 只是安装门槛（AGENTS.md §1）；本仓也不发 npm 包（发布者是上游）。核心号一律取
-# 「比已并入的上游版本高一格」，好让 `v2.17.6-asulada.1` 在 semver 排序上明确晚于上游 2.17.5。
+# 只是安装门槛（AGENTS.md §1）；本仓也不发 npm 包（发布者是上游）。同核心号的无后缀正式版
+# （`2.19.0`）本仓永远不会发布，所以 `2.19.0-asulada.1 < 2.19.0` 这条排序对我们没有副作用。
 #
 # ## 三道拒绝
 #
@@ -47,11 +50,10 @@
 #   - 当前分支不是 `main` → 拒绝（`BRANCH=<名字>` 覆盖）
 #
 # 用法：
-#   bash scripts/bump-release.sh            # patch：核心号 +1、N 归 1（默认；提交+tag+推 tag）
-#   bash scripts/bump-release.sh rev        # 同一核心号再发一次：N +1
-#   bash scripts/bump-release.sh minor      # 次版本 +1
-#   bash scripts/bump-release.sh major      # 主版本 +1
-#   bash scripts/bump-release.sh tag        # 版本号已经写好、只差发版：不抬版本、不提交，只打 tag
+#   bash scripts/bump-release.sh                 # rev（默认）：同一个上游版本再发一次，N +1
+#   bash scripts/bump-release.sh rev             # 同上，写出来更明确
+#   bash scripts/bump-release.sh upstream 2.20.0 # 并入新的上游版本：核心号换、N 归 1
+#   bash scripts/bump-release.sh tag             # 版本号已经写好、只差发版：不抬版本、不提交，只打 tag
 #   bash scripts/bump-release.sh --dry-run  # 只算、只打印，不动任何文件、不推
 #   PUSH_TAG=0 bash scripts/bump-release.sh # 提交与 tag 都留在本地，一个字节都不推
 #
@@ -60,7 +62,7 @@
 # `tag` 子命令不碰版本号、不写任何文件、不提交。它只验四件事 —— tag 名等于 package.json 的
 # 版本、该版本在 CHANGELOG 里有条目、文档门禁绿、工作区 tracked 改动为零 —— 然后在当前 HEAD
 # 上打 annotated tag，按 `PUSH_TAG` 决定推不推。用在「版本号已经随功能提交写好、门禁也绿了，
-# 只差把 tag 推上去」：`v2.19.1-asulada.1` 就是这么发的（bump 模式会把它跳成 -asulada.2，
+# 只差把 tag 推上去」：`v2.19.0-asulada.2` 就是这么发的（再跑一次 rev 会把它跳成 -asulada.3，
 # 而那一版其实一次都没发过）。
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -73,7 +75,9 @@ README_ZH="README.md"
 README_EN="README.en.md"
 CHANGELOG="docs/project/CHANGELOG-DEV.md"
 BRANCH="${BRANCH:-main}"
-LEVEL="patch"
+# 默认 rev：核心号不动、后缀 +1。换上游版本要显式 `upstream X.Y.Z`。
+LEVEL="rev"
+UPSTREAM_VER=""
 DRY_RUN=0
 # 1 = tag 模式：不抬版本号、不改文件、不提交，只给 package.json 里现有的版本打 tag。
 TAG_ONLY=0
@@ -132,14 +136,28 @@ finish_tag() { # $1=tag 名
   fi
 }
 
-for arg in "$@"; do
+# 用 while + 下标而不是 `for arg in "$@"`：`upstream` 要吃下一个参数。
+ARGS=("$@")
+i=0
+while [ "$i" -lt "${#ARGS[@]}" ]; do
+  arg="${ARGS[$i]}"
   case "$arg" in
     tag) TAG_ONLY=1 ;;
-    major|minor|patch|rev) LEVEL="$arg" ;;
+    rev) LEVEL="rev" ;;
+    upstream)
+      i=$((i + 1))
+      [ "$i" -lt "${#ARGS[@]}" ] || die "upstream 后面要跟版本号，例如：upstream 2.20.0"
+      UPSTREAM_VER="${ARGS[$i]}"
+      LEVEL="upstream"
+      ;;
+    major|minor|patch)
+      die "本仓没有 ${arg}：核心号恒等于所含上游版本。本仓自己的第 N 次发布用 rev（默认），并入新上游用 upstream X.Y.Z"
+      ;;
     --dry-run) DRY_RUN=1 ;;
     -h|--help) awk 'NR > 1 && /^set -euo pipefail/ { exit } NR > 1 { sub(/^# ?/, ""); print }' "$0"; exit 0 ;;
-    *) die "不认识的参数：${arg}（只接 tag|major|minor|patch|rev、--dry-run）" ;;
+    *) die "不认识的参数：${arg}（只接 tag|rev|upstream X.Y.Z、--dry-run）" ;;
   esac
+  i=$((i + 1))
 done
 
 for f in "$PKG" "$VER_TS" "$OPENAPI" "$ASYNCAPI" "$README_ZH" "$README_EN" "$CHANGELOG"; do
@@ -150,8 +168,8 @@ done
 CUR_VER="$(grep -m1 '"version"' "$PKG" | sed -E 's/.*"version": *"([^"]+)".*/\1/')"
 [ -n "$CUR_VER" ] || die "${PKG} 里没有 version 字段"
 
-# 拆成「核心号 X.Y.Z」+「后缀计数器 N」：2.17.6-asulada.1 → 核心 2.17.6、N=1。
-# 上游原样的 2.17.5（没有后缀）N 视为 0：第一次 patch/minor/major 就从 -asulada.1 起。
+# 拆成「核心号 X.Y.Z」+「后缀计数器 N」：2.19.0-asulada.2 → 核心 2.19.0、N=2。
+# 上游原样的 2.19.0（没有后缀）N 视为 0：第一次 rev 就从 -asulada.1 起。
 CORE="${CUR_VER%%-*}"
 SUF=""
 if [ "$CUR_VER" != "$CORE" ]; then
@@ -209,26 +227,44 @@ fi
 
 LAST_TAG="$(git tag --list 'v[0-9]*' --sort=-v:refname | head -n1 || true)"
 
-bump_core() { # $1=X.Y.Z  $2=级别
-  local M m p
-  IFS=. read -r M m p <<<"$1"
-  case "$2" in
-    major) echo "$((M + 1)).0.0" ;;
-    minor) echo "$M.$((m + 1)).0" ;;
-    patch) echo "$M.$m.$((p + 1))" ;;
-  esac
+# 比较两个 X.Y.Z 核心号：$1 大于 $2 打 1、相等 0、小于 -1。
+# 纯 bash 比，不依赖 `sort -V`（GNU 才有；BSD 上行为不同 —— 见 PITFALLS 里 sed 的 lazy 量词那条）。
+ver_cmp() { # $1 $2 = X.Y.Z
+  local -a A B
+  local i x y
+  IFS=. read -r -a A <<<"$1"
+  IFS=. read -r -a B <<<"$2"
+  for i in 0 1 2; do
+    x="${A[$i]:-0}"
+    y="${B[$i]:-0}"
+    if [ "$((10#$x))" -gt "$((10#$y))" ]; then echo 1; return 0; fi
+    if [ "$((10#$x))" -lt "$((10#$y))" ]; then echo -1; return 0; fi
+  done
+  echo 0
 }
 
 case "$LEVEL" in
   rev)
-    [ -n "$SUF" ] || die "当前版本 ${CUR_VER} 还没有后缀，第一次发版请用 patch/minor/major（会从 -${STEM}.1 起）"
-    NEW_VER="${CORE}-${STEM}.$((SUF + 1))"
-    REASON="核心号不动，后缀计数器 ${SUF} 抬到 $((SUF + 1))"
+    if [ -n "$SUF" ]; then
+      NEW_VER="${CORE}-${STEM}.$((SUF + 1))"
+      REASON="核心号 ${CORE} 不动（= 所含上游版本），本仓次数 ${SUF} 抬到 $((SUF + 1))"
+    else
+      NEW_VER="${CORE}-${STEM}.1"
+      REASON="核心号 ${CORE} 不动（= 所含上游版本），本仓在该上游版本上第一次发布"
+    fi
     ;;
-  *)
-    NEW_CORE="$(bump_core "$CORE" "$LEVEL")"
-    NEW_VER="${NEW_CORE}-${STEM}.1"
-    REASON="核心号 ${CORE} 抬到 ${NEW_CORE}（${LEVEL} +1），后缀计数器归 1"
+  upstream)
+    case "$UPSTREAM_VER" in
+      *[!0-9.]*|*..*|.*|*.) die "upstream 的版本号只能是 X.Y.Z（数字和点）：${UPSTREAM_VER}" ;;
+      [0-9]*.[0-9]*.[0-9]*) ;;
+      *) die "upstream 的版本号要写成 X.Y.Z：${UPSTREAM_VER}" ;;
+    esac
+    case "$(ver_cmp "$UPSTREAM_VER" "$CORE")" in
+      1) ;;
+      *) die "upstream ${UPSTREAM_VER} 不比当前核心号 ${CORE} 大 —— 并入上游才用这个模式；本仓自己的改动请用 rev" ;;
+    esac
+    NEW_VER="${UPSTREAM_VER}-${STEM}.1"
+    REASON="并入上游 ${UPSTREAM_VER}：核心号 ${CORE} 抬到 ${UPSTREAM_VER}，本仓次数归 1"
     ;;
 esac
 NEW_TAG="v$NEW_VER"
