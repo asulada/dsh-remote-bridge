@@ -184,6 +184,30 @@ describe('projectMediaIntoHistory', () => {
     const page = { events: [event], hasMore: false }
     expect(projectMediaIntoHistory(page)).toBe(page)
   })
+
+  // 真机（2026-11-30，一加 13T）上 `/api/v1/chat/sessions/{id}/messages` 回的每条事件都是
+  // **双层包装**：`{type:'event', event:{type:'assistant/message', …}}`。只认扁平形状时
+  // 589 条事件里一个媒体块都长不出来 —— 这是「手机上正文图片不显示」的真因。
+  it('认双层包装：{type:event, event:{type:assistant/message}} 也能投影，且外层原样保留', () => {
+    const wrapped = { type: 'event', event: assistantEvent() }
+    const projected = projectMediaIntoHistory({ events: [wrapped], hasMore: false }) as unknown as {
+      events: Array<{ type: string; event: { data: { message: { content: Array<Record<string, unknown>> } } } }>
+    }
+    const outer = projected.events[0]
+    expect(outer?.type).toBe('event')
+    const content = outer?.event.data.message.content ?? []
+    expect(content).toHaveLength(2)
+    expect(content[1]).toMatchObject({ type: 'media', mediaType: 'image/png', name: 'frame1s.png' })
+  })
+
+  it('双层包装里没有媒体路径时保持同一个对象（不白拷一层）', () => {
+    const wrapped = {
+      type: 'event',
+      event: { type: 'assistant/message', seq: 11, data: { message: { role: 'assistant', content: [{ type: 'text', text: 'hello' }] } } },
+    }
+    const page = { events: [wrapped], hasMore: false }
+    expect(projectMediaIntoHistory(page)).toBe(page)
+  })
 })
 
 describe('chat.message.committed 带上 media', () => {

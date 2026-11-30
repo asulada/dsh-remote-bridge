@@ -251,7 +251,17 @@ export function projectMediaIntoHistory<T extends { events: unknown[] }>(
 
 function projectIntoEvent(event: unknown, options: { maxBlocks?: number }): unknown {
   if (event === null || typeof event !== 'object') return event
-  const record = event as { type?: unknown; data?: unknown }
+  const record = event as { type?: unknown; data?: unknown; event?: unknown }
+  // 历史里每条事件是**双层包装**：`{type:'event', event:{type:'assistant/message', …}}`
+  // （`/api/v1/chat/sessions/{id}/messages` 回的就是这个形状，真机 589 条事件全是）。
+  // 早先这里只认扁平形状，于是真机上一个媒体块都长不出来：手机端正文里的
+  // `![](D:/…/x.png)` 只能被 markdown 渲染器当成坏图（2026-11-30 真机复现）。
+  // 处理方式是「剥一层、投影、再包回去」—— 外层字段（`type`/`event`）原样保留，
+  // 客户端继续按 `event.event` 解，所以这是纯加性的。
+  if (record.type === 'event') {
+    const inner = projectIntoEvent(record.event, options)
+    return inner === record.event ? event : { ...record, event: inner }
+  }
   if (record.type !== 'assistant/message') return event
   const data = record.data
   if (data === null || typeof data !== 'object') return event
