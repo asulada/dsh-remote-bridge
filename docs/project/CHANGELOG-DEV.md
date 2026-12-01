@@ -1,6 +1,16 @@
 > **历史说明：`dsh-companion` 已停止更新（2026-11-28）。** 本文件里提到它、以它为验证对象或
 > 兼容对象的条目都是历史记录，不再要求与它同步；当前唯一在更新的客户端是 `dsh-Chat`。
 
+## 未发布 · 相对媒体路径按会话 cwd 解析（2026-12-01）
+
+真机现场：模型让 ComfyUI 出图、自己把图下载到 `data/_vimtmp/preview.png`，回复里写
+`![](data/_vimtmp/preview.png)` —— 桥的媒体块投影只认绝对路径，于是手机上那张图静默消失。
+现在 `projectMediaIntoHistory` / `mediaBlocksOfText` 接受 `options.baseDir`（历史两个入口递
+`ChatSessionView.cwdAbsolute`），只解析 **markdown 图片/链接目标**里的相对路径，且结果必须落在
+cwd 之内；正文里裸着的 `data/x.png` 不解析，实时 `committed` 帧与子会话说历史不递基准（拿不到
+可靠 cwd）。形状与 `HISTORY_FORMAT_VERSION` 都不变。回归锚：`tests/media-blocks.spec.ts` 的
+「相对路径按会话 cwd 解析」组；理由见 `docs/decisions/2026-12.md`。
+
 ## v2.19.0-asulada.3 · 历史事件是双层包装，媒体块此前一个都没长出来（2026-11-30）
 
 `/api/v1/chat/sessions/{id}/messages` 回的每条事件都是 `{type:"event", event:{type:"assistant/message", …}}`

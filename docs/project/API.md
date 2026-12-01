@@ -830,9 +830,16 @@ assistant 消息，只有最后那条含正文。桥此前只送了 `role`，客
 **识别规则**（`src/host/chat/media-blocks.ts`）：
 
 - 三种写法：markdown 图片 `![](path)`、markdown 链接 `[](path)`、正文裸绝对路径；
+- **相对路径只在 markdown 的图片/链接目标里认**，且必须由调用方递来会话 cwd 才解析：
+  `![](data/_vimtmp/preview.png)` → `D:/Programs/Toonflow-app/data/_vimtmp/preview.png`
+  （基准是 `ChatSessionView.cwdAbsolute`）。正文里裸着的 `data/x.png` 不解析——那多半是
+  叙述而不是引用；解析结果越出 cwd（`../`）一律不产块。**只发生在历史那一路**：
+  实时事件泵是全局的，拿不到"这条消息属于哪个 cwd"，`chat.message.committed` 照旧只带
+  绝对路径的块，客户端在提交后重拉历史时补齐；
 - 只认白名单扩展名——图片 png/jpg/jpeg/gif/webp/bmp/avif/heic/heif/svg、视频 mp4/m4v/mov/webm/mkv、
   音频 mp3/m4a/aac/wav/flac/ogg/opus。**不在表里的一律不当媒体**；
-- `http(s)://` 不算（那是网络资源，不能拿去 `/roots/resolve`）；
+- `http(s)://` 不算（那是网络资源，不能拿去 `/roots/resolve`）；协议相对 URL（`//cdn/…`）
+  以 `/` 开头，按旧的绝对路径口径原样透传；
 - 最多 8 条/消息；
 - **不碰文件系统**：不 `stat`、不探测、不读任何文件。于是「不存在 / 不是普通文件 / 没权限」
   全都不在这里判 —— 客户端取字节那一步才由授权与上限去卡（`PATH_NOT_FOUND` /
@@ -849,9 +856,13 @@ WS 一侧同一套语义：`file-resolve` 只认**相对会话授权根**的 wir
 先 resolve 再 `file-download`。**授权根外的路径块照给、字节取不到**（`404 PATH_OUTSIDE_ROOTS`）——
 用户要的是「知道有这张图」，客户端显示「无法读取」比整块消失诚实。
 
-**不投影什么**：相对路径（历史里没有任何地方记着"这条消息当时的 cwd"，按今天的 cwd 猜会
-点开**别的文件**）、`reasoning` 块里的路径（那是模型的思考草稿）、以及任何搬动/复制文件的行为
-（`path` 指回原文件）。
+**不投影什么**：正文里裸着的相对路径（`data/x.png`——叙述多于引用，按 cwd 拼就是凭空造引用）、
+子会话说历史里的相对路径（那一路拿不到子会话自己的绝对 cwd，用 Lead 的猜会指向同名文件）、
+`reasoning` 块里的路径（那是模型的思考草稿）、以及任何搬动/复制文件的行为（`path` 指回原文件）。
+
+> 会话**换过根**时，旧消息里的相对路径会按今天的 cwd 解析，理论上可能指到新根下的同名文件。
+> 这个取舍是 2026-12-01 定的：交付脚本/出图流程写相对路径是常态，而"一律不显示"让用户
+> 根本看不到图（真机现场：模型自己下载出图后用 `![](data/_vimtmp/preview.png)` 引用）。
 
 **兼容性**：新增块类型 + 新增可选字段，`HISTORY_FORMAT_VERSION` **不升**（只加可选内容）。
 老客户端把 `media` 块当未知块忽略（`host-Chat` 的 `ContentParts.from` 只收 text/reasoning/image），

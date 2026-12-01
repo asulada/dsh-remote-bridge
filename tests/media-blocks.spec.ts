@@ -10,6 +10,7 @@ import {
   mediaRefsInText,
   mediaTypeForName,
   projectMediaIntoHistory,
+  resolveMediaPath,
 } from '../src/host/chat/media-blocks.ts'
 import { normalizeDshEvent } from '../src/host/chat/access.ts'
 
@@ -105,6 +106,101 @@ describe('mediaBlocksOfText', () => {
     const many = [png, mp4].map(path => `![x](${path})`).join('\n')
     expect(mediaBlocksOfText(many, { maxBlocks: 1 })).toHaveLength(1)
     expect(MEDIA_BLOCK_MAX_PER_MESSAGE).toBe(8)
+  })
+})
+
+/**
+ * 相对路径（`media-blocks-v1` 的 2026-12-01 增补）。
+ *
+ * 真机现场：模型让 ComfyUI 出图、自己把图下载到 `data/_vimtmp/preview.png`，然后在回复里
+ * 写 `![](data/_vimtmp/preview.png)` —— 桥只认绝对路径，一个块都不产，手机上那张图
+ * 静默消失。现在：**调用方递了会话 cwd**（历史那一路递 `ChatSessionView.cwdAbsolute`）
+ * 才按它解析，且只解析 markdown 的图片/链接目标。
+ *
+ * 基准一律用 `join(tmpdir(), …)` 拼，不写 `D:/…` 字面量：POSIX 上 `resolve('D:/x')`
+ * 会把 `D:` 当成相对段，字符串断言会在 Linux 上假红。
+ */
+describe('相对路径按会话 cwd 解析', () => {
+  const base = join(sandbox, 'proj')
+  const ref = 'data/_vimtmp/preview.png'
+
+  const plain = (text: string, baseDir?: string): string[] =>
+    mediaBlocksOfText(text, baseDir === undefined ? {} : { baseDir }).map(block => block.path)
+
+  it('给基准时把 markdown 图片的相对路径解析成绝对路径', () => {
+    expect(plain(`![实测出图](${ref})`, base)).toEqual([fwd(join(base, ref))])
+    expect(mediaBlocksOfText(`![x](${ref})`, { baseDir: base })[0]).toMatchObject({
+      type: 'media',
+      mediaType: 'image/png',
+      name: 'preview.png',
+    })
+  })
+
+  it('markdown 链接同样解析（不止图片语法）', () => {
+    expect(plain(`[出图](${ref})`, base)).toEqual([fwd(join(base, ref))])
+  })
+
+  it('没给基准时维持旧行为：相对路径一个块都不产', () => {
+    expect(plain(`![x](${ref})`)).toEqual([])
+    expect(plain(`![x](${ref})`, '')).toEqual([])
+  })
+
+  it('正文里裸着的相对路径不解析 —— 那多半是叙述，不是引用', () => {
+    expect(plain(`图我放在 ${ref} 了`, base)).toEqual([])
+  })
+
+  it('越出 cwd 的相对路径不产块（../ 逃逸）', () => {
+    expect(plain('![x](../outside.png)', base)).toEqual([])
+    expect(plain('![x](../../etc/passwd.png)', base)).toEqual([])
+  })
+
+  it('以两个点开头的目录名不算逃逸', () => {
+    expect(plain('![x](..stuff/a.png)', base)).toEqual([fwd(join(base, '..stuff/a.png'))])
+  })
+
+  it('绝对路径与相对路径同时出现时都收，且解析撞车只留一个', () => {
+    const text = `![a](${fwd(join(base, ref))})\n![b](${ref})`
+    expect(plain(text, base)).toEqual([fwd(join(base, ref))])
+  })
+
+  it('扩展名不在白名单里的相对链接不算媒体', () => {
+    expect(plain('![x](data/readme.md)', base)).toEqual([])
+    expect(plain('![x](https://example.com/a.png)', base)).toEqual([])
+    // 协议相对 URL（`//cdn.…`）以 `/` 开头，走的是**旧的绝对路径那支**，原样透传、
+    // 不会被拼到 cwd 下面。这是 `mediaRefsInText` 的既有口径，本次不动它 ——
+    // 这里只钉住「新加的相对分支别把它当相对路径去拼」。
+    expect(plain('![x](//cdn.example.com/a.png)', base)).toEqual(['//cdn.example.com/a.png'])
+  })
+
+  it('resolveMediaPath 的空基准与绝对输入一律拒绝', () => {
+    expect(resolveMediaPath(ref, '')).toBeUndefined()
+    expect(resolveMediaPath(ref, '   ')).toBeUndefined()
+    expect(resolveMediaPath(fwd(join(base, ref)), base)).toBeUndefined()
+  })
+
+  it('历史投影把 baseDir 一路传到最后那条字符串 content 上', () => {
+    // 真机那条消息的形状：双层包装 + content 是字符串。
+    const event = {
+      type: 'event',
+      event: { type: 'assistant/message', seq: 21, data: { message: { role: 'assistant', content: `![实测出图](${ref})` } } },
+    }
+    const projected = projectMediaIntoHistory({ events: [event], hasMore: false }, { baseDir: base }) as unknown as {
+      events: Array<{ event: { data: { message: { content: Array<Record<string, unknown>> } } } }>
+    }
+    expect(projected.events[0]?.event.data.message.content[1]).toMatchObject({
+      type: 'media',
+      path: fwd(join(base, ref)),
+      name: 'preview.png',
+    })
+  })
+
+  it('历史投影不给 baseDir 时保持旧行为（同一个对象返回）', () => {
+    const event = {
+      type: 'event',
+      event: { type: 'assistant/message', seq: 22, data: { message: { role: 'assistant', content: `![x](${ref})` } } },
+    }
+    const page = { events: [event], hasMore: false }
+    expect(projectMediaIntoHistory(page)).toBe(page)
   })
 })
 

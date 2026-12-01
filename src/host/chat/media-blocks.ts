@@ -25,9 +25,15 @@
  *   （那条路由本来就会返回 `size`/`modifiedAt`，且过了授权）。
  * - **只认白名单扩展名**：见 `MEDIA_TYPES`。不在表里的一律不当媒体 —— 宁可少给一个块，
  *   也不要把 `main.ts` 当"未知媒体"塞给客户端。
- * - **只认绝对路径**：相对路径的基准是会话 cwd，而历史里没有任何地方写着"这条消息当时的
- *   cwd 是什么"（会话可以换根，见 `access.ts` 的会话根缓存注释）。按今天的 cwd 去猜
- *   昨天的相对路径，会给出一个**看起来能点、点开却是别的文件**的块 —— 比不给更坏。
+ * - **绝对路径直接认；相对路径只在调用方递了会话 cwd 基准时才认**：相对路径的基准是
+ *   会话 cwd，而历史里没有任何地方写着"这条消息当时的 cwd 是什么"（会话可以换根，
+ *   见 `access.ts` 的会话根缓存注释）。所以基准只能由**调用方**给：历史的入口递
+ *   `ChatSessionView.cwdAbsolute`。而且只解析 **markdown 图片/链接的目标** ——
+ *   正文里裸着的 `data/x.png` 更像人在叙述，拿 cwd 拼成绝对就是凭空造引用。
+ *   残余风险仍在：换过根的会话，旧消息里的相对路径会指到新根下的同名文件（见
+ *   `resolveMediaPath` 的说明）。这个代价比"模板/脚本产出的相对图一律不显示"
+ *   小得多（2026-12-01 真机：模型自己下载出图后用 `![](data/_vimtmp/preview.png)`
+ *   引用，手机上什么都没有），且客户端取字节时还会按授权与存在性再挡一次。
  * - **不搬文件、不复制**：`path` 指回原文件。搬进会话目录会复制大文件，而用户要的是
  *   "看到它"，不是"多一份"。
  * - **失败一律静默**：投影是**锦上添花**，不许因为它让整条历史读不出来。
@@ -38,6 +44,8 @@
  *   那条路由刻意不回绝对根路径，见 `routes/files.ts:23-47`）。这也意味着**授权根外的路径
  *   客户端取不到字节**：块照给，客户端按 `PATH_OUTSIDE_ROOTS` 显示"无法读取"即可。
  */
+
+import { isAbsolute, relative, resolve, sep } from 'node:path'
 
 /** 视为「媒体」的扩展名 → wire 上的 `mediaType`（客户端靠它选渲染器）。 */
 const MEDIA_TYPES: Record<string, string> = {
@@ -73,6 +81,20 @@ const MEDIA_TYPES: Record<string, string> = {
  * 读一次历史多出几百个块，白白挤占 2 MiB 的历史字节预算。
  */
 export const MEDIA_BLOCK_MAX_PER_MESSAGE = 8
+
+/** 投影选项。`baseDir` 有值才会去解析正文里的相对媒体路径（见文件头）。 */
+export interface MediaProjectionOptions {
+  /** 单条消息最多投影多少块，缺省 `MEDIA_BLOCK_MAX_PER_MESSAGE`。 */
+  maxBlocks?: number
+  /**
+   * 会话工作目录的**绝对路径**（`ChatSessionView.cwdAbsolute`）。
+   *
+   * 实时事件那一路**故意不递**：事件泵是全局的（`access.ts` 的 `startEvents` 一次映射、
+   * 按订阅者扇出），那里拿不到"这条消息属于哪个会话的哪个 cwd"，硬猜就是把 A 会话的
+   * 基准套到 B 上。客户端在 `chat.message.committed` 之后会重拉历史，历史那一路补齐。
+   */
+  baseDir?: string
+}
 
 /** 投影出来的媒体块（wire 形状，见 `API.md` 的「媒体块」一节）。 */
 export interface MediaBlockView {
@@ -119,6 +141,50 @@ export function mediaRefsInText(text: string): string[] {
   }
 
   return found.filter(isMediaPath)
+}
+
+/**
+ * markdown 图片/链接目标里的**相对**路径（绝对路径那批由 `mediaRefsInText` 收走）。
+ *
+ * 为什么只扫 markdown 目标：正文里裸着的 `data/x.png` 多半是人在叙述"我把图放这儿了"，
+ * 拿 cwd 去拼就是凭空造一个指向可疑位置的块；而 `![](…)` / `[…](…)` 是**明确的引用**，
+ * 模型写它就是想让读者点开看（2026-12-01 真机的 `![](data/_vimtmp/preview.png)` 正是这种）。
+ */
+function relativeMediaRefsInText(text: string): string[] {
+  const found: string[] = []
+  for (const match of text.matchAll(/!?\[[^\]]*\]\(\s*(?:<([^>\n]+)>|([^)\s]+))(?:\s+"[^"]*")?\s*\)/g)) {
+    const cleaned = cleanupCandidate(match[1] ?? match[2] ?? '')
+    if (cleaned === undefined) continue
+    // 绝对路径、协议相对 URL（`//host/a.png`）、页内锚点（`#x`）都不归这支管。
+    if (cleaned.startsWith('/') || cleaned.startsWith('#') || cleaned.includes('://')) continue
+    if (/^[A-Za-z]:\//.test(cleaned)) continue
+    if (mediaTypeForName(cleaned) === undefined) continue
+    if (!found.includes(cleaned)) found.push(cleaned)
+  }
+  return found
+}
+
+/**
+ * 相对媒体路径 → 会话 cwd 下的绝对路径（`/` 分隔，与块里其它 `path` 同口径）。
+ *
+ * 越出 cwd（`../..`）返回 `undefined`：解析出来客户端也会以 `PATH_OUTSIDE_ROOTS`
+ * 拒掉，不如不给块。`baseDir` 为空同样返回 `undefined`。
+ *
+ * **已知的取舍**：会话换过根时，旧消息里的相对路径会用"今天的 cwd"当基准，可能指到
+ * 新根下的同名文件。选这个而不是"一律不显示"，是因为绝大多数会话（包括真机这条）
+ * 从建立到归档只在同一个目录里跑；而相对路径在交付脚本/出图流程里是常态写法。
+ */
+export function resolveMediaPath(ref: string, baseDir: string): string | undefined {
+  const base = baseDir.trim()
+  if (base === '') return undefined
+  if (isAbsolute(ref)) return undefined
+  const root = resolve(base)
+  const absolute = resolve(root, ...ref.split('/'))
+  const rel = relative(root, absolute)
+  if (rel === '') return undefined
+  // `..foo` 这种以两个点开头的目录名不算越界，所以比的是整段 `..`。
+  if (rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return undefined
+  return absolute.replace(/\\/g, '/')
 }
 
 /** 候选串的清理：去掉 `file://` 前缀、尾随标点，反斜杠归一成 `/`。 */
@@ -188,15 +254,25 @@ export function baseNameOf(path: string): string {
  */
 export function mediaBlocksOfText(
   text: string,
-  options: { maxBlocks?: number } = {},
+  options: MediaProjectionOptions = {},
 ): MediaBlockView[] {
   const maxBlocks = options.maxBlocks ?? MEDIA_BLOCK_MAX_PER_MESSAGE
   const blocks: MediaBlockView[] = []
-  for (const path of mediaRefsInText(text)) {
-    if (blocks.length >= maxBlocks) break
+  const add = (path: string): void => {
+    if (blocks.length >= maxBlocks) return
+    // 去重：正文里既写绝对路径又写相对路径时，两条可能解析成同一个文件。
+    if (blocks.some(block => block.path === path)) return
     const mediaType = mediaTypeForName(path)
-    if (mediaType === undefined) continue
+    if (mediaType === undefined) return
     blocks.push({ type: 'media', mediaType, path, name: baseNameOf(path) })
+  }
+  for (const path of mediaRefsInText(text)) add(path)
+  const baseDir = options.baseDir
+  if (baseDir !== undefined) {
+    for (const ref of relativeMediaRefsInText(text)) {
+      const resolved = resolveMediaPath(ref, baseDir)
+      if (resolved !== undefined) add(resolved)
+    }
   }
   return blocks
 }
@@ -207,7 +283,7 @@ export function mediaBlocksOfText(
  */
 export function mediaBlocksOfMessage(
   message: unknown,
-  options: { maxBlocks?: number } = {},
+  options: MediaProjectionOptions = {},
 ): MediaBlockView[] {
   if (message === null || typeof message !== 'object') return []
   const content = (message as { content?: unknown }).content
@@ -235,7 +311,7 @@ export function mediaBlocksOfMessage(
  */
 export function projectMediaIntoHistory<T extends { events: unknown[] }>(
   page: T,
-  options: { maxBlocks?: number } = {},
+  options: MediaProjectionOptions = {},
 ): T {
   let changed = false
   const events = page.events.map((event) => {
@@ -249,7 +325,7 @@ export function projectMediaIntoHistory<T extends { events: unknown[] }>(
   return changed ? ({ ...page, events } as T) : page
 }
 
-function projectIntoEvent(event: unknown, options: { maxBlocks?: number }): unknown {
+function projectIntoEvent(event: unknown, options: MediaProjectionOptions): unknown {
   if (event === null || typeof event !== 'object') return event
   const record = event as { type?: unknown; data?: unknown; event?: unknown }
   // 历史里每条事件是**双层包装**：`{type:'event', event:{type:'assistant/message', …}}`

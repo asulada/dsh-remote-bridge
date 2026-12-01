@@ -251,7 +251,7 @@ export const sessionsMethods = {
     sessionId: string,
     options: { beforeSeq?: number; maxMessages?: number; compact?: boolean },
   ): Promise<{ events: unknown[]; hasMore: boolean; projections?: unknown; bytes?: number; truncated?: boolean; compact?: boolean; historyFormatVersion?: number }> {
-    await this.requireSession(principal, sessionId)
+    const view = await this.requireSession(principal, sessionId)
     const payload = {
       sessionId,
       ...(options.beforeSeq === undefined ? {} : { beforeSeq: options.beforeSeq }),
@@ -262,7 +262,15 @@ export const sessionsMethods = {
     // `{type:'media', …}` 块（助手正文里提到的图片/视频路径）。放在预算之前，
     // 才有机会被下面这套"超预算就裁"的逻辑看见；块本身只有几十字节，真正被裁掉的
     // 还是工具输出那种大块。见 `media-blocks.ts` 的头部注释。
-    const projected = projectMediaIntoHistory(raw)
+    //
+    // `baseDir` = 会话工作目录的**绝对路径**：交付脚本、出图流程常写相对路径
+    // （`![](data/_vimtmp/preview.png)`），不给基准就只认绝对路径，手机上那张图
+    // 就永远不出现。这是**唯一**知道"这条消息属于哪个 cwd"的地方，实时事件泵
+    // 拿不到它，所以解析只发生在历史这一路。
+    // `exactOptionalPropertyTypes` 下不能塞 `{ baseDir: undefined }`，所以用展开条件。
+    const projected = projectMediaIntoHistory(raw, {
+      ...(view.cwdAbsolute === undefined ? {} : { baseDir: view.cwdAbsolute }),
+    })
     // 出网前的字节预算。手机端必须把整份 JSON 先读进内存才谈得上解析，
     // 而 history 是原样透传内核事件的（工具输出单条就可能几 MB）——
     // 不设闸，「翻一次历史」就能变成卡顿甚至 OOM，且服务端毫无察觉。
@@ -388,6 +396,9 @@ export const sessionsMethods = {
     }
     const raw = unwrapDsh(await this.api.sessions.history({ rpcId: randomUUID(), payload }))
     // 媒体投影与 history() 同口径（同一个客户端不该在两条路径上看到两种形状）。
+    // **但这里不递 `baseDir`**：子会话自己的绝对 cwd 在这一路拿不到（`requireSession`
+    // 对子会话必然 404，见上面 ③），拿 Lead 的 cwd 去猜就等于"基准可能是错的" ——
+    // 而错基准的后果是指向同名文件，比不显示坏。子会话里的绝对路径照样投影。
     return { ...applyHistoryBudget(projectMediaIntoHistory(raw)), historyFormatVersion: HISTORY_FORMAT_VERSION }
   },
 
