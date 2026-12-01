@@ -6,6 +6,7 @@ import { type StoredRoot } from '../database.ts'
 import { ApiError } from '../errors.ts'
 import { imageHandoffView, saveHandoffSubdir } from '../image-handoff.ts'
 import { inspectResolvedPath, matchAuthorizedRootResolved } from '../root-resolver.ts'
+import { allowAllPaths, rootsForPrincipal, syntheticRootFor, writeAllowAllPaths } from '../all-paths.ts'
 import { readJson, readBytes, sendJson, optionalInteger, etagMatches, parseRange, decodePathSegment, audit, type ApiRouteCtx, type RouteCtx } from './shared.ts'
 
 // rootsApi：/api/v1/roots, /api/v1/roots/resolve, /api/v1/trash（原 router.ts dispatch 块，issue #3 纯搬移）
@@ -65,7 +66,9 @@ export async function rootsApi(ctx: ApiRouteCtx): Promise<boolean> {
 
   if (method === 'GET' && pathname === '/api/v1/trash') {
     options.auth.requireScope(principal, 'files.read')
-    const rootIds = principal.rootIds === 'all' ? undefined : principal.rootIds
+    // 回收站按根过滤：开关打开时不再过滤（合成根下删掉的东西也必须能看见），
+    // 否则「授权了全部路径却看不到回收站里的条目」会变成一个新的困惑点。
+    const rootIds = principal.rootIds === 'all' || allowAllPaths(options.database) ? undefined : principal.rootIds
     sendJson(res, 200, { items: options.files.listTrash(rootIds) })
     return true
   }
@@ -243,6 +246,26 @@ export async function manageRoots(ctx: RouteCtx): Promise<boolean> {
     res.end()
     return true
   }
+
+  // 「授权全部路径」：host 级开关，只有回环管理员（设置面板）能读改。
+  //
+  // 打开后所有按「授权根」的过滤都放行 —— 会话、工作区、文件读写都不再限制在根内。
+  // 正因为它一键取消白名单，这里把它做成一条**显式且可审计**的动作：读是 GET、
+  // 改是 PUT（不是 PATCH 的局部合并，避免「只想改个别的字段却顺手开了它」），
+  // 每次改动落一条 `paths.allow_all` 审计，带上是开还是关。
+  if (method === 'GET' && pathname === '/manage/all-paths') {
+    sendJson(res, 200, { enabled: allowAllPaths(options.database) })
+    return true
+  }
+
+  if (method === 'PUT' && pathname === '/manage/all-paths') {
+    const body = await readJson(req, 16_384) as Record<string, unknown>
+    if (typeof body.enabled !== 'boolean') throw new ApiError(400, 'BODY_INVALID', 'enabled must be a boolean.')
+    writeAllowAllPaths(options.database, body.enabled)
+    options.database.audit('admin', 'loopback-admin', 'paths.allow_all', undefined, undefined, { enabled: body.enabled }, requestId)
+    sendJson(res, 200, { enabled: body.enabled })
+    return true
+  }
   return false
 }
 
@@ -282,6 +305,15 @@ export async function manageFiles(ctx: RouteCtx): Promise<boolean> {
 
 /** 校验 principal 对 rootId 的授权并返回 root（原 ApiRouter.requireRoot，issue #3 搬移）。 */
 export function requireRoot(ctx: RouteCtx, principal: Principal, rootId: string): StoredRoot {
+    // 「授权全部路径」打开时，设备根授权整份被忽略（见 `all-paths.ts` 的 `rootsForPrincipal`）：
+    // 已登记的根直接放行，合成根由开关本身授权。关着时与以前逐字相同。
+    if (allowAllPaths(ctx.options.database)) {
+      const synthetic = syntheticRootFor(rootId)
+      if (synthetic !== undefined) return synthetic
+      const opened = ctx.options.database.getRoot(rootId)
+      if (opened === undefined) throw new ApiError(404, 'ROOT_NOT_FOUND', 'The authorized root does not exist.')
+      return opened
+    }
     ctx.options.auth.requireRoot(principal, rootId)
     const root = ctx.options.database.getRoot(rootId)
     if (root === undefined) throw new ApiError(404, 'ROOT_NOT_FOUND', 'The authorized root does not exist.')
@@ -290,8 +322,7 @@ export function requireRoot(ctx: RouteCtx, principal: Principal, rootId: string)
 
 /** principal 可见的 root 列表（原 ApiRouter.authorizedRoots，issue #3 搬移）。 */
 export function authorizedRoots(ctx: RouteCtx, principal: Principal): StoredRoot[] {
-    const roots = ctx.options.database.listRoots()
-    return principal.rootIds === 'all' ? roots : roots.filter(root => principal.rootIds.has(root.id))
+    return rootsForPrincipal(ctx.options.database, principal)
   }
 
 /** 图片交接降级目录（原 ApiRouter.imageFallbackDir，issue #3 搬移）。 */

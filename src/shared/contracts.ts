@@ -95,6 +95,16 @@ export interface ImageHandoffSettings {
   fallbackDir: string
 }
 
+/**
+ * 「授权全部路径」开关的当前值。
+ *
+ * 只有一项 `enabled`：它不是一组偏好，而是一个**要么全开要么全关**的模式位
+ * （打开 = 不再按授权根过滤，见 `src/host/all-paths.ts`）。
+ */
+export interface AllowAllPathsView {
+  enabled: boolean
+}
+
 export interface WorkspaceEvent {
   id: string
   type: string

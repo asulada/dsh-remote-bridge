@@ -2,6 +2,7 @@ import type {
   DeviceScope,
   DeviceView,
   FileEntryView,
+  AllowAllPathsView,
   ImageHandoffSettings,
   PluginInventory,
   PluginToggleResult,
@@ -366,6 +367,21 @@ export class WorkspaceApi {
   /** 识图路径：当前值 + 出厂默认（只读）+ 兜底目录（只读）。 */
   async imageSettings(): Promise<ImageHandoffSettings> {
     return this.manageJson('/image')
+  }
+
+  /** 「授权全部路径」当前值（host 级，默认关闭）。 */
+  async allPaths(): Promise<AllowAllPathsView> {
+    return this.manageJson('/all-paths')
+  }
+
+  /**
+   * 开/关「授权全部路径」。
+   *
+   * 用 PUT 而不是 PATCH：这是一个**模式位**，没有「只改一半」的语义；
+   * 服务端也只认完整的一个 `enabled` 布尔值。
+   */
+  async setAllPaths(enabled: boolean): Promise<AllowAllPathsView> {
+    return this.manageJson('/all-paths', { method: 'PUT', body: JSON.stringify({ enabled }) })
   }
 
   /**

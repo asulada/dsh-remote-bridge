@@ -1,6 +1,16 @@
 > **历史说明：`dsh-companion` 已停止更新（2026-11-28）。** 本文件里提到它、以它为验证对象或
 > 兼容对象的条目都是历史记录，不再要求与它同步；当前唯一在更新的客户端是 `dsh-Chat`。
 
+## 未发布 · 「授权全部路径」开关（2026-12-01）
+
+设置页「工作区根」卡片顶上多一个开关，默认**关**。打开后不再按授权根过滤：所有会话与工作区可见，
+`/roots/resolve` 能解析任何绝对路径，`/roots` 额外列出每个盘符根（`all-paths:D` / `all-paths:root`），
+手机端因此能打开 agent 在根外产出的文件（包含 12-01 那类出图）。只走回环管理面（`GET`/`PUT
+/manage/all-paths`），每次改动落一条 `paths.allow_all` 审计；关回去立即恢复过滤。实现是给
+`rootsForPrincipal()` 追加「盘符合成根」，`path-policy` 的越界与符号链接校验一行未改，scope 判据
+也不受影响 —— 理由见 `docs/decisions/2026-12.md`，四条可证伪断言见 `SECURITY.md`。回归锚：
+`tests/all-paths.spec.ts`。
+
 ## 未发布 · 相对媒体路径按会话 cwd 解析（2026-12-01）
 
 真机现场：模型让 ComfyUI 出图、自己把图下载到 `data/_vimtmp/preview.png`，回复里写

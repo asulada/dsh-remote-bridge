@@ -33,6 +33,7 @@ import type { ClientFrame, SendFrame } from './ws-protocol.ts'
 import { matchAuthorizedRootResolved } from './root-resolver.ts'
 import { ApiError } from './errors.ts'
 import { parentWirePath } from './path-policy.ts'
+import { allowAllPaths, rootsForPrincipal } from './all-paths.ts'
 
 /**
  * `file-write` 单帧 content 的体积上限默认值（20 MiB，与 `index.ts` 的
@@ -157,8 +158,7 @@ export class FilesHandler {
     rootIdHint: string | undefined,
     requestedPath: string,
   ): Promise<{ root: StoredRoot; relative: string }> {
-    const allRoots = this.database.listRoots()
-    const roots = principal.rootIds === 'all' ? allRoots : allRoots.filter(root => principal.rootIds.has(root.id))
+    const roots = rootsForPrincipal(this.database, principal)
     const absolute = isHostAbsolutePath(requestedPath)
 
     if (rootIdHint !== undefined) {
@@ -207,8 +207,7 @@ export class FilesHandler {
       if (relativeInput === '' || relativeInput.includes('..')) {
         throw new ApiError(400, 'PATH_INVALID', 'path must be a nonempty relative path inside a root.')
       }
-      const allRoots = this.database.listRoots()
-      const roots = principal.rootIds === 'all' ? allRoots : allRoots.filter(root => principal.rootIds.has(root.id))
+      const roots = rootsForPrincipal(this.database, principal)
 
       // 安全模型：只能在某个授权根内创建目录（不接受宿主绝对路径，避免越权落到根外）。
       // 叶子目标尚不存在，无法对它双侧 realpath，交 FileService.createEntry 内部
@@ -351,7 +350,8 @@ export class FilesHandler {
       }
       limit = Math.min(frame.limit, MAX_TRASH_LIST_LIMIT)
     }
-    const rootIds = principal.rootIds === 'all' ? undefined : new Set(principal.rootIds)
+    // 与 REST `/api/v1/trash` 同一判据：开关打开时不过滤根。
+    const rootIds = principal.rootIds === 'all' || allowAllPaths(this.database) ? undefined : new Set(principal.rootIds)
     const entries = this.files
       .listTrash(rootIds)
       .slice(0, limit)
@@ -415,8 +415,7 @@ export class FilesHandler {
    * （与 directory-create/file-list 一致，不区分「不存在」与「未授权」）。
    */
   private selectRoot(principal: Principal, hint: unknown): StoredRoot {
-    const allRoots = this.database.listRoots()
-    const roots = principal.rootIds === 'all' ? allRoots : allRoots.filter(root => principal.rootIds.has(root.id))
+    const roots = rootsForPrincipal(this.database, principal)
     if (typeof hint === 'string' && hint !== '') {
       const selected = roots.find(root => root.id === hint)
       if (selected === undefined) {

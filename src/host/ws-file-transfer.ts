@@ -36,6 +36,7 @@ import {
 } from './ws-protocol.ts'
 import { matchAuthorizedRootResolved } from './root-resolver.ts'
 import { isFileUploadStreamUnsupported } from './bridge/file-upload-stream.ts'
+import { rootsForPrincipal } from './all-paths.ts'
 
 /** 文件域处理器的发送回调（与 ws-handler 的 sendFrame 同形，签名唯一来源是 ws-protocol 的 SendFrame）。 */
 export type TransferSendFrame = SendFrame
@@ -310,8 +311,7 @@ export class FileTransferHandler {
     const session = (await this.chat.listSessions(principal)).find(item => item.id === sessionId)
     const rootId = session?.rootId
     if (rootId === undefined) throw Object.assign(new Error('session has no authorized root'), { code: 'session-not-found' })
-    const allRoots = this.database.listRoots()
-    const roots = principal.rootIds === 'all' ? allRoots : allRoots.filter(root => principal.rootIds.has(root.id))
+    const roots = rootsForPrincipal(this.database, principal)
     const root = roots.find(item => item.id === rootId)
     if (root === undefined) throw Object.assign(new Error('authorized root missing'), { code: 'file-transfer-not-found' })
 
