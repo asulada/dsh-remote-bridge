@@ -384,6 +384,7 @@ minor、`openapi.yaml` 里 `deprecated` 已存在至少一个 minor、`dsh-Chat`
 - `历史里的 content 可能是字符串`
 - `历史事件是双层包装`
 - `发版正文带上历史版本`
+- `宽根排在前面，会话全归它`
 
 > 新坑位：名字加进上面清单 + 原文写进 `PITFALLS.md` 并补 `### 同名` 锚点。
 

@@ -179,15 +179,24 @@ export async function inspectResolvedPath(root: StoredRoot, wirePath: string): P
 /**
  * 会话侧用的根匹配：返回**那个根对象本身**与相对路径。
  *
- * 与 [matchAuthorizedRoot] 的区别只有两点：第一个匹配就返回（不取最长）、回来的
- * 是 `StoredRoot` 而不只是 `rootId` —— 会话要知道根的全貌（label、realPath）。
+ * 与 [matchAuthorizedRoot] 的区别只有一点：回来的是 `StoredRoot` 而不只是 `rootId`
+ * —— 会话要知道根的全貌（label、realPath）。**取最长匹配**，与 `matchAuthorizedRoot`
+ * 同口径（见下）。
  */
 export function matchRoot(roots: StoredRoot[], cwd: string): { root: StoredRoot; relative: string } | undefined {
+  // 取**最长**匹配，不是第一个匹配。2026-12-02 真机教训：授权根里有一条 `D:\`
+  // （用户为了「整个 D 盘都能看」加的），它比任何具体根都短、却排在前面，于是
+  // 「第一个匹配就返回」把 10 个工作区里的 8 个都判给了 `D:\` —— 手机端会话抽屉
+  // 只剩一个叫 `D:\` 的分组（客户端按 rootId 取根名分组，见 dsh-Chat 的
+  // session_groups.dart），工作区列表里却明明有 `bak-file`、`dsh-Chat` 这些名字。
+  // 长度相等时仍取先出现的那条，保证同一份根列表的匹配结果是确定的。
+  let best: { root: StoredRoot; relative: string } | undefined
   for (const root of roots) {
     const relative = wireRelative(root.realPath, cwd)
-    if (relative !== undefined) return { root, relative }
+    if (relative === undefined) continue
+    if (best === undefined || root.realPath.length > best.root.realPath.length) best = { root, relative }
   }
-  return undefined
+  return best
 }
 
 /**

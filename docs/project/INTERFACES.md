@@ -620,7 +620,7 @@ export const PLUGIN_VERSION: string          // shared/version.ts，与 package.
 | `export interface ChatAdapterInternals` | `src/host/chat-contracts.ts` | interface（五族混入对象的 `this`） |
 | `export function unwrapDsh` | `src/host/chat-contracts.ts` | function |
 | `export async function matchRootResolved` | `src/host/root-resolver.ts` | function（`matchRoot` 的 realpath 归一版：解析最深的已存在祖先再比，CI 的 macOS `/private/var` 与 Windows 短名靠它对齐；`chat-contracts.ts` 只做再导出） |
-| `export function matchRoot` | `src/host/root-resolver.ts` | function（会话侧「路径落在哪个根内」，第一个匹配即返回，与 `matchAuthorizedRoot` 的最长匹配语义不同） |
+| `export function matchRoot` | `src/host/root-resolver.ts` | function（会话侧「路径落在哪个根内」，返回 `StoredRoot` + 相对路径；**取最长匹配**，与 `matchAuthorizedRoot` 同口径。2026-12-02 前是「第一个匹配即返回」，宽根排在前面时会把整盘会话都判给宽根） |
 | `export function normalizeDshEvent` | `src/host/chat/access.ts` | function |
 | `export function rootsForPrincipal` | `src/host/all-paths.ts` | function（**所有根列表的唯一来源**：原有授权过滤 + 开关打开时追加盘符合成根） |
 | `export function allowAllPaths` | `src/host/all-paths.ts` | function（读 `allow_all_paths` 设置，默认 false） |

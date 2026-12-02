@@ -1983,3 +1983,33 @@ markdown 渲染器的灰色破图方块（`![](D:/…)` 被当本地图片去加
 **怎么验**：`node scripts/release-body.mjs --version <版本>` 的输出行数应约等于该版条目（个位数到
 几十行），且在 `CHANGELOG-DEV.md` 里 grep 不到下一版的标题；回归锚 `tests/release-body.spec.ts`。
 
+### 宽根排在前面，会话全归它
+
+**症状**：手机端会话抽屉里**所有**会话挤在一个叫 `D:\` 的分组里（分组标题就是根名），而
+工作区／项目列表里 `bak-file`、`dsh-Chat`、`tingjian_service` 这些名字明明都在。文件能正常
+读写，只是分组的名字全错了。
+
+**为什么**：客户端按会话的 `rootId` 去 `/api/v1/roots` 取根名分组（`dsh-Chat` 的
+`session_groups.dart:45-57`）。而桥里**有两条路径匹配，语义不一样**：
+
+| 使用方 | 函数 | 2026-12-02 前的语义 |
+| --- | --- | --- |
+| 文件接口、`/roots/resolve` | `matchAuthorizedRoot` | 取**最长**匹配 |
+| 会话列表、工作区列表、`sessionRootId` | `matchRoot` | **第一个**匹配就返回 |
+
+只要授权根里有一条宽根（`D:\`，用户为了「整个 D 盘都能看」加的），它比任何具体根都短、
+又躺在列表前面，于是 `matchRoot` 把 `D:\ai\dsh-Chat`、`D:\Programs\Toonflow-app` 全判给了
+`D:\`：真机 10 个工作区里 8 个如此，会话自然只剩一个分组。
+
+**怎么改**：`matchRoot` 也取最长匹配（相等长度取先出现的那条，保证确定）。**不要**改成
+「反过来按具体度排 `roots` 表」—— 会话与文件两侧就又要各自维护一份顺序假设。
+
+**注意它不放宽权限**：`matchRoot` 只在**已授权的根列表**里挑，挑到哪个都不越权；真正拦人的是
+`path-policy.ts` 的越界与符号链接校验，一行没动。
+
+**怎么验**：拿真机的根列表与内核工作区路径做一次对拍——首个匹配与最长匹配应当只在「嵌套根」
+上不同（`node:sqlite` 读 `workspace.sqlite` 的 `roots`，再读
+`～/.dsh/storages/workspace.json` 的 `tables.workspaces`）。回归锚
+`tests/workspace-realpath.spec.ts` 的「嵌套根取最长匹配」组。
+
+

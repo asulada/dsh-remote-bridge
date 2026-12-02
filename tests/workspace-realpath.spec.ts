@@ -87,3 +87,46 @@ describe('matchRootResolved', () => {
     await expect(matchRootResolved(roots, base)).resolves.toBeUndefined()
   })
 })
+
+/**
+ * 嵌套根：取**最长**匹配（2026-12-02 真机）。
+ *
+ * 现场：授权根里有一条 `D:\`（用户为了「整个 D 盘都能看」加的），它比任何具体根都短，
+ * 却排在前面。旧实现「第一个匹配就返回」，于是 10 个工作区里 8 个都被判给了 `D:\` ——
+ * 手机端会话抽屉只剩一个叫 `D:\` 的分组（客户端按 rootId 到 `/api/v1/roots` 取根名），
+ * 而工作区列表里 `bak-file`、`dsh-Chat` 这些名字明明都在。
+ *
+ * `matchAuthorizedRoot`（文件路径侧）一直是取最长的，只有会话侧的 `matchRoot` 是第一个匹配，
+ * 两条路对同一个路径给出不同 rootId —— 这个用例把两条路钉在同一个口径上。
+ */
+describe('嵌套根取最长匹配', () => {
+  const outer = (realPath: string): StoredRoot => ({ id: 'root-outer', label: 'D:\\', realPath, createdAt: 0 })
+  const inner = (realPath: string): StoredRoot => ({ id: 'root-inner', label: 'project', realPath, createdAt: 1 })
+
+  it('宽根排在前面时，具体根仍然胜出', async () => {
+    const wide = await realpath(base)
+    const narrow = await realpath(real)
+    // 宽根在前：旧口径会在这里返回 root-outer，正是真机上「全都归到 D:\」的原因。
+    const roots = [outer(wide), inner(narrow)]
+    const match = await matchRootResolved(roots, join(narrow, 'src', 'a.ts'))
+    expect(match?.root.id).toBe('root-inner')
+    expect(match?.relative).toBe('src/a.ts')
+  })
+
+  it('只命中宽根时仍然回宽根，相对路径从宽根算起', async () => {
+    const wide = await realpath(base)
+    const narrow = await realpath(real)
+    const roots = [outer(wide), inner(narrow)]
+    const match = await matchRootResolved(roots, join(wide, 'other', 'b.md'))
+    expect(match?.root.id).toBe('root-outer')
+    expect(match?.relative).toBe('other/b.md')
+  })
+
+  it('两条根长度相同时取先出现的那条（结果确定，不随遍历顺序漂）', async () => {
+    const narrow = await realpath(real)
+    const first = { ...inner(narrow), id: 'root-first' }
+    const second = { ...inner(narrow), id: 'root-second' }
+    const match = await matchRootResolved([first, second], join(narrow, 'x'))
+    expect(match?.root.id).toBe('root-first')
+  })
+})
