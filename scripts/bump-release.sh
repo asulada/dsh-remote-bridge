@@ -275,6 +275,16 @@ say "目标：${NEW_VER} ｜ tag ${NEW_TAG} ｜ 分支 ${BRANCH}"
 
 # CHANGELOG 顶部那条「未发布」抬成这一版；先算出来给 dry-run 看。
 ENTRY_LINE="$(grep -nE '^## 未发布 · ' "$CHANGELOG" | head -n1 || true)"
+# 只能有一条「未发布」。多条时 **必须** 先并成一条再发版：
+# 2026-12-02 之前的 `replace_line` 会把**所有**匹配行一起改名，于是同一版本号
+# 出现两个 `## vX` 标题（v2.19.0-asulada.3 / .4 都这样），而取正文的脚本只认
+# 其中一段 —— 要么漏一半内容，要么干脆把后续几版也发出去。
+UNRELEASED_COUNT="$(grep -cE '^## 未发布 · ' "$CHANGELOG" || true)"
+if [ "${UNRELEASED_COUNT:-0}" -gt 1 ]; then
+  die "$CHANGELOG 里有 ${UNRELEASED_COUNT} 条「## 未发布 · …」。
+     先把它们并成一条（保留各段正文、标题只留一个），再跑这个脚本 ——
+     否则改名后同一版本号会出现多个 ## 标题，Release 正文会取错段。"
+fi
 if [ -z "$ENTRY_LINE" ]; then
   if [ "$DRY_RUN" = 1 ]; then
     warn "$CHANGELOG 顶部没有「## 未发布 · …」条目 —— 这一版不会有变更记录，门禁会红。"
@@ -328,6 +338,16 @@ replace_line() { # $1=文件 $2=匹配用的 ERE $3=新行内容（不含行尾�
   rm -f "$tmp"
 }
 
+replace_first_line() { # 同 replace_line，但只换**第一处**匹配（CHANGELOG 的「未发布」用它）
+  local file="$1" pat="$2" new="$3" cr="" tmp
+  if grep -q $'\r' "$file" 2>/dev/null; then cr=$'\r'; fi
+  tmp="$(mktemp)"
+  awk -v pat="$pat" -v new="$new" -v cr="$cr" \
+    '$0 ~ pat && !hit { print new cr; hit = 1; next } { print }' "$file" >"$tmp"
+  cat "$tmp" >"$file"
+  rm -f "$tmp"
+}
+
 replace_sub() { # $1=文件 $2=字面量（正则元字符会被转义） $3=替换文本；行尾原样保留
   local file="$1" needle="$2" new="$3" tmp
   needle="$(printf '%s' "$needle" | sed 's/[][\\.^$*+?(){}|]/\\&/g')"
@@ -357,7 +377,9 @@ replace_sub "$README_EN" "v$CUR_VER" "v$NEW_VER"
 say "写入 $README_ZH / ${README_EN}：v$CUR_VER → v$NEW_VER"
 
 if [ -n "$NEW_ENTRY" ]; then
-  replace_line "$CHANGELOG" '^## 未发布 · ' "$NEW_ENTRY"
+  # 只抬第一条：`replace_line` 是「全部匹配行都换」，用它会让同时存在的其它
+  # 「## 未发布」标题也被改成同一个版本号（2026-12-02 前就是这样埋下重复标题的）。
+  replace_first_line "$CHANGELOG" '^## 未发布 · ' "$NEW_ENTRY"
   say "写入 ${CHANGELOG}：顶部「未发布」→「${NEW_TAG}」"
 fi
 

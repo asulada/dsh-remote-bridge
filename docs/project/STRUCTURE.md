@@ -199,6 +199,7 @@ host services 之上重建 0.1.x 的 `apiProxy` 面容，让 `chat-adapter` / `s
 | `pack-release.sh` / `publish-npm.sh` | 分步打包与 npm 发布 |
 | `push-all.sh` / `setup-remotes.sh` | 三远端推送与命名整理。`push-all.sh` 的 `PUSH_TAGS` 默认 **0**（手工推送默认不推 tag，防误推历史 tag）；要推 tag 显式写 `PUSH_TAGS=1` |
 | `check-project-docs.ts` | **`pnpm docs:check` 的实现**（必需文档、ROADMAP、ADR 索引、坑位双向、根 README、patch inject、本文锚点） |
+| `release-body.mjs` | **Release 正文的唯一取法**：`--version vX` 取 `CHANGELOG-DEV.md` 里该版那一段（同版本多个 `##` 标题时并成一段，取不到就失败）。`release.sh`（Gitee + AtomGit）与 `ci.yml` 都调它 —— 以前三处各写一遍，一起取多，正文越滚越长（`PITFALLS.md` §发版正文带上历史版本） |
 | `generate-app-qr.mjs` | 生成 `src/client/app-qr.ts` |
 | `generate-screenshots.ts` | 生成 `assets/screenshots/`（六张设置面板真实渲染图） |
 | `generate-promo.ts` | 生成 README 首屏与 GitHub social preview，**中英各两张**：`assets/promo-16x9.png` / `.en.png`（1600×900）与 `assets/promo-social.png` / `.en.png`（1280×640）。素材复用上面那批面板截图，只做排版，不另画界面；文案按 locale 抽在 `TEXT` 里，一条命令出全部四张 |

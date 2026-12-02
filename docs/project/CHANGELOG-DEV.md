@@ -1,7 +1,18 @@
 > **历史说明：`dsh-companion` 已停止更新（2026-11-28）。** 本文件里提到它、以它为验证对象或
 > 兼容对象的条目都是历史记录，不再要求与它同步；当前唯一在更新的客户端是 `dsh-Chat`。
 
-## v2.19.0-asulada.4 · 「授权全部路径」开关（2026-12-01）
+## 未发布 · Release 正文只取「这一版」那一段
+
+真机现象：每发一版，Release 正文都把前面好几版的说明一起带上，越滚越长。根因是三处各自为政的
+取法都取多了 —— `scripts/release.sh` 的 Gitee 兜底是 `awk` 从第一个 `##` 起取满 60 行、同一脚本的
+AtomGit 兜底是 `split(/^## /m).slice(1,3)`（稳定取两段，必然含上一版）、`.github/workflows/ci.yml`
+是那句 awk 的复制品。现在收敛成一个实现 `scripts/release-body.mjs`（`--version` 精确取该版，
+同版本被写成多个 `##` 标题时并成一段，取不到就失败），三处都调它；`bump-release.sh` 改用
+`replace_first_line` 只抬第一条「未发布」，并在有多条时报错要求先合并。同时把 CHANGELOG 里
+`v2.19.0-asulada.3` / `v2.19.0-asulada.4` 各被拆成两个 `##` 标题的历史遗留并回一段。
+回归锚：`tests/release-body.spec.ts`。
+
+## v2.19.0-asulada.4 · 「授权全部路径」开关 + 相对媒体路径（2026-12-01）
 
 设置页「工作区根」卡片顶上多一个开关，默认**关**。打开后不再按授权根过滤：所有会话与工作区可见，
 `/roots/resolve` 能解析任何绝对路径，`/roots` 额外列出每个盘符根（`all-paths:D` / `all-paths:root`），
@@ -11,8 +22,6 @@
 也不受影响 —— 理由见 `docs/decisions/2026-12.md`，四条可证伪断言见 `SECURITY.md`。回归锚：
 `tests/all-paths.spec.ts`。
 
-## v2.19.0-asulada.4 · 「授权全部路径」开关（2026-12-01）
-
 真机现场：模型让 ComfyUI 出图、自己把图下载到 `data/_vimtmp/preview.png`，回复里写
 `![](data/_vimtmp/preview.png)` —— 桥的媒体块投影只认绝对路径，于是手机上那张图静默消失。
 现在 `projectMediaIntoHistory` / `mediaBlocksOfText` 接受 `options.baseDir`（历史两个入口递
@@ -21,14 +30,13 @@ cwd 之内；正文里裸着的 `data/x.png` 不解析，实时 `committed` 帧�
 可靠 cwd）。形状与 `HISTORY_FORMAT_VERSION` 都不变。回归锚：`tests/media-blocks.spec.ts` 的
 「相对路径按会话 cwd 解析」组；理由见 `docs/decisions/2026-12.md`。
 
-## v2.19.0-asulada.3 · 历史事件是双层包装，媒体块此前一个都没长出来（2026-11-30）
+## v2.19.0-asulada.3 · 历史事件是双层包装 + content 是字符串（2026-11-30）
 
 `/api/v1/chat/sessions/{id}/messages` 回的每条事件都是 `{type:"event", event:{type:"assistant/message", …}}`
 （真机 589 条事件全是），而投影第一道判据是「不是 `assistant/message` 就原样返回」——它看到的是外层
 `type:"event"`，于是整页跳过，一个媒体块都没有（真机现象：手机端正文里的 `![](D:/…x.png)` 只是坏图，
 消息下方也没有媒体列表）。现在遇到 `type:"event"` 就剥一层、投影内层、再包回去，外层字段原样保留。
 回归锚：`tests/media-blocks.spec.ts` 的「认双层包装」两例。
-## v2.19.0-asulada.3 · 历史事件是双层包装，媒体块此前一个都没长出来（2026-11-30）
 
 内核历史里 `assistant/message` 的 `data.message.content` 有时是**纯字符串**，投影原先只认数组，
 导致这类消息一个媒体块都长不出来（真机现象：手机上只能看到 markdown 渲染器把 `![](D:/…x.png)`
@@ -1683,10 +1691,14 @@ INTERFACES 87 锚点）；双产物 build 成功。
 > 已知的消费方（`dsh-companion` Android、`dsh-companion-harmony`）已收到同步说明。
 >
 > **为什么标题不写「未发布」**：它整理的是 **已经发出去**的十一版（2.7.0 → 2.9.2），
-> 没有任何未发布内容。`scripts/release.sh` 在找不到 `.release-body-<VER>.md` 时会兜底取
+> 没有任何未发布内容。发版脚本在找不到 `.release-body-<VER>.md` 时会兜底取
 > 本文件**顶部 60 行**当 Release 正文 —— 若这一节顶着「未发布」且排在最前，下一次发版
 > 就会把这份历史总览当成新版本说明发出去。因此标题带「跨已发版本」标记，且下一次发版前
 > **必须**补一份 `.release-body-<VER>.md`（见 `RELEASE.md`）。
+>
+> **2026-12-02 起这条兜底变了**：不再按行数取「顶部 60 行」，而是按版本号取该 tag 那一段
+> （`node scripts/release-body.mjs --version <tag>`）。所以「顶着未发布就会误发」这个具体
+> 风险已经消失，但补 `.release-body-<VER>.md` 的要求不变（正文质量仍然要人来写）。
 
 这一段跨 11 个提交标签，并非一次发版；把它们并成一份**从消费方视角**的清单，
 是因为各版 CHANGELOG 条目是按「为什么这么改」写的，对「我能用上什么」不友好。

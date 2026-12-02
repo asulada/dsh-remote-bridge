@@ -95,9 +95,10 @@ jobs:
           body="docs/project/.release-body-${ver}.md"
           if [ ! -f "$body" ]; then
             body="$(mktemp)"
-            # 与 release.sh 同一口径：CHANGELOG 顶部一段；awk 限行数而不是 `sed | head`
-            # （后者在 pipefail 下会 SIGPIPE 中断脚本，2026-10-21 实测踩过）。
-            awk 'f||/^## /{f=1; if(n++<60) print}' docs/project/CHANGELOG-DEV.md > "$body"
+            # 正文只取**这一版**那一段：`scripts/release-body.mjs` 是唯一实现，
+            # 与 release.sh / AtomGit 共用。旧写法是 `awk 'f||/^## /{f=1; if(n++<60) print}'`
+            # —— 从第一个标题起取满 60 行，短条目会把后面几版的说明一起带上（2026-12-02 用户报）。
+            node scripts/release-body.mjs --version "${ver}" > "$body"
           fi
           if gh release view "$tag" >/dev/null 2>&1; then
             echo "Release ${tag} 已存在，只补附件"

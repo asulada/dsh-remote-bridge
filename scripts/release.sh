@@ -188,8 +188,15 @@ say ""
 say "5) 两站 Release + 附件"
 BODY_FILE="docs/project/.release-body-${VER}.md"
 if [ ! -f "$BODY_FILE" ]; then
-  warn "没有 $BODY_FILE —— Release 正文将用 CHANGELOG 顶部"
+  warn "没有 $BODY_FILE —— Release 正文将取 CHANGELOG 里 ${TAG} 那一段"
   BODY_FILE=""
+  # 取的就是**这一版**那一段，不是「顶部 60 行」。唯一实现在 scripts/release-body.mjs
+  # （CI 与 AtomGit 也调它）：以前三处各写一遍取法，三处一起取多，Release 正文
+  # 每发一版就把前面几版的说明也带上（2026-12-02 用户报「说明越来越多」）。
+  BODY_TEXT=$(node scripts/release-body.mjs --version "$VER") ||
+    die "取不到 ${CHANGELOG} 里 v${VER} 的条目 —— 先补这一版的变更记录（见 RELEASE.md）"
+else
+  BODY_TEXT=$(cat "$BODY_FILE")
 fi
 
 gitee_release() {
@@ -204,8 +211,9 @@ gitee_release() {
     local body
     # `sed … | head` 会在 60 行处 SIGPIPE，配合 `set -o pipefail` 直接中断发版
     # （2026-10-21 v2.5.0 实测：脚本死在"创建 Gitee Release"前，退出码 4）。
-    # 改用 awk 限定行数，不产生管道早退。
-    body=$( [ -n "$BODY_FILE" ] && cat "$BODY_FILE" || awk 'f||/^## /{f=1; if(n++<60) print}' docs/project/CHANGELOG-DEV.md )
+    # 正文本体在第 5 步开头就算好了（`BODY_TEXT`），这里不再自己取一次 ——
+    # 两处各取一次正是「正文越滚越长」的来源。
+    body="$BODY_TEXT"
     # ⚠️ access_token 必须放 **form 字段**，不能放 query（`?access_token=`）——
     # 2026-10-20 实测：query 形式一律返回 40001「登录失效，无权限访问该资源」，
     # 而 token 本身有效（GET /api/v5/user 返回 200）、git push 也正常 —— 极易误判成
@@ -257,11 +265,10 @@ atomgit_release() {
   else
     [ "$DRY_RUN" = "1" ] && { say "  [dry] 创建 AtomGit Release $TAG"; return 0; }
     local payload
-    payload=$(TAG="$TAG" VER="$VER" BODY_FILE="$BODY_FILE" node -e '
-      const fs=require("fs");
-      const body = process.env.BODY_FILE && fs.existsSync(process.env.BODY_FILE)
-        ? fs.readFileSync(process.env.BODY_FILE,"utf8")
-        : fs.readFileSync("docs/project/CHANGELOG-DEV.md","utf8").split(/^## /m).slice(1,3).map(x=>"## "+x).join("");
+    # 正文与 Gitee 那份**同一份字节**（第 5 步的 `BODY_TEXT`），不再各取一次：
+    # 老写法在这里 `split(/^## /m).slice(1,3)`，稳定地取「两段」，必然含上一版。
+    payload=$(TAG="$TAG" VER="$VER" BODY_TEXT="$BODY_TEXT" node -e '
+      const body = process.env.BODY_TEXT ?? "";
       process.stdout.write(JSON.stringify({tag_name:process.env.TAG,name:process.env.VER,body,target_commitish:"main"}));
     ')
     curl -s -X POST "https://atomgit.com/api/v5/repos/$repo/releases" \

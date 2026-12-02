@@ -113,7 +113,9 @@ CHANGELOG 顶部写一条「未发布」**，没有的话脚本直接拒绝 —�
 `ci.yml` 的 `core` job 在 tag push 时会做四件事：跑四道门 → `pnpm pack` → 上传
 artifact（留 14 天）→ **用同一份 tgz 建 GitHub Release**（附件 = 不带 v 与带 v 两个
 tgz + `SHA256SUMS.txt`，正文取 `docs/project/.release-body-<ver>.md`，缺则取
-`CHANGELOG-DEV.md` 顶部一段）。
+`CHANGELOG-DEV.md` 里**该 tag 那一段**（`node scripts/release-body.mjs --version <tag>`，
+取不到就让这一步失败）。本机 `release.sh` 的两站正文也走同一个脚本 —— 三处各写一遍时
+一起取多，正文越滚越长，见 `PITFALLS.md` §发版正文带上历史版本）。
 
 > **本仓不留 `artifacts/SHA256SUMS.txt`**（2026-11-28 删掉了这份被跟踪的文件）：哈希由 CI 在
 > tag 那趟现算、随 Release 上传，仓里再存一份只会被误读成「这一版的校验值」——实际它记的是
