@@ -1,6 +1,30 @@
 > **历史说明：`dsh-companion` 已停止更新（2026-11-28）。** 本文件里提到它、以它为验证对象或
 > 兼容对象的条目都是历史记录，不再要求与它同步；当前唯一在更新的客户端是 `dsh-Chat`。
 
+## 未发布 · 提问目录窄口帧 `history-questions`（2026-12-02）
+
+手机端「正文目录」要列每轮的用户提问，而历史只有 `history` 帧一个数据源 —— 那是**整段事件流**
+（助手正文、工具入参、工具输出全在）。客户端此前逐页往前扫 32 页 × 200 条、只为了抽每行提问的
+前几十个字，用户报「读取全部轮次很慢」；12-02 先把那几页改成 `compact: true`，仍然要拉全程。
+
+现在新增 WS 帧 `history-questions`（能力位 `history-questions-v1`，抽取与分页在
+`src/host/history-questions.ts`）：服务端自己按 `sessions.history` 往前翻（内部每页 200 条 +
+`compact` 投影），只留 `user/message` 且 `data.source.kind` 缺省或 `user` 的事件 ——
+`runtime-context` / `skill-catalog` / `time-context` / `agent-instructions` 那些注入内容同为
+`user/message`，不滤掉就会把每条回复前的上下文当成一轮。条目 `{seq, time, text, images?,
+truncated?}`，`text` 按码位截到 200 字，纯图提问带 `images`；文字与图片都为空的消息不产出条目
+（客户端正文列表同样不显示）。应答 `{sessionId, questions(升序), hasMore, nextBeforeSeq?,
+scannedPages}`，**不带 `turn`**：轮次号是客户端拼装后的展示顺序。默认 32 页 / 1000 条，
+硬上限 200 页 / 2000 条；要 `chat.read`（新帧跟 `subagent-history`、`job-list` 的先例，
+不给新增读面留「只凭会话可见性」的口子）。
+
+为什么是独立帧而不是给 `history` 加参数：客户端要的是**另一种东西**（一轮一行、没有事件体），
+给 `history` 加开关会让「拿这个帧就按事件消费」的既有契约分叉成两种形状；独立帧也才能让老桥
+回 `UNKNOWN_TYPE` 供客户端探测后回落。REST 一行未动（AGENTS §1.1：新能力只进帧）。
+回归锚：`tests/history-questions.spec.ts`（抽取判据 + 处理器：缺 `sessionId`、缺 `chat.read`、
+分页与游标），帧名与能力位另有 `tests/mobile-frame-contract.spec.ts`（联合 ↔ AsyncAPI 双向）与
+`tests/capabilities.spec.ts`（能力位 ↔ 契约字面量）盯着。
+
 ## v2.19.0-asulada.5 · 发版正文只取这一版 + 会话按「具体根」分组
 
 真机现象：手机端会话抽屉里所有会话挤在一个叫 `D:\` 的分组里，工作区列表（项目）却有

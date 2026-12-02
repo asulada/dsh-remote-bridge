@@ -100,6 +100,9 @@ const EVIDENCE: Record<string, { openapi?: string[]; asyncapi?: string[] }> = {
   // 依据是 AsyncAPI history 帧 description 里的参数说明（data 没有 per-kind schema，
   // 所以用字面量自指：description 里必须出现 `history-compact-v1` 这四个字符）。
   'history-compact-v1': { asyncapi: ['history-compact-v1'] },
+  // 提问目录窄口（2026-12-02）：依据是 AsyncAPI 里真有的帧名 `history-questions`
+  // （客户端与应答两侧都在 MobileClientFrame / MobileServerFrame 的 enum 里）。
+  'history-questions-v1': { asyncapi: ['history-questions'] },
   // 媒体块（2026-11-27）：依据是 `chat.message.committed` 的 `media` 字段与
   // `MediaBlock` schema，两者的 description 里都写了能力位名（同 history-compact-v1 的理由）。
   'media-blocks-v1': { asyncapi: ['media-blocks-v1'] },

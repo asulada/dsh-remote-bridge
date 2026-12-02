@@ -4,6 +4,10 @@
 > 不再要求与它同步或验证；新能力只需 `dsh-Chat` 消费即可。
 
 > 生成时间：2026-11-28。桥版本：`2.18.1`（`package.json`）。
+> **2026-12-02 增量**：新增第 44 位 `history-questions-v1`（提问目录窄口帧，未消费）；
+> 第 28 位 `history-compact-v1` 由「未消费」改为「已消费」——客户端的目录扫描在
+> 2026-12-02 改走 `compact: true`（`dsh-Chat` 提交 a5d8d8a）。三档计数因此是
+> 已消费 34 / 未消费 8 / 不可消费 2，合计 44。
 > 「客户端」一列的主证据来自同工作区的 `dsh-Chat`（Flutter `app/`，2026-11-28 快照，含置顶/未读 P0-3）；
 > 副证据来自 `dsh-companion`（Kotlin/Compose，**已停止更新，仅历史对照**；只统计它当年**按位探测**的那些）。
 >
@@ -17,7 +21,7 @@
 
 ## 0. 口径（先看这一节，否则数字对不上）
 
-**能力位全集**：`src/host/capabilities.ts:53-130` 的 `BRIDGE_CAPABILITIES`，共 **43** 条，
+**能力位全集**：`src/host/capabilities.ts` 的 `BRIDGE_CAPABILITIES`，共 **44** 条，
 顺序即文件顺序。每条位旁的注释就是桥自报的契约依据（OpenAPI 路径或 AsyncAPI 帧），
 `tests/capabilities.spec.ts` 会拿它去 `docs/api/openapi.yaml` / `docs/api/asyncapi.yaml` 逐条核对
 （`src/host/capabilities.ts:49-51`；`session-pin-v1` 是第一个只认 AsyncAPI 帧名的位）。
@@ -73,7 +77,7 @@
 | 25 | `questions-v1` | 92 | `GET …/questions` + `POST …/answer` | **已** | `questions` 帧（REST 兜底）`dsh-Chat/app/lib/bridge/gateway_api.dart:285-312`；应答 `:599-617`。 | **探测（必需）**：`dsh-companion/.../data/BridgeCapabilities.kt:37` |
 | 26 | `turn-failure-v1` | 93 | `chat.turn.failed` | **已（被动）** | 事件分派 `dsh-Chat/app/lib/bridge/gateway.dart:497-500`；`TurnFailedEvent` 参与未读记账 `dsh-Chat/app/lib/ui/chat_state.dart:943-947`。无按位门控：事件到就处理。 | 未知 |
 | 27 | `history-byte-budget-v1` | 95 | `history-budget.ts`：超预算从最旧端丢并置 `hasMore` | **不可** | 客户端按载荷字段处理（`dsh-Chat/app/lib/bridge/gateway_api.dart:418-424`、`chat_state.dart:482-490`），探测该位不会改变任何分支——截断语义由 `truncated`/`bytes`/`hasMore` 自带。 | 未知 |
-| 28 | `history-compact-v1` | 99 | WS `history` 帧 `compact: true`（`compactHistoryEvents`） | **未** | `history()` 只发 `sessionId`/`beforeSeq`/`maxMessages`，从不发 `compact: true`：`dsh-Chat/app/lib/bridge/gateway_api.dart:396-410`。全仓无 `compact: true` 调用。 | 未知 |
+| 28 | `history-compact-v1` | 99 | WS `history` 帧 `compact: true`（`compactHistoryEvents`） | **已** | `scanSessionTurns()` 逐页拉历史时带 `compact: true`：`dsh-Chat/app/lib/ui/chat_directory_scan.dart:16`（2026-12-02，提交 a5d8d8a「目录扫描改走 compact 历史」）。其余调用仍不发。 | 未知 |
 | 29 | `interaction-replay-v1` | 100 | `chat-adapter.replayPending*`：新连接补推待处理审批/提问 | **不可** | 客户端无条件按 `approvalId`/`callId` 去重（`dsh-Chat/app/lib/ui/hitl_state.dart:5-30`、`chat_state_events.dart:130`），重放与否是同一段代码；探测该位没有分支可写。 | 未知 |
 | 30 | `session-snapshot-v1` | 101 | `chat.session.snapshot`（订阅基线，断档检测） | **未** | 全仓 `chat.session.snapshot` 零命中；客户端断档恢复靠 `connection-resync-required` 后全量重拉（`dsh-Chat/app/lib/bridge/gateway.dart` 的 resync 分支），没有按快照切点比对 seq。 | 未知 |
 | 31 | `mobile-tasks-v1` | 103 | WS `tasks`（todos 投影，只读） | **未** | 客户端不发 `tasks` 帧（`'tasks'` 只出现在团队投影解析 `dsh-Chat/app/lib/bridge/projections.dart:280`，是别的对象字段）。待办清单 UI 未接。 | 未知 |
@@ -89,26 +93,27 @@
 | 41 | `speech-transcription-v1` | 122 | `POST /chat/speech/transcriptions` | **未** | 全仓 `speech` 零命中；语音输入/转写未做。 | **探测**：`dsh-companion/.../data/BridgeCapabilities.kt:115`、`:137` |
 | 42 | `kernel-endpoint-catalog-v1` | 128 | 运行时：`ctx.typert.local.list()` 非空 | **已** | `kernel-endpoints` 帧解析 `dsh-Chat/app/lib/bridge/gateway.dart:410-413`。 | 未知 |
 | 43 | `kernel-call-v1` | 129 | 运行时：目录非空 + 白名单非空 | **已** | `hasCapability('kernel-call-v1')` `dsh-Chat/app/lib/bridge/gateway_kernel.dart:175`；调用面 `:191-232`；落点：插件 `plugin_center.dart:243-245`。 | **探测**：`dsh-companion/.../data/BridgeCapabilities.kt:116`、`:152` |
+| 44 | `history-questions-v1` | 107 | WS `history-questions` 帧（2026-12-02 新增） | **未** | 客户端目前用 `scanSessionTurns()` 逐页扫 `compact` 历史再自己抽提问（`dsh-Chat/app/lib/ui/chat_directory_scan.dart:16`，2026-12-02 起带 `compact: true`）；尚未发 `history-questions` 帧。 | 未知 |
 
 ## 2. 汇总计数
 
 | 分类 | 数量 | 位 |
 | --- | ---: | --- |
-| **已消费** | **33** | 1、2、3（部分）、5、6、7、8、9、10、11、12、13、14、15、16、17（部分）、18、20、21、22、24、25、26、32、33、34、35、36、37、38、40、42、43 |
-| **未消费** | **8** | 4 `file-trash-v1`、19 `provider-settings-v1`、23 `settings-namespaces-v1`、28 `history-compact-v1`、30 `session-snapshot-v1`、31 `mobile-tasks-v1`、39 `attachment-chunked-upload-v1`、41 `speech-transcription-v1` |
+| **已消费** | **34** | 1、2、3（部分）、5、6、7、8、9、10、11、12、13、14、15、16、17（部分）、18、20、21、22、24、25、26、28、32、33、34、35、36、37、38、40、42、43 |
+| **未消费** | **8** | 4 `file-trash-v1`、19 `provider-settings-v1`、23 `settings-namespaces-v1`、30 `session-snapshot-v1`、31 `mobile-tasks-v1`、39 `attachment-chunked-upload-v1`、41 `speech-transcription-v1`、44 `history-questions-v1` |
 | **不可消费** | **2** | 27 `history-byte-budget-v1`、29 `interaction-replay-v1` |
-| 合计 | **43** | 与 `src/host/capabilities.ts:55-129` 逐条对齐 |
+| 合计 | **44** | 与 `src/host/capabilities.ts` 的 `BRIDGE_CAPABILITIES` 逐条对齐 |
 | 桥侧 WS 已完整 / 待客户端消费 | **4** | 3 `file-write-v1`、4 `file-trash-v1`、12 `subagent-history-v1`、18 `workspace-manage-v1`（2026-11-28 补齐帧面；**分类仍按客户端消费判定**，所以上面三档计数不变） |
 
 拆细一点：
 
-- 已消费 33 条里，**部分消费 2 条**（`file-write-v1` 只建目录、`workspace-manage-v1` 只改名）。
+- 已消费 34 条里，**部分消费 2 条**（`file-write-v1` 只建目录、`workspace-manage-v1` 只改名）。
 - 这 4 条（3/4/12/18）的共同状态是「**桥侧 WS 已完整、客户端还没消费**」：帧已经可用（`hello.frames` 里能查到），
   客户端接上就能删掉对应的 REST 回落分支。
-- 已消费 33 条里，**按位门控 3 条**（`chat-schedules-v1`、`session-pin-v1`、`kernel-call-v1`），其余 30 条是「直接调」。
+- 已消费 34 条里，**按位门控 3 条**（`chat-schedules-v1`、`session-pin-v1`、`kernel-call-v1`），其余 31 条是「直接调」。
 - 未消费 8 条都是真缺口。
 - 下文的客户端缺口只针对 `dsh-Chat`；`dsh-companion` 已停止更新，不再计入。
-- 「桥面已就绪、客户端没接」的 8 条功能级缺口：回收站、设置面（providers / namespaces）、历史摘要、会话快照、任务清单、附件分块上传、语音转写（其中设置面 2 条按 `settings.write` scope 设计上就不该给默认设备）。
+- 「桥面已就绪、客户端没接」的 8 条功能级缺口：回收站、设置面（providers / namespaces）、会话快照、任务清单、附件分块上传、语音转写、提问目录窄口（其中设置面 2 条按 `settings.write` scope 设计上就不该给默认设备）。
 - **历史**：`dsh-companion` 已停止更新；它当年明确按位探测 **11 条**：`approvals-v1`、`questions-v1`、`session-list-v1`、`history-v1`、`turn-cancel-v1`、`session-archive-list-v1`、`job-list-v1`（代表 jobs 三件套）、`attachment-chunked-upload-v1`、`chat-schedules-v1`、`speech-transcription-v1`、`kernel-call-v1`。其余 32 条它可能经 REST 使用但没按位探测，本文记「未知」而不是「未消费」——没探测不等于没用。
 
 ## 3. 发现的契约缺口（桥 ↔ 客户端）
