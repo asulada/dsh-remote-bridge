@@ -1,1 +1,1 @@
-export const PLUGIN_VERSION = '2.19.0-asulada.6'
+export const PLUGIN_VERSION = '2.20.0-asulada.1'
