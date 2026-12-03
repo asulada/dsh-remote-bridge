@@ -19,8 +19,10 @@
 报出来的是「帧形状漂移：workspaces」，与符号链接毫无关系 —— 所以上轮排查时被当成 fixture 过期
 跳过了。顺手把这条补记进 `PITFALLS.md` §CI 矩阵上的跨平台路径规范化假失败（第二个漏做的夹具）。
 
-同批给 `scripts/bump-release.sh` 头部写明：`upstream` 之前要核对、但脚本不替你核对。
-**wire 形状、能力位、端点一律未动**（纯文档 + 一处测试夹具）。
+同批给 `scripts/bump-release.sh` 加了核对基线：核对的产物是 `docs/project/UPSTREAM.md` 里的
+`upstream-verified: 2.20.0` 一行，`rev` 直接按它抬核心号（核对完却仍发 `2.19.0-asulada.7`
+就是把事实说小一号），`upstream X.Y.Z` 要求这一行已等于目标版本才放行。
+**wire 形状、能力位、端点一律未动**（纯文档 + 一处测试夹具 + 发版脚本）。
 
 ## v2.19.0-asulada.6 · 会话缓存、提问目录窄口帧与 CI 矩阵收窄（2026-12-02 / 12-03）
 

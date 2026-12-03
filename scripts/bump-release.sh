@@ -39,15 +39,19 @@
 # 没有 `patch` / `minor` / `major`：那三个抬的是「本仓自己的语义版本」，会让核心号与上游脱钩
 # （2026-11-30 之前就漂成了 `2.19.2-asulada.1`，而上游停在 2.19.0），所以删掉了。
 #
-# ## `upstream` 之前要核对，但脚本不替你核对（2026-12-03 补）
+# ## 核对结论落在 `docs/project/UPSTREAM.md` 的一行上（2026-12-03）
 #
 # **「并入」不要求 git merge**：上游每个提交在本仓能指出等价物就算 —— 功能已实现、查明无需、
 # 或**设计上不采用并写明理由**（见 docs/decisions/2026-12.md 的「核对等价即视为已并入」）。
 # 这条是为了避免「为了凑核心号去 merge 一份自己已经重写过的代码」。
 #
-# 脚本只改版本号，**不会验证核对表**：核对是人做的，台账落在 `CHANGELOG-DEV.md` 的
-# `## 未发布` 段与上面那条决策里，每条结论带 `文件:行号` 或测试名。核对撞出的缺口先补、
-# 再跑 `upstream` —— 顺序反了就是先宣称并入、后补漏。
+# 核对的产物是 `docs/project/UPSTREAM.md` 里的 `upstream-verified: X.Y.Z` 那一行：
+#   - `rev` 读它：核心号直接抬到这个已核对版本（否则核对完上游，rev 还会把事实说小一号）；
+#   - `upstream X.Y.Z` 要求它**已经**等于 `X.Y.Z`，不相等就拒绝（先核对、再抬号）；
+#     确实要跳过用 `SKIP_VERIFIED_CHECK=1`，并在提交信息里写明理由。
+# 脚本只照这一行算号，**不替你判断等价**：核对台账在 CHANGELOG-DEV.md 与决策记录里，
+# 每条结论带 `文件:行号` 或测试名。核对撞出的缺口先补、再抬号 —— 顺序反了就是先宣称并入、
+# 后补漏。
 #
 # 后缀不改变任何运行时行为：客户端的能力判断走 `connection.ready` 的能力位，「最低版本」
 # 只是安装门槛（AGENTS.md §1）；本仓也不发 npm 包（发布者是上游）。同核心号的无后缀正式版
@@ -253,9 +257,35 @@ ver_cmp() { # $1 $2 = X.Y.Z
   echo 0
 }
 
+# ── 1.5 上游核对基线：让 rev 跟着「已核对的版本」走 ────────────────────────
+# 「核对等价即视为已并入」是人的判断，但**结论**可以落成一行机器可读的声明：
+#   docs/project/UPSTREAM.md 里的 `upstream-verified: X.Y.Z`
+# 有声明时，rev 的「核心号不动」= 抬到这个已核对版本；没有就退回 package.json
+# 的核心号（与 2026-12-03 之前一致）并说一声。
+# 为什么不让脚本自己推断：本地 tag 表里就躺着上游的 v2.20.0（`git fetch westanke --tags`
+# 带回来的），跟着 tag 走会把「没合并」谎报成「已合并」。核对只能由人做，脚本只管照声明算号。
+BASELINE="docs/project/UPSTREAM.md"
+VERIFIED=""
+if [ -f "$BASELINE" ]; then
+  VERIFIED="$(grep -m1 -E '^upstream-verified: *[0-9]+\.[0-9]+\.[0-9]+ *$' "$BASELINE" | sed -E 's/.*: *//; s/ *$//' || true)"
+fi
+if [ -z "$VERIFIED" ]; then
+  warn "${BASELINE} 里没有 \`upstream-verified: X.Y.Z\` —— rev 只能按 package.json 的核心号 ${CORE} 走（核对完上游记得补这一行）"
+elif [ "$(ver_cmp "$VERIFIED" "$CORE")" = -1 ]; then
+  warn "核对基线 ${VERIFIED} 比 package.json 的核心号 ${CORE} 还小 —— 这一行没跟上，先确认它是不是忘了改"
+elif [ "$LEVEL" = rev ] && [ "$(ver_cmp "$VERIFIED" "$CORE")" = 1 ]; then
+  PROMOTE_NOTE="核对基线：上游 ${VERIFIED} 已核对并入（${BASELINE}）→ 核心号 ${CORE} 抬到 ${VERIFIED}，本仓次数归 1"
+  CORE="$VERIFIED"
+  SUF=""
+  PROMOTED=1
+fi
+
 case "$LEVEL" in
   rev)
-    if [ -n "$SUF" ]; then
+    if [ -n "${PROMOTED:-}" ]; then
+      NEW_VER="${CORE}-${STEM}.1"
+      REASON="核对基线里 ${CORE} 已核对并入，本仓在该上游版本上第一次发布"
+    elif [ -n "$SUF" ]; then
       NEW_VER="${CORE}-${STEM}.$((SUF + 1))"
       REASON="核心号 ${CORE} 不动（= 所含上游版本），本仓次数 ${SUF} 抬到 $((SUF + 1))"
     else
@@ -273,6 +303,12 @@ case "$LEVEL" in
       1) ;;
       *) die "upstream ${UPSTREAM_VER} 不比当前核心号 ${CORE} 大 —— 并入上游才用这个模式；本仓自己的改动请用 rev" ;;
     esac
+    # 先核对、再抬号：核对结论落在 $BASELINE 的那一行上，没写就不许抬。
+    if [ "${SKIP_VERIFIED_CHECK:-0}" != 1 ] && [ "$VERIFIED" != "$UPSTREAM_VER" ]; then
+      die "核对基线没跟上：${BASELINE} 里写的是 \`upstream-verified: ${VERIFIED:-（没有这一行）}\`，
+     而你要并入 ${UPSTREAM_VER}。先在 ${BASELINE} 写上 ${UPSTREAM_VER} 并补核对台账，
+     再跑这条命令；确实要跳过判据用 SKIP_VERIFIED_CHECK=1，并在提交信息里写明理由。"
+    fi
     NEW_VER="${UPSTREAM_VER}-${STEM}.1"
     REASON="并入上游 ${UPSTREAM_VER}：核心号 ${CORE} 抬到 ${UPSTREAM_VER}，本仓次数归 1"
     ;;
@@ -280,6 +316,7 @@ esac
 NEW_TAG="v$NEW_VER"
 
 say "当前：package.json ${CUR_VER} ｜最近 tag：${LAST_TAG:-无}"
+[ -n "${PROMOTE_NOTE:-}" ] && say "${PROMOTE_NOTE}"
 say "算法：${REASON}"
 say "目标：${NEW_VER} ｜ tag ${NEW_TAG} ｜ 分支 ${BRANCH}"
 

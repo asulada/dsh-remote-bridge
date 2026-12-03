@@ -22,6 +22,7 @@
 | 知道某个接口长什么样 | `docs/project/API.md` + `docs/api/openapi.yaml` + `docs/api/asyncapi.yaml` |
 | 加新能力 / 改协议面 | **先读 §1.1**：新能力只进 `/ws/mobile` 帧，REST 只减不增 |
 | 知道为什么这么设计 | `docs/project/ARCHITECTURE.md` → `docs/project/decisions/`（9 条 ADR） |
+| 知道核心号算到上游哪个版本、按什么证据算 | `docs/project/UPSTREAM.md`（`upstream-verified:` 那行给 `bump-release.sh` 读） |
 | 改 wire schema | 先改 `API.md` + OpenAPI + AsyncAPI + Kotlin SDK + 测试，**再**改实现 |
 | 改代码前避坑 | `docs/project/PITFALLS.md`（名字 = 触发词 = 锚点） |
 | 发版 | `docs/project/RELEASE.md` |
