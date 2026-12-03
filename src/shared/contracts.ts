@@ -71,6 +71,17 @@ export interface DeviceView {
    * - `declared`：用户手工改的。**永不再自动覆盖** —— 用户起的名比机器猜的准。
    */
   nameSource?: 'default' | 'detected' | 'declared'
+  /**
+   * 这台设备是否被「授权全部路径」（见 `src/host/all-paths.ts`）。
+   *
+   * 它**不是** host 级开关，而是**逐设备**的授权位：绑在 `devices.allow_all_paths` 上，
+   * 跟着那台手机走（撤销设备时随行一起消失）。所以它没有独立的读改端点 —— 只能通过
+   * `PATCH /manage/devices/{id}` 改，审计也记在被改的那台设备上。
+   *
+   * **可选**只为兼容：2.19.0 之前的桥根本不下发这个字段，客户端必须把缺省当 `false`
+   * （不给等于不给）。本版起服务端总是带上它。
+   */
+  allowAllPaths?: boolean
 }
 
 export interface FileEntryView {
@@ -93,16 +104,6 @@ export interface ImageHandoffSettings {
   subdir: string
   defaultSubdir: string
   fallbackDir: string
-}
-
-/**
- * 「授权全部路径」开关的当前值。
- *
- * 只有一项 `enabled`：它不是一组偏好，而是一个**要么全开要么全关**的模式位
- * （打开 = 不再按授权根过滤，见 `src/host/all-paths.ts`）。
- */
-export interface AllowAllPathsView {
-  enabled: boolean
 }
 
 export interface WorkspaceEvent {
@@ -215,6 +216,18 @@ export interface DevicePrincipal {
   name: string
   scopes: ReadonlySet<DeviceScope>
   rootIds: ReadonlySet<string>
+  /**
+   * 「授权全部路径」是否对**这台**设备生效。
+   *
+   * 和 `rootIds` 一样，这是认证那一刻从设备行取出的**授权事实快照**，不是设置项：
+   * 所有判据都读它，没有第二处去查库（查库会让每个文件帧多一次 SQL）。
+   * 改它必须走 `database.setDeviceAllowAllPaths()`，那条路会递增设备版本号，
+   * 让已连着的 WS 在下一次广播前重建 principal（见 `server.ts` 的 `refreshPrincipal`）。
+   *
+   * 曾经是 host 级开关（`settings.allow_all_paths`），2.20 起改为逐设备 ——
+   * 一台手机不该因为另一台被放开而跟着看到整台机器。
+   */
+  allowAllPaths: boolean
 }
 
 export type Principal = AdminPrincipal | DevicePrincipal

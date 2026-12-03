@@ -187,9 +187,8 @@
 | GET | `/manage/status` | 远程访问状态与运行中的操作 |
 | GET / POST | `/manage/roots` | 列/加授权根 |
 | DELETE | `/manage/roots/{rootId}` | 删授权根 |
-| GET / PUT | `/manage/all-paths` | 「授权全部路径」开关（`{enabled}`；打开 = 不再按根过滤，落 `paths.allow_all` 审计） |
 | GET | `/manage/devices` | 设备清单 |
-| PATCH / DELETE | `/manage/devices/{deviceId}` | 改 scope/root、**只改名**（`{name}`）· 撤销（直接删行） |
+| PATCH / DELETE | `/manage/devices/{deviceId}` | 改 scope/root/**逐设备的「授权全部路径」位**（`{allowAllPaths}` 可单独给，也可与权限合并；只带它时落 `device.allow_all_paths` 审计）· **只改名**（`{name}`）· 撤销（直接删行） |
 | POST | `/manage/pairings` | 生成配对码 |
 | POST | `/manage/config/text` | 生成**一行短码** `<url1>,<url2>,…#<pairingCode>`（`{shortCode, displayName, deviceName, endpoints}`；只建配对码、不预建设备，2.17.0 起不再回 `DSH1:` 长文本） |
 | POST | `/manage/remote/enable` · `/disable` | 开关远程监听 |
@@ -442,9 +441,11 @@ export type PromptContentPartLike / FileUploadsLike / AttachmentStoreLike / Sess
 （`chat/access.ts` 的 `requireSession` / `isSessionAuthorized`）、`ws-handler.ts` 的
 `pushSessionStatus`（订阅后要此刻的 running）、`ws-file-transfer.ts` 的会话校验三条路永远直呼内核。
 作废点：`chat/sessions.ts` 里所有写方法（建/改/删工作区、建/改名/fork/归档/钉住会话、选预设）与
-`models-commands.ts` 的 `selectModel`；管理员开关 `allow_all_paths` 与授权根增删在
-`src/host/routes/files.ts` 里调 `invalidateSessions()` —— 那里 principal 键不变（admin 恒为
-`all`），不主动作废就会把旧列表端给下一个请求。`load` 抛错不落表。
+`models-commands.ts` 的 `selectModel`；授权根增删在 `src/host/routes/files.ts` 里调
+`invalidateSessions()` —— 那里 principal 键不变（admin 恒为 `all`），不主动作废就会把旧列表端给
+下一个请求。**设备授权位不在键里**：`database.setDeviceAllowAllPaths()` 改的是
+`devices.allow_all_paths` 并 `bumpRevision()`，设备下次握手按新快照重建 principal（键随之变化），
+不需要作废缓存，也没有「先缓存后授权」的窗口。`load` 抛错不落表。
 
 私有方法（`requireSession` 等）**不在** `DshChatAdapter` 的合并接口里，只出现在
 `ChatAdapterInternals` 与各家族的 `*InternalMethods` 上；跨模块导入仍可照旧从
@@ -485,7 +486,8 @@ export class WorkspaceDatabase {  // node:sqlite；构造参数 dataDir
   getSetting(key) / setSetting(key, value)
   addRoot(inputPath, label?, options?) / listRoots() / getRoot(id) / ensureBuiltinRoot(realPath, label) / removeRoot(id)
   createPairing(rootIds, scopes, ttlMs?) / exchangePairing(code, deviceName) / authenticate(token)
-  getActiveDevice(id) / listDevices() / isDeviceActive(id) / updateDevice(id, scopes, rootIds)
+  getActiveDevice(id) / listDevices() / isDeviceActive(id) / updateDevice(id, scopes, rootIds, { requestId?, allowAllPaths? })
+  setDeviceAllowAllPaths(id, enabled, { requestId })
   revokeDevice(id) / purgeRevokedDevices()
   insertTrash(record) / getTrash(id) / listTrash(rootIds?) / updateTrashStatus(id, status) / deleteTrashRecord(id)
   audit(...) / listAudit(limit?) / readIdempotent(deviceId, key) / saveIdempotent(deviceId, key, status, body)
@@ -634,13 +636,11 @@ export const PLUGIN_VERSION: string          // shared/version.ts，与 package.
 | `export async function matchRootResolved` | `src/host/root-resolver.ts` | function（`matchRoot` 的 realpath 归一版：解析最深的已存在祖先再比，CI 的 macOS `/private/var` 与 Windows 短名靠它对齐；`chat-contracts.ts` 只做再导出） |
 | `export function matchRoot` | `src/host/root-resolver.ts` | function（会话侧「路径落在哪个根内」，返回 `StoredRoot` + 相对路径；**取最长匹配**，与 `matchAuthorizedRoot` 同口径。2026-12-02 前是「第一个匹配即返回」，宽根排在前面时会把整盘会话都判给宽根） |
 | `export function normalizeDshEvent` | `src/host/chat/access.ts` | function |
-| `export function rootsForPrincipal` | `src/host/all-paths.ts` | function（**所有根列表的唯一来源**：原有授权过滤 + 开关打开时追加盘符合成根） |
-| `export function allowAllPaths` | `src/host/all-paths.ts` | function（读 `allow_all_paths` 设置，默认 false） |
-| `export function writeAllowAllPaths` | `src/host/all-paths.ts` | function |
+| `export function rootsForPrincipal` | `src/host/all-paths.ts` | function（**所有根列表的唯一来源**：按 principal 的授权位/授权根过滤；授权位打开时返回全量含盘符合成根） |
+| `export function allowAllPathsFor` | `src/host/all-paths.ts` | function（`principal: Principal → boolean`；设备看快照里的 `allowAllPaths`，admin 看 `rootIds === 'all'`。**唯一的授权判据**，不读库） |
 | `export function allPathsRoots` | `src/host/all-paths.ts` | function（Windows 每盘一条、POSIX 一条；30 s 缓存） |
 | `export function syntheticRootFor` | `src/host/all-paths.ts` | function（合成根 id → `StoredRoot`，非合成 id 返回 undefined） |
 | `export function isAllPathsRootId` | `src/host/all-paths.ts` | function |
-| `export const ALL_PATHS_SETTING` | `src/host/all-paths.ts` | const |
 | `export const ALL_PATHS_ROOT_PREFIX` | `src/host/all-paths.ts` | const |
 | `export const accessMethods` | `src/host/chat/access.ts` | const（混入对象） |
 | `export const sessionsMethods` | `src/host/chat/sessions.ts` | const（混入对象） |
@@ -860,7 +860,7 @@ export const PLUGIN_VERSION: string          // shared/version.ts，与 package.
 | `export async function togglePlugin` | `src/host/plugin-inventory.ts` | function |
 | `export const DEVICE_SCOPES` | `src/shared/contracts.ts` | const |
 | `export interface WorkspaceEvent` | `src/shared/contracts.ts` | interface |
-| `export interface AllowAllPathsView` | `src/shared/contracts.ts` | interface（「授权全部路径」开关的当前值，只有 `enabled`） |
+| `export interface DeviceView` | `src/shared/contracts.ts` | interface（设备清单项；`allowAllPaths?: boolean` 是逐设备的「授权全部路径」位，缺省视为 `false`） |
 | `export const PLUGIN_VERSION` | `src/shared/version.ts` | const |
 | `export class WorkspaceApiError` | `src/client/api.ts` | class |
 | `export interface AppQrCode` | `src/client/app-qr.ts` | interface |

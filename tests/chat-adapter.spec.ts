@@ -77,6 +77,7 @@ describe('DSH chat choices', () => {
     })
     const principal: DevicePrincipal = {
       kind: 'device',
+      allowAllPaths: false,
       id: 'phone',
       name: 'Phone',
       scopes: new Set(['chat.read', 'chat.write']),
@@ -224,6 +225,7 @@ describe('DSH chat choices', () => {
     } as never, database)
     const principal: DevicePrincipal = {
       kind: 'device',
+      allowAllPaths: false,
       id: 'phone',
       name: 'Phone',
       scopes: new Set(['chat.read']),
@@ -281,6 +283,7 @@ describe('DSH chat choices', () => {
     const adapter = new DshChatAdapter(api as never, database)
     const principal: DevicePrincipal = {
       kind: 'device',
+      allowAllPaths: false,
       id: 'phone',
       name: 'Phone',
       scopes: new Set(['chat.read']),
@@ -338,6 +341,7 @@ describe('DSH chat choices', () => {
     const adapter = new DshChatAdapter(api as never, database)
     const principal: DevicePrincipal = {
       kind: 'device',
+      allowAllPaths: false,
       id: 'phone',
       name: 'Phone',
       scopes: new Set(['chat.read']),
@@ -781,6 +785,7 @@ describe('DSH chat choices', () => {
     const adapter = new DshChatAdapter(approvalApi(await realpath(project), responses) as never, database)
     const principal: DevicePrincipal = {
       kind: 'device',
+      allowAllPaths: false,
       id: 'phone',
       name: 'Phone',
       scopes: new Set(['chat.read', 'chat.write']),
@@ -883,6 +888,7 @@ describe('DSH chat choices', () => {
     } as never, database)
     const principal: DevicePrincipal = {
       kind: 'device',
+      allowAllPaths: false,
       id: 'phone',
       name: 'Phone',
       scopes: new Set(['chat.read', 'chat.write']),
@@ -1176,6 +1182,7 @@ describe('blank session reuse', () => {
     const adapter = new DshChatAdapter(api as never, database)
     const principal: DevicePrincipal = {
       kind: 'device',
+      allowAllPaths: false,
       id: 'phone',
       name: 'Phone',
       scopes: new Set(['chat.read', 'chat.write']),

@@ -46,6 +46,7 @@ beforeEach(() => {
 function principalWith(id: string, roots: string[] = ['root-1']): DevicePrincipal {
   return {
     kind: 'device',
+    allowAllPaths: false,
     id,
     name: id,
     scopes: new Set(['chat.read', 'chat.write']),
@@ -255,6 +256,7 @@ describe('接到 DshChatAdapter 上', () => {
     const adapter = new DshChatAdapter(api as never, database)
     const principal: DevicePrincipal = {
       kind: 'device',
+      allowAllPaths: false,
       id: 'phone',
       name: 'Phone',
       scopes: new Set(['chat.read', 'chat.write']),

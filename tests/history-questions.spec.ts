@@ -28,6 +28,7 @@ import type { Principal } from '../src/shared/contracts.ts'
 
 const principal = {
   kind: 'device',
+  allowAllPaths: false,
   id: 'dev-1',
   scopes: new Set(['chat.read']),
   rootIds: new Set(['root-1']),
@@ -35,6 +36,7 @@ const principal = {
 
 const noReadPrincipal = {
   kind: 'device',
+  allowAllPaths: false,
   id: 'dev-1',
   scopes: new Set(['files.read']),
   rootIds: new Set(['root-1']),

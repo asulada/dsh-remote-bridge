@@ -183,7 +183,7 @@ host services 之上重建 0.1.x 的 `apiProxy` 面容，让 `chat-adapter` / `s
 | 路由与 HTTP 合约 | `http-api`、`approval-api`、`attachment-api`、`command-api`、`job-api`、`plugin-inventory-api`、`security` |
 | 鉴权与设备 | `database-auth`、`device-revocation`、`pairing-continuity`、`scope-picker`、`websocket-security` |
 | 内核适配 | `dsh-0.2-bridge`、`chat-adapter`、`settings-adapter`、`history-projections`、`capabilities`、`patch-discipline` |
-| 文件与路径 | `file-service`、`path-policy`、`root-resolver`、`builtin-root`、`builtin-root-real`、`builtin-coexist`、`all-paths`（「授权全部路径」开关：默认关=旧行为、合成根的 `..` 逃逸仍被拒、改动落审计） |
+| 文件与路径 | `file-service`、`path-policy`、`root-resolver`、`builtin-root`、`builtin-root-real`、`builtin-coexist`、`all-paths`（「授权全部路径」**逐设备授权位**：默认关=旧行为、只对授予的那台生效、合成根的 `..` 逃逸仍被拒、改动落审计） |
 | 图片交接 | `image-handoff`、`client-handoff` |
 | 事件与预算 | `history-budget`、`interaction-replay`、`session-snapshot`、`deliverables`、`wire-json` |
 | 运维脚本与配置 | `config-text`、`listener-config`、`plugin-inventory`、`cloudflared`、`host-service-probe`、`app-qr`、`i18n`、`styles` |
@@ -278,7 +278,7 @@ host services 之上重建 0.1.x 的 `apiProxy` 面容，让 `chat-adapter` / `s
 | `src/` | dir | 插件全部源码 |
 | `src/index.ts` | file | 插件入口：apply / inject / 生命周期装配 |
 | `src/host/` | dir | 宿主侧实现（HTTP、路由、adapter、持久层） |
-| `src/host/all-paths.ts` | file | 「授权全部路径」开关（126 行）：`ALL_PATHS_SETTING`/`ALL_PATHS_ROOT_PREFIX`/`allowAllPaths`/`writeAllowAllPaths`/`isAllPathsRootId`/`allPathsRoots`/`syntheticRootFor`/`rootsForPrincipal` —— 开关打开时给根列表追加盘符合成根（不落 `roots` 表），是**所有根列表的唯一来源**；越界与符号链接校验仍由 `path-policy.ts` 负责 |
+| `src/host/all-paths.ts` | file | 「授权全部路径」**逐设备授权位**（163 行）：`ALL_PATHS_ROOT_PREFIX`/`allowAllPathsFor`/`isAllPathsRootId`/`allPathsRoots`/`syntheticRootFor`/`rootsForResolution`/`rootsForPrincipal` —— 解析面**永远**含盘符合成根（不落 `roots` 表、按会话 id 缓存，与设备无关），放不放行由 `allowAllPathsFor(principal)` 判；越界与符号链接校验仍由 `path-policy.ts` 负责 |
 | `src/host/auth.ts` | file | 设备 token / loopback admin 鉴权与限流 |
 | `src/host/capabilities.ts` | file | 能力位清单与 connection.ready 载荷 |
 | `src/host/bff-rest.ts` | file | App 侧 REST BFF 分发（分块上传/定时任务/官方语音九条路由的薄路由层，逻辑在 bff-*.ts） |
@@ -401,10 +401,10 @@ host services 之上重建 0.1.x 的 `apiProxy` 面容，让 `chat-adapter` / `s
 | `src/client/cards/context.ts` | file | CardsContext：卡片共享状态与动作（至少两卡要用的才进这里） |
 | `src/client/cards/shell.tsx` | file | 折叠卡片外壳 SettingsCard / AdvancedGroup / tabIcon / tabLabelKey / tabDescKey |
 | `src/client/cards/shared.tsx` | file | 跨卡复用的小部件与纯函数（CopyButton / formatBytes / messageOf / apiErrorKey 等） |
-| `src/client/cards/roots.tsx` | file | 根目录卡（高级设置组首位；没有它远程与隧道都被锁死） |
+| `src/client/cards/roots.tsx` | file | 根目录卡（高级设置组首位；没有它远程与隧道都被锁死；「授权全部路径」已挪到设备卡，这里只留一句指引） |
 | `src/client/cards/remote.tsx` | file | 远程访问卡（绑定 IP/端口、配对码、权限勾选、操作轮询 poll） |
 | `src/client/cards/tunnel.tsx` | file | 外网隧道卡（Cloudflare 快速隧道的开关与进度） |
-| `src/client/cards/devices.tsx` | file | 设备卡（已配对手机、权限与吊销、DeviceRow） |
+| `src/client/cards/devices.tsx` | file | 设备卡（已配对手机、权限与吊销、DeviceRow；每台一行的「授权全部路径」勾选框就在这里） |
 | `src/client/cards/image.tsx` | file | 识图卡（图片落盘目录名，展开才拉取） |
 | `src/client/cards/plugins.tsx` | file | 插件卡（profile 插件清单、启停、检查更新） |
 | `src/client/cards/app-download.tsx` | file | App 下载卡（dsh-Chat × 双站二维码与地址） |

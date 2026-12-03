@@ -2041,9 +2041,16 @@ markdown 渲染器的灰色破图方块（`![](D:/…)` 被当本地图片去加
 | `ws-file-transfer.ts` 的会话校验 | 下载/上传开闸第一道判据 |
 
 **还有一个不对称的坑（本仓独有）**：缓存键是 `kind:id:roots`，而 **admin 的 `roots` 恒为
-`'all'`**——回环面板上改授权根，admin 的键一个字都不变，`allow_all_paths` 开关也不在键里。
-所以 `routes/files.ts` 里那三处写操作（`allow_all_paths`、`addRoot`、`removeRoot`）**必须**
-显式 `invalidateSessions()`，否则「刚加的根」在 3 秒内对设备不可见，而面板上已经是加好了的。
+`'all'`**——回环面板上改授权根，admin 的键一个字都不变。所以 `routes/files.ts` 里那两处写操作
+（`addRoot`、`removeRoot`）**必须**显式 `invalidateSessions()`，否则「刚加的根」在 3 秒内对设备
+不可见，而面板上已经是加好了的。
+
+**逐设备的授权位为什么不在键里**（2026-12-03 起，「授权全部路径」改成一设备一格）：设备 principal
+里的 `allowAllPaths` 是**握手时的快照**，改它必须走 `database.setDeviceAllowAllPaths()` —— 那里
+`bumpRevision()`，设备下一帧被 `refreshDevicePrincipal` 复核时发现快照变了就重建 principal，键随之
+变化，旧条目自然不会被命中。所以它既不需要作废缓存，也不会出现「缓存里留着降权前的列表」；
+反过来说，**任何绕过 `database` 直接改 `devices.allow_all_paths` 的写法都会留下一个 TTL 内仍生效的
+旧快照** —— 想让授权立刻生效，就别绕开那个方法。
 
 **怎么改**：`cached` 做成**显式可选参数**（默认关），让每个调用点都得回答「这里要不要新鲜」；
 写路径逐个调 `invalidateSessions()` / `invalidateModels()`，宁可多作废也不要少作废。

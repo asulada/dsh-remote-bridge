@@ -33,7 +33,7 @@ import type { ClientFrame, SendFrame } from './ws-protocol.ts'
 import { matchAuthorizedRootResolved } from './root-resolver.ts'
 import { ApiError } from './errors.ts'
 import { parentWirePath } from './path-policy.ts'
-import { allowAllPaths, rootsForPrincipal } from './all-paths.ts'
+import { allowAllPathsFor, rootsForPrincipal } from './all-paths.ts'
 
 /**
  * `file-write` 单帧 content 的体积上限默认值（20 MiB，与 `index.ts` 的
@@ -350,8 +350,8 @@ export class FilesHandler {
       }
       limit = Math.min(frame.limit, MAX_TRASH_LIST_LIMIT)
     }
-    // 与 REST `/api/v1/trash` 同一判据：开关打开时不过滤根。
-    const rootIds = principal.rootIds === 'all' || allowAllPaths(this.database) ? undefined : new Set(principal.rootIds)
+    // 与 REST `/api/v1/trash` 同一判据：这台设备被授权全部路径时不过滤根。
+    const rootIds = allowAllPathsFor(principal) ? undefined : new Set(principal.rootIds)
     const entries = this.files
       .listTrash(rootIds)
       .slice(0, limit)

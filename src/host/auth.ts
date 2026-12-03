@@ -354,6 +354,10 @@ export class AuthService {
       name: renamed ?? device.name,
       scopes: new Set(device.scopes),
       rootIds: new Set(device.rootIds),
+      // 「授权全部路径」是逐设备的授权位，和 rootIds 一样在这里取快照。
+      // 判据只读 principal 不查库（文件帧是热路径）；改它会让设备版本号递增，
+      // 已连着的 WS 由 `server.ts` 的 `refreshPrincipal` 重建。
+      allowAllPaths: device.allowAllPaths === true,
     }
     return principal
   }

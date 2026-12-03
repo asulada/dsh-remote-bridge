@@ -556,21 +556,25 @@ issue #26 把桥手抄的 31 条内核语义入口换成了「内核端点 + 描
 
 wire path 拒绝绝对路径、盘符、UNC、反斜杠、空字节、空段、`.` 和 `..`。服务从已解析的真实根开始逐段 `lstat`；中间 symlink/junction 一律拒绝，末端链接不能读取内容，删除时只处理链接本身。
 
-### 「授权全部路径」开关的四条断言（2.20.0 起）
+### 「授权全部路径」授权位的五条断言（2.20.0 起，2.20.0 收尾改为逐设备）
 
-这个开关是**一键取消授权根白名单**，所以它是本仓唯一一处「故意放松路径边界」的能力。
-放松的只有「哪些路径算你的」，**没有**放松「你能做什么」和「路径本身是否安全」：
+这个授权位是**按设备取消授权根白名单**，所以它是本仓唯一一处「故意放松路径边界」的能力。
+放松的只有「哪些路径算这台设备的」，**没有**放松「你能做什么」和「路径本身是否安全」：
 
 | # | 断言 | 认领 |
 | --- | --- | --- |
-| 1 | **默认关闭**，且关闭时行为与开这个功能之前逐字相同（根外 `resolve` 仍 `404 PATH_OUTSIDE_ROOTS`，未授权根仍 `403 ROOT_FORBIDDEN`） | `tests/all-paths.spec.ts` › keeps rejecting an outside path while the switch is off / is off by default and leaves the root list untouched |
-| 2 | **只能由回环管理面改**：读改写都在 `/manage/all-paths`，与 `/manage/*` 共用那一套四层回环判据；设备侧没有任何入口能打开它 | 同上 › only changes through /manage/all-paths and records an audit row；回环判据本身由 `tests/admin-loopback-escalation.spec.ts` 守 |
-| 3 | **每次改动留审计**（`paths.allow_all`，含开关后的值），且关回去立即恢复过滤 | 同上（审计断言在 PUT 用例内） |
-| 4 | **放宽后路径安全不退化**：合成根下的 `..` 逃逸仍 `400 PATH_INVALID`、中间段符号链接仍被 `resolveAuthorizedPath` 拒；scope 判据完全不受影响 | 同上 › still refuses .. escapes through a synthetic root |
+| 1 | **默认关闭**，且关闭时行为与引入这个功能之前逐字相同（根外 `resolve` 仍 `404 PATH_OUTSIDE_ROOTS`，未授权根仍 `403 ROOT_FORBIDDEN`） | `tests/all-paths.spec.ts` › rejects an outside path for a device without the bit / is off by default: root list untouched, synthetic roots exist only for resolution |
+| 2 | **只对授予它的那一台生效**：同一路径同一时刻，开了位的设备能读字节，另一台未开位的设备仍被拒 | 同上 › serves an outside path to the authorized device, and only to it |
+| 3 | **只能由回环管理面按设备授予**：唯一入口是 `PATCH /manage/devices/{id}`，与 `/manage/*` 共用那一套四层回环判据；设备侧没有任何入口能给自己开 | 同上 › flips the bit through PATCH /manage/devices/:id and audits device.allow_all_paths；回环判据本身由 `tests/admin-loopback-escalation.spec.ts` 守 |
+| 4 | **每次改动留审计**（单独改落 `device.allow_all_paths`，与权限合并改随 `device.update`），且关回去后下一帧即恢复过滤 | 同上（审计断言在 PATCH 用例内）；principal 重建由 `refreshDevicePrincipal` 负责，见 `PITFALLS.md` §缓存把授权判据一起吃掉 |
+| 5 | **放宽后路径安全不退化**：合成根下的 `..` 逃逸仍 `400 PATH_INVALID`、中间段符号链接仍被 `resolveAuthorizedPath` 拒；scope 判据完全不受影响 | 同上 › still refuses .. escapes through a synthetic root |
 
-残余风险（如实记录）：开关打开期间，任何**有 `files.read` 的**设备都能读宿主上该盘内所有
-它能枚举到的文件，不只是用户想给它看的那份。这就是这个开关的字面语义，也是它默认关闭、
-每次打开都要一次确认、并把状态写进审计的原因。它不能作为长期配置使用。
+**迁移口径也算一条安全性质**：老库的 host 级 `allow_all_paths` 只在加列的那一次迁移里，给**当时未撤销**的设备置位，随后删除旧键 —— 否则升级后重新配对的设备会被一个没人再看着的旧开关静默放行。认领：同上 › migrates the legacy host-wide setting into per-device rows, then drops it。
+
+残余风险（如实记录）：授权位打开的那台设备，只要它有 `files.read`，就能读宿主上该盘内所有
+它能枚举到的文件，不只是用户想给它看的那份。这就是这个能力的字面语义，也是它默认关闭、
+每次打开都要一次确认、并把状态写进审计的原因。它不能作为长期配置使用；**一台一台给**正是为了让
+「哪台被放开了」在设备清单上一直可见，而不是藏在全局设置里。
 
 逐段检查用于阻止静态链接逃逸，但 Node 当前没有覆盖三平台的 `openat` 等目录句柄相对 API；同权限本机进程若在检查与操作之间持续竞态改名，仍存在窄 TOCTOU 残余风险。该进程本就能直接访问用户文件，因此首期不把它视作插件可独立防御的攻击者。
 

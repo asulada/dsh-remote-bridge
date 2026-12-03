@@ -2,7 +2,6 @@ import type {
   DeviceScope,
   DeviceView,
   FileEntryView,
-  AllowAllPathsView,
   ImageHandoffSettings,
   PluginInventory,
   PluginToggleResult,
@@ -270,10 +269,17 @@ export class WorkspaceApi {
     return this.manageJson('/config/text', { method: 'POST', body: JSON.stringify(draft) })
   }
 
-  async updateDevice(deviceId: string, scopes: DeviceScope[], rootIds: string[]): Promise<void> {
+  /**
+   * 改一台设备的权限：scope + 根授权 + 「授权全部路径」。
+   *
+   * `allowAllPaths` 是**必填**参数，不是可选项：它是逐设备的授权位，漏传就等于
+   * 「这次更新把它忘了」，而服务端在字段缺省时按「保持原值」处理 —— 界面上一勾一存
+   * 却没生效，是最难查的那类错。调用点只有一个（设备行），传它手里那份值即可。
+   */
+  async updateDevice(deviceId: string, scopes: DeviceScope[], rootIds: string[], allowAllPaths: boolean): Promise<void> {
     await this.manageJson(`/devices/${encodeURIComponent(deviceId)}`, {
       method: 'PATCH',
-      body: JSON.stringify({ scopes, rootIds }),
+      body: JSON.stringify({ scopes, rootIds, allowAllPaths }),
     })
   }
 
@@ -367,21 +373,6 @@ export class WorkspaceApi {
   /** 识图路径：当前值 + 出厂默认（只读）+ 兜底目录（只读）。 */
   async imageSettings(): Promise<ImageHandoffSettings> {
     return this.manageJson('/image')
-  }
-
-  /** 「授权全部路径」当前值（host 级，默认关闭）。 */
-  async allPaths(): Promise<AllowAllPathsView> {
-    return this.manageJson('/all-paths')
-  }
-
-  /**
-   * 开/关「授权全部路径」。
-   *
-   * 用 PUT 而不是 PATCH：这是一个**模式位**，没有「只改一半」的语义；
-   * 服务端也只认完整的一个 `enabled` 布尔值。
-   */
-  async setAllPaths(enabled: boolean): Promise<AllowAllPathsView> {
-    return this.manageJson('/all-paths', { method: 'PUT', body: JSON.stringify({ enabled }) })
   }
 
   /**

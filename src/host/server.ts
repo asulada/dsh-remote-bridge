@@ -1031,6 +1031,7 @@ export class RemoteApiServer implements RemoteControl {
       name: device.name,
       scopes: new Set(device.scopes),
       rootIds: new Set(device.rootIds),
+      allowAllPaths: device.allowAllPaths === true,
     }
     state.principal = next
     state.devicesRevision = revision

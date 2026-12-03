@@ -263,24 +263,27 @@ curl "http://192.168.1.20:3090/api/v1/roots/resolve?path=%2Fmedia%2Fdata%2Fproje
 
 安全校验复用文件接口的同一套逻辑（逐段 `lstat`、拒绝路径中的符号链接），因此字符串前缀匹配的局限不会导致越权读取。拿到 `rootId` 与相对路径后，读取内容仍走上面的 `/roots/{rootId}/content`。
 
-### 「授权全部路径」开关（v2.20.0 起，`/manage/all-paths`）
+### 「授权全部路径」授权位（v2.20.0 起，逐设备）
 
 默认**关闭**。关闭时上表逐字生效，一台设备只看得到被授权的根。
 
-打开后**不再按根过滤**：所有会话、工作区可见，`/roots/resolve` 能解析任何绝对路径，`/roots` 会额外列出每个盘符根（Windows 的 `C:`/`D:`…、POSIX 的 `/`），设备可以直接以它们为 `rootId` 调 `/roots/{rootId}/entries|content`。
+这个授权位**按设备**给：`devices.allow_all_paths` 一列，每台手机各自一个开关。给它打开之后，**那一台**不再按根过滤 —— 所有会话、工作区可见，`/roots/resolve` 能解析任何绝对路径，`/roots` 会额外列出每个盘符根（Windows 的 `C:`/`D:`…、POSIX 的 `/`），可以直接以它们为 `rootId` 调 `/roots/{rootId}/entries|content`。其他设备一个字段都不变。
+
+改法只有回环管理面的一条 PATCH（设备视图里带 `allowAllPaths` 布尔值，面板据此渲染勾选框）：
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| `GET` | `/manage/all-paths` | 返回 `{ "enabled": false }` |
-| `PUT` | `/manage/all-paths` | 请求体 `{ "enabled": true }`；`enabled` 必须是布尔值，否则 `400 BODY_INVALID`。返回写入后的值，并在审计里落一条 `paths.allow_all` |
+| `PATCH` | `/manage/devices/{id}` | 请求体可只带 `{ "allowAllPaths": true }`，也可与 `name`/`scopes`/`rootIds` 合并成一次请求。`allowAllPaths` 必须是布尔值，否则 `400 BODY_INVALID`。只带它时落审计 `device.allow_all_paths`；与权限一起改时随 `device.update` 落库 |
 
-只走回环管理面（与 `/manage/*` 同一套回环判据），**不是**设备契约：客户端不能自己打开它，只能看到一个已经打开的桥。每次改动都留审计，含开关后的值。
+`device.allow_all_paths` 缺省 = **保持原值**（只改 scope 的请求不会顺手把它关掉）。只走回环管理面（与 `/manage/*` 同一套回环判据），**不是**设备契约：客户端不能自己打开它，只能看到自己那一台上已经打开的状态。
 
-盘符根的 `rootId` 形如 `all-paths:D`（Windows）或 `all-paths:root`（POSIX），**不在** `/roots` 表里、也不占设备根授权位，由开关本身授权。它们的 `realPath` 是盘符根，因此 `..` 逃逸、中间段符号链接这些校验照常生效，只是「根目录」变宽了。
+> v2.20.0 之前它是 host 级开关，入口是 `GET/PUT /manage/all-paths`（`settings` 表的 `allow_all_paths`，打开 = 所有设备一起放开）。那两个方法**已删除，不留弃用期**：管理面不是设备契约，跟着面板一起改就够了。老库里那个键会在加列的那一次迁移里应用掉（为 `true` 时给当时未撤销的设备置位），然后删除。
+
+盘符根的 `rootId` 形如 `all-paths:D`（Windows）或 `all-paths:root`（POSIX），**不在** `/roots` 表里、也不占设备根授权位，由授权位本身授权。它们的 `realPath` 是盘符根，因此 `..` 逃逸、中间段符号链接这些校验照常生效，只是「根目录」变宽了。
 
 两处不会因为它放松：
 
-- **scope 不变**。读文件仍要 `files.read`，写仍要 `files.write`；开关只取消「哪些路径算你的」，不取消「你能做什么」。
+- **scope 不变**。读文件仍要 `files.read`，写仍要 `files.write`；授权位只取消「哪些路径算你的」，不取消「你能做什么」。
 - **最长匹配优先**。同一个文件既在盘符根下、又在已登记的授权根下时，报已登记的那个（客户端拿到的 `rootId` 更具体、更好用）。
 
 关回去立即恢复过滤，正在进行的请求按新判据处理，不需要重启。

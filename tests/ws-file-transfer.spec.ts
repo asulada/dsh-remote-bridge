@@ -42,6 +42,7 @@ afterEach(async () => {
 /** 一台只有上传权限的手机。 */
 const PHONE: Principal = {
   kind: 'device',
+  allowAllPaths: false,
   id: 'dev-1',
   name: 'phone',
   scopes: new Set(['chat.read', 'chat.write', 'files.write']),

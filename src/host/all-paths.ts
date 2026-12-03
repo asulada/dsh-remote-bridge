@@ -1,16 +1,24 @@
 /**
- * 「授权全部路径」开关与它的合成根。
+ * 「授权全部路径」——**逐设备**的授权位，以及它派生出来的合成根。
  *
- * ## 这个开关解决什么
+ * ## 这个授权位解决什么
  *
  * 桥的默认模型是**白名单**：用户登记授权根，设备再逐根授权（`device_roots`），
  * 所有文件接口、会话列表、工作区列表都在这份交集里过滤。它挡住了越权，也带来一个
  * 反复出现的摩擦：agent 在根外干活（`D:\Programs\Toonflow-app\data\…` 这种），
  * 手机端就既看不到这个会话，也点不开它产出的图。
  *
- * 开关打开后**不再按根过滤**：所有会话/工作区可见，文件读写按用户给的绝对路径走。
- * 默认关闭，且只能由**回环管理员**（DSH 设置面板）打开 —— 这是本仓第一条
- * 「一键取消白名单」的开关，所以它必须显式、可追溯（走 `audit`）、可立刻关回去。
+ * 打开这个位之后**那台设备**不再按根过滤：所有会话/工作区可见，文件读写按用户给的
+ * 绝对路径走。默认关，且只能由**回环管理员**（DSH 设置面板）在「设备」卡里逐台打开
+ * —— 这是本仓第一条「一键取消白名单」的授权，所以它必须显式、可追溯（走 `audit`）、
+ * 可立刻关回去，而且**只影响被点的那台手机**。
+ *
+ * ## 为什么从 host 级开关改成逐设备（2.20.0，用户 2026-12-03 定）
+ *
+ * 原来是一个全局布尔 `settings.allow_all_paths`：打开就等于**每一台**已配对的手机
+ * 都能读写整台机器。家里那台早就不用的旧手机忘了撤权，就等于全家都放开了。
+ * 逐设备之后，判据只读 `principal.allowAllPaths`（见 `contracts.ts` 的同名字段），
+ * 迁移时把旧开关的状态逐个落到当时在册的设备上，行为在升级那一刻不变。
  *
  * ## 合成根是什么
  *
@@ -29,39 +37,45 @@
  * `matchAuthorizedRootResolved()` 取最长匹配，合成根的 `realPath` 一定比已登记的
  * 具体根短，所以已登记的根永远优先 —— 同一个文件既在 `D:\` 下又在
  * `D:\Programs\Toonflow-app` 下时，仍然报后者（客户端拿到的 rootId 更具体）。
+ *
+ * ## 一条不可破的不变式：解析与授权分离
+ *
+ * `rootsForResolution()` **永远**包含合成根，且**不看任何授权位** —— 它回答的是
+ * 「这条路径落在哪个根里」，那是与设备无关的事实，而且它的结果会被按会话 id 缓存
+ * （`chat/access.ts` 的 `sessionRootId`），一旦按设备算，先连上的那台手机就会把答案
+ * 钉死给所有人。放不放行是另一件事，只由 `allowAllPathsFor(principal)` 决定。
+ *
+ * 反过来说：**不要把授权位塞进解析**。曾经（host 级开关时代）解析跟着开关走，
+ * 于是「先解析、后开开关」的会话会带着 `undefined` 的 rootId 留在缓存里，开了也看不见。
  */
 import { existsSync } from 'node:fs'
 import path from 'node:path'
 import type { Principal } from '../shared/contracts.ts'
 import type { StoredRoot } from './database.ts'
 
-/** 设置键（`settings` 表，与 `remote_enabled` / `listener_host` 同族）。 */
-export const ALL_PATHS_SETTING = 'allow_all_paths'
-
 /** 合成根 id 前缀。 */
 export const ALL_PATHS_ROOT_PREFIX = 'all-paths:'
 
-/** 只要读得到这个键就够了（测试里常传一个假对象）。 */
-export interface SettingsSource {
-  getSetting(key: string): string | undefined
-}
-
-export interface RootSource extends SettingsSource {
+export interface RootSource {
   listRoots(): StoredRoot[]
 }
 
 /**
- * 开关开着吗。
+ * 这个 principal 是否享有「授权全部路径」。
  *
- * 允许 `source` 缺省：有些 WS 入口把 `database` 声明成可选的（例如会话网关的建会话分支），
- * 拿不到库时就等于「开关不可知」，按默认关处理 —— 宁可少放行，不可少挡。
+ * 两个来源，语义相同（不再按根过滤）：
+ * - `rootIds === 'all'` —— 回环管理员，本来就是全机可达；
+ * - `allowAllPaths` —— 回环管理员在「设备」卡里给**这一台**手机打开的授权位。
+ *
+ * 判据只读principal（认证那一刻的快照），不查库：这条在文件帧、会话列表这些热路径上
+ * 每帧都会走一遍。改了授权位要走 `database.setDeviceAllowAllPaths()`，它会递增设备
+ * 版本号，让已连着的 WS 重建 principal（见 `server.ts` 的 `refreshPrincipal`）。
  */
-export function allowAllPaths(source: SettingsSource | undefined): boolean {
-  return source?.getSetting(ALL_PATHS_SETTING) === 'true'
-}
-
-export function writeAllowAllPaths(source: { setSetting(key: string, value: string): void }, enabled: boolean): void {
-  source.setSetting(ALL_PATHS_SETTING, enabled ? 'true' : 'false')
+export function allowAllPathsFor(principal: Principal): boolean {
+  // admin 主体没有 `allowAllPaths` 字段（它没有设备行），靠 `rootIds === 'all'` 命中。
+  // 这里的 `kind` 判断不是防御性代码：类型上 DevicePrincipal 才有那个字段。
+  if (principal.kind === 'device' && principal.allowAllPaths === true) return true
+  return principal.rootIds === 'all'
 }
 
 export function isAllPathsRootId(rootId: string): boolean {
@@ -117,16 +131,15 @@ export function syntheticRootFor(rootId: string): StoredRoot | undefined {
 }
 
 /**
- * 解析绝对路径时可以用的**全部**根（不看 principal）。
+ * 解析绝对路径时可以用的**全部**根（不看 principal，也不看任何授权位）。
  *
- * 用在「这个会话/这条路径落在哪个根里」这类**与设备无关**的推导上：
+ * 只用在「这个会话/这条路径落在哪个根里」这类**与设备无关**的推导上：
  * `sessionRootId()` 会把它算出来的 rootId 缓存起来给所有 principal 复用，
- * 所以它只能用 host 级的根集合 —— 一旦按设备算，先连上的那台手机就会把答案钉死给所有人
- * （`rootIds` 不再被读，见 `chat-adapter.ts` 的缓存说明）。
+ * 所以它必须与授权位无关 —— 否则「先解析、后授权」的会话会带着空结论留在缓存里。
+ * 合成根永远在列表里，它们只是 id 空间的一部分；放不放行由调用方自己判。
  */
 export function rootsForResolution(source: RootSource): StoredRoot[] {
   const all = source.listRoots()
-  if (!allowAllPaths(source)) return all
   const seen = new Set(all.map(root => root.id))
   return [...all, ...allPathsRoots().filter(root => !seen.has(root.id))]
 }
@@ -135,16 +148,16 @@ export function rootsForResolution(source: RootSource): StoredRoot[] {
  * principal 能看到的根。
  *
  * 这是**所有根列表的唯一来源**：路由层、WS 层、会话列表、工作区列表都走它。
- * 开关关闭时行为与以前逐字相同（只是换了写法）。
+ * 授权位关着时行为与以前逐字相同（只是换了写法）。
  *
- * 开关打开时**整份忽略设备根授权**（`device_roots` 与 `rootIds`），返回「所有已登记根 +
+ * 授权位打开时**整份忽略设备根授权**（`device_roots` 与 `rootIds`），返回「所有已登记根 +
  * 合成根」。为什么不只是末尾追加合成根：那样设备会处在一个自相矛盾的位置 ——
  * `D:\Programs\Toonflow-app` 明明经 `all-paths:D` 读得到，却因为它不在自己的
- * `device_roots` 里而看不见这个根、也看不见根里的会话。开关的语义是「不再按根过滤」，
+ * `device_roots` 里而看不见这个根、也看不见根里的会话。语义是「不再按根过滤」，
  * 半过滤半放行只会让客户端无从解释自己看到的东西。
  */
 export function rootsForPrincipal(source: RootSource, principal: Principal): StoredRoot[] {
-  if (allowAllPaths(source)) return rootsForResolution(source)
+  if (allowAllPathsFor(principal)) return rootsForResolution(source)
   const all = source.listRoots()
   return principal.rootIds === 'all' ? all : all.filter(root => principal.rootIds.has(root.id))
 }

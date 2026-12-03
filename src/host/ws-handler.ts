@@ -507,6 +507,7 @@ export class MobileGatewayWsHandler {
       name: device.name,
       scopes: new Set(device.scopes),
       rootIds: new Set(device.rootIds),
+      allowAllPaths: device.allowAllPaths === true,
     }
 
     this.acceptSocket(webSocket, principal, req, {
@@ -797,7 +798,11 @@ export class MobileGatewayWsHandler {
     const current = state.principal
     const scopes = new Set(device.scopes)
     const rootIds = new Set(device.rootIds)
+    // 「授权全部路径」也必须进「变没变」的比较：漏掉它就会出现「管理员刚给这台手机
+    // 开了授权，手机却要重连才生效」—— 而这条判据的本意就是「降权/提权都不用重连」。
+    const allowAllPaths = device.allowAllPaths === true
     const unchanged = device.name === current.name
+      && allowAllPaths === current.allowAllPaths
       && scopes.size === current.scopes.size
       && [...scopes].every(scope => current.scopes.has(scope))
       && rootIds.size === current.rootIds.size
@@ -809,6 +814,7 @@ export class MobileGatewayWsHandler {
         name: device.name,
         scopes,
         rootIds,
+        allowAllPaths,
       }
     }
     return true

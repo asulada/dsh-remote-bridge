@@ -11,7 +11,7 @@ import { ApiError } from '../errors.ts'
 import { randomUUID } from 'node:crypto'
 import type { Principal, WorkspaceEvent } from '../../shared/contracts.ts'
 import type { StoredRoot } from '../database.ts'
-import { allowAllPaths, rootsForPrincipal, rootsForResolution, syntheticRootFor } from '../all-paths.ts'
+import { allowAllPathsFor, isAllPathsRootId, rootsForPrincipal, rootsForResolution, syntheticRootFor } from '../all-paths.ts'
 import { SESSION_VISIBILITY_CACHE_LIMIT, SESSION_VISIBILITY_TTL_MS, approvalRisk, isRecord, matchRootResolved, principalKey, unwrapDsh } from '../chat-contracts.ts'
 import type { ChatAdapterInternals, ChatSessionView, ChatWorkspaceView, DshWorkspaceSummary } from '../chat-contracts.ts'
 import { mediaBlocksOfMessage } from './media-blocks.ts'
@@ -46,10 +46,11 @@ export const accessMethods = {
     const now = Date.now()
     if (cached !== undefined && now - cached.visibleAt < SESSION_VISIBILITY_TTL_MS) return cached.visible
     const rootId = await this.sessionRootId(sessionId)
-    // 「授权全部路径」打开时不再看设备根授权：会话只要存在（有根）就对所有设备可见。
-    // 开关关闭时判据与以前逐字相同。
+    // 「授权全部路径」对**这台设备**打开时不再看设备根授权：会话只要存在（有根）就对它可见。
+    // 授权位关着时判据与以前逐字相同（`allowAllPathsFor` 已覆盖 rootIds === 'all'，
+    // 后面那句的 `!== 'all'` 只是让类型收窄到 Set，不是第二个判据）。
     const allowed = rootId !== undefined
-      && (allowAllPaths(this.database) || principal.rootIds === 'all' || principal.rootIds.has(rootId))
+      && (allowAllPathsFor(principal) || (principal.rootIds !== 'all' && principal.rootIds.has(rootId)))
     this.rememberVisibility(key, allowed)
     return allowed
   },
@@ -178,9 +179,9 @@ export const accessMethods = {
   },
 
   requireAuthorizedRoot(this: ChatAdapterInternals, principal: Principal, rootId: string): StoredRoot {
-    // 合成根（「授权全部路径」打开时的盘符根）不在 `roots` 表里，也不在设备的
-    // `device_roots` 里 —— 它由开关本身授权，所以先认它，再走表的判据。
-    const synthetic = allowAllPaths(this.database) ? syntheticRootFor(rootId) : undefined
+    // 合成根（「授权全部路径」开着时的盘符根）不在 `roots` 表里，也不在设备的
+    // `device_roots` 里 —— 它由**这台设备**的授权位放行，所以先认它，再走表的判据。
+    const synthetic = allowAllPathsFor(principal) ? syntheticRootFor(rootId) : undefined
     if (synthetic !== undefined) return synthetic
     if (principal.rootIds !== 'all' && !principal.rootIds.has(rootId)) {
       throw new ApiError(403, 'ROOT_FORBIDDEN', 'This device is not authorized for the requested root.')
@@ -197,7 +198,10 @@ export const accessMethods = {
   async sessionRootId(this: ChatAdapterInternals, sessionId: string): Promise<string | undefined> {
     const cached = this.sessionRootIds.get(sessionId)
     if (cached !== undefined) {
-      if (this.database.getRoot(cached) !== undefined) return cached
+      // 合成根（`all-paths:D`）不落 `roots` 表，`getRoot` 永远查不到 —— 只按表判会把它
+      // 当陈旧值清掉，于是「授权全部路径」开着时每一次可见性判断都要重新打一次内核
+      // `sessions.list`（这条在广播热路径上）。所以合成根 id 本身也算有效结论。
+      if (this.database.getRoot(cached) !== undefined || isAllPathsRootId(cached)) return cached
       this.sessionRootIds.delete(sessionId)
     }
     const pending = this.sessionRootLookups.get(sessionId)
@@ -207,8 +211,9 @@ export const accessMethods = {
       const session = value.items.find(item => item.sessionId === sessionId)
       if (session?.cwd === undefined) return undefined
       // 这里用 host 级的根集合（而非按设备过滤的）：结果是**所有** principal 共用的缓存，
-      // 一旦按设备算，先连上的那台就会把答案钉死给所有人。开关打开后合成根也在这里出现，
-      // 于是根外的会话也有 rootId（`all-paths:D`），不再是「不存在」。
+      // 一旦按设备算，先连上的那台就会把答案钉死给所有人。合成根**永远**在这里出现
+      // （与授权位无关），于是根外的会话也有 rootId（`all-paths:D`），不再是「不存在」；
+      // 放不放行由 `isSessionAuthorized()` 按 principal 判。
       const match = await matchRootResolved(rootsForResolution(this.database), session.cwd)
       if (match === undefined) return undefined
       this.sessionRootIds.set(sessionId, match.root.id)

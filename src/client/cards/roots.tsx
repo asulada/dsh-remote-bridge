@@ -6,7 +6,7 @@
  * 都会被 `roots.length === 0` 锁死，它是所有远程能力的前置。
  */
 import { Trash2 } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 
 import { useCards } from './context.ts'
 import { SettingsCard, tabDescKey, tabLabelKey } from './shell.tsx'
@@ -16,23 +16,6 @@ export function RootsCard(props: { open: boolean; onToggle(): void }): JSX.Eleme
   // 输入框草稿属于这一张卡：它不该被别的卡看到，也不该因为别的卡刷新而清空。
   const [path, setPath] = useState('')
   const [label, setLabel] = useState('')
-  // 「授权全部路径」与根列表是同一件事的两面，所以住在同一张卡里。
-  // `undefined` = 还没读回来：此时勾选框禁用，绝不在读失败时显示成「已开」。
-  const [allPaths, setAllPaths] = useState<boolean | undefined>(undefined)
-  const [allPathsBusy, setAllPathsBusy] = useState(false)
-  const [allPathsSaved, setAllPathsSaved] = useState(false)
-
-  // 懒加载：与 `image` 卡同一条判据（展开这一节才发请求）。
-  useEffect(() => {
-    if (!props.open) return
-    let cancelled = false
-    void api.allPaths().then(view => {
-      if (cancelled) return
-      setAllPaths(view.enabled)
-      setAllPathsSaved(false)
-    }).catch((cause: unknown) => { if (!cancelled) setError(cause) })
-    return () => { cancelled = true }
-  }, [props.open, api, setError])
 
   return <SettingsCard
     tab="roots"
@@ -42,36 +25,15 @@ export function RootsCard(props: { open: boolean; onToggle(): void }): JSX.Eleme
     onToggle={props.onToggle}
   >
     {/*
-      「授权全部路径」：一键取消根目录白名单。
+      「授权全部路径」曾经是这张卡里的一个 host 级开关。2.20.0 起它改成**逐设备**的
+      授权位，入口搬到「设备」卡里每台手机的行上 —— 那才是它真正的归属（一台手机
+      不该因为另一台被放开而跟着看到整台机器）。
 
-      为什么排在最上面：打开它之后，下面的「添加根目录」就从**必需**降级成**方便**
-      （根只影响客户端拿到的 rootId 更具体、文件浏览器默认落在哪儿）。用户得先看见这个
-      前提，否则会以为根列表还有决定权。关回去不弹确认 —— 收回权限不需要犹豫。
+      这里留一句话而不是留一个链接按钮：设置面板没有跨卡跳转的机制，而为了一句话
+      加一个「点我切到设备卡」的耦合不值得。用户在这张卡里做的仍然是「登记根」，
+      读到这句就知道该去哪儿，不会以为功能被删了。
     */}
-    <label className="daw-check" style={{ marginBottom: 6 }}>
-      <input
-        type="checkbox"
-        disabled={managementLocked || allPathsBusy || allPaths === undefined}
-        checked={allPaths === true}
-        onChange={() => {
-          const next = allPaths !== true
-          if (next && !window.confirm(t('allowAllPathsConfirm'))) return
-          setAllPathsBusy(true)
-          setError(undefined)
-          void api.setAllPaths(next)
-            .then(view => { setAllPaths(view.enabled); setAllPathsSaved(true) })
-            .catch(setError)
-            .finally(() => setAllPathsBusy(false))
-        }}
-      />
-      {t('allowAllPathsLabel')}
-      {allPathsSaved && <span className="daw-pill on">{t('allowAllPathsSaved')}</span>}
-    </label>
-    <div className="daw-list-meta">{t('allowAllPathsHint')}</div>
-    <div className="daw-list-meta" style={{ marginTop: 6 }}>
-      {allPaths === true ? t('allowAllPathsOn') : allPaths === false ? t('allowAllPathsOff') : ''}
-    </div>
-    {allPaths === true && <div className="daw-list-meta" style={{ color: 'var(--daw-danger)', marginTop: 6 }}>{t('allowAllPathsWarn')}</div>}
+    <div className="daw-list-meta" style={{ marginBottom: 12 }}>{t('allowAllPathsMovedHint')}</div>
     <div className="daw-form-row" style={{ marginTop: 12 }}>
       <input className="daw-input" placeholder={t('absolutePath')} value={path} onChange={event => setPath(event.target.value)} />
       <input className="daw-input" placeholder={t('displayLabel')} value={label} onChange={event => setLabel(event.target.value)} />

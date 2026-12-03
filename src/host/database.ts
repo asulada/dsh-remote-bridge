@@ -273,7 +273,9 @@ export class WorkspaceDatabase {
       // 设备集合变了 → 版本号 +1（广播缓存失效）。
       // 放在 COMMIT 之后：回滚时不该留下一个「以为变了」的版本号。
       this.devicesRevisionCounter += 1
-      const device: DeviceView = { id, name, scopes, rootIds, createdAt: now, nameSource }
+      // 新配对的设备永远从「不开」开始（列默认 0），这里显式写出来：视图与
+      // `listDevices()` 的形状必须一致，否则刚配对的行要等一次刷新才长出这个字段。
+      const device: DeviceView = { id, name, scopes, rootIds, createdAt: now, nameSource, allowAllPaths: false }
       return { token, device }
     } catch (error) {
       this.db.exec('ROLLBACK')
@@ -315,14 +317,19 @@ export class WorkspaceDatabase {
     return this.devices.isDeviceActive(id)
   }
 
-  /** 改一台设备的 scope 与 root 授权。审计在事务内（FUNC-5）。 */
+  /** 改一台设备的 scope 与 root 授权（可一并改「授权全部路径」）。审计在事务内（FUNC-5）。 */
   updateDevice(
     id: string,
     scopes: DeviceScope[],
     rootIds: string[],
-    options: { requestId?: string } = {},
+    options: { requestId?: string; allowAllPaths?: boolean } = {},
   ): DeviceView {
     return this.devices.updateDevice(id, scopes, rootIds, options)
+  }
+
+  /** 单独改一台设备的「授权全部路径」（审计动作 `device.allow_all_paths`）。 */
+  setDeviceAllowAllPaths(id: string, enabled: boolean, options: { requestId?: string } = {}): DeviceView {
+    return this.devices.setDeviceAllowAllPaths(id, enabled, options)
   }
 
   /** 撤销设备 = 直接删除设备行（审计先留痕再删，同事务）。 */

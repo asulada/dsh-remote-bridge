@@ -100,15 +100,16 @@ const zh = {
   builtinRootHint: '默认目录 · 不可删除',
   builtinRootNotice: '新加的根目录默认不发给已配对的手机。需要的话，到「设备」里给对应手机勾上这个目录的访问权。',
   errorRootBuiltin: '这是 DSH 当前的工作目录，不能删除。你仍然可以在上面添加别的根目录。',
-  // 「授权全部路径」：一键取消根目录白名单（host 级，默认关）。
-  // 文案必须说清「关掉就恢复」，否则用户会以为这是一次不可逆的放权。
-  allowAllPathsLabel: '授权全部路径（忽略根目录限制）',
-  allowAllPathsHint: '打开后不再按「根目录」过滤：所有会话与工作区都能看到，手机对文件的读、写、删除也不再限制在根目录内，按绝对路径可访问这台机器的任意位置。默认关闭。',
-  allowAllPathsWarn: '这是把白名单一键关掉的开关。只在你完全信得过每一台已配对的手机时才打开；关回去立刻恢复按根目录过滤。',
-  allowAllPathsConfirm: '打开「授权全部路径」后，已配对的手机可以读写这台机器上的任意文件，不再限制在根目录内。确定打开吗？',
-  allowAllPathsOn: '已打开 · 不再按根目录过滤',
-  allowAllPathsOff: '已关闭 · 按根目录过滤',
-  allowAllPathsSaved: '授权范围已保存',
+  // 「授权全部路径」：从 2.20.0 起是**逐设备**的授权位，开关在「设备」卡每台手机的行里。
+  // 根目录卡只留一句指引。文案必须说清「只对这台手机生效」「关掉就恢复」——
+  // 旧文案是 host 级（「只在你信得过每一台已配对的手机时才打开」），留在这里会让
+  // 用户以为勾一台等于放开全部。
+  allowAllPathsMovedHint: '想让某台手机不受根目录限制？到「设备」里点那台手机的「权限」，勾上「授权全部路径」——只对那一台生效。',
+  allowAllPathsDeviceLabel: '授权全部路径（这台设备忽略根目录限制）',
+  allowAllPathsDeviceHint: '勾上后，这台手机不再按根目录过滤：所有会话与工作区都能看到，文件的读、写、删除也不再限制在根目录内，按绝对路径可访问这台机器的任意位置。默认关闭，其他设备不受影响。',
+  allowAllPathsDeviceWarn: '这是给这一台手机的放权：它可以读写这台机器上的任意文件。关掉立刻恢复按根目录过滤。',
+  allowAllPathsConfirmDevice: '「{name}」将不再受根目录限制，可以读写这台机器上的任意文件。只对这一台设备生效。确定授权吗？',
+  allowAllPathsDeviceBadge: '全部路径',
   // 七个权限码的人话。设备列表和权限勾选都用它，中文界面不再露出 chat.read 这种协议码。
   scopeChatRead: '读聊天',
   scopeChatWrite: '发聊天',
@@ -395,13 +396,12 @@ const en: Messages = {
   builtinRootHint: 'Default directory · cannot be removed',
   builtinRootNotice: 'New roots are not granted to already paired phones by default. To share one, open the Devices card and tick that directory for the phone in question.',
   errorRootBuiltin: 'This is the current DSH working directory, so it cannot be removed. You can still add other roots above.',
-  allowAllPathsLabel: 'Authorize every path (ignore roots)',
-  allowAllPathsHint: 'When on, the root list stops filtering anything: every session and workspace is visible, and the phone can read, write or delete any absolute path on this machine. Off by default.',
-  allowAllPathsWarn: 'This is a one-switch way to turn the allow-list off. Only turn it on when you trust every paired phone; turning it back off restores root filtering immediately.',
-  allowAllPathsConfirm: 'With “authorize every path” on, paired phones can read and write any file on this machine instead of staying inside roots. Turn it on?',
-  allowAllPathsOn: 'On · roots are not filtering anything',
-  allowAllPathsOff: 'Off · filtering by roots',
-  allowAllPathsSaved: 'Authorization scope saved',
+  allowAllPathsMovedHint: 'Need one phone to ignore the root list? Open “Devices”, click “Permissions” on that phone and tick “Authorize every path” — it applies to that device only.',
+  allowAllPathsDeviceLabel: 'Authorize every path (this device ignores roots)',
+  allowAllPathsDeviceHint: 'When on, this phone stops being filtered by the root list: every session and workspace is visible, and it can read, write or delete any absolute path on this machine. Off by default; other devices are unaffected.',
+  allowAllPathsDeviceWarn: 'This authorizes this one phone to read and write any file on this machine. Turning it off restores root filtering immediately.',
+  allowAllPathsConfirmDevice: '“{name}” will no longer be limited to roots and can read or write any file on this machine. This applies to that device only. Authorize it?',
+  allowAllPathsDeviceBadge: 'All paths',
   scopeChatRead: 'Read chat',
   scopeChatWrite: 'Send chat',
   scopeFilesRead: 'Read files',

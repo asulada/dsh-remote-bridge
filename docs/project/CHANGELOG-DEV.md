@@ -1,6 +1,30 @@
 > **历史说明：`dsh-companion` 已停止更新（2026-11-28）。** 本文件里提到它、以它为验证对象或
 > 兼容对象的条目都是历史记录，不再要求与它同步；当前唯一在更新的客户端是 `dsh-Chat`。
 
+## 未发布 · 「授权全部路径」改成逐设备授权位（2026-12-03）
+
+原来的 host 级开关（`settings.allow_all_paths` + `/manage/all-paths`）**打开就是所有设备一起放开**：
+配了四台手机，只想给一台放开某盘，做不到；而「哪些手机被放开了」在界面上也看不见。改成
+`devices.allow_all_paths` 一列，每台设备一个授权位。
+
+- **判据只认 principal 快照**：`allowAllPathsFor(principal)` = 设备快照里的 `allowAllPaths`（admin 恒真）。
+  不查库，因为文件帧是热路径；改授权位走 `database.setDeviceAllowAllPaths()`，它 `bumpRevision()`，
+  设备下一帧被 `refreshDevicePrincipal` 复核时重建 principal，`unchanged` 比较里也带上这一位 ——
+  漏掉就会「管理员开了，手机得重连才生效」。
+- **解析与授权分离**：`rootsForResolution()` 永远含盘符合成根（按会话 id 缓存、与设备无关），
+  放不放行只由 `allowAllPathsFor` 判。这顺手修掉一个既有性能 bug：合成根不落 `roots` 表，旧代码
+  开着开关时每一次可见性判断都因为缓存失效重打一次内核 `sessions.list`。
+- **管理面只删不增**：`GET/PUT /manage/all-paths` 直接删除（管理面不是设备契约，不留弃用期）；
+  改由 `PATCH /manage/devices/{id}` 的 `allowAllPaths` 承担，可单独给，也可与 `scopes`/`rootIds`
+  合并；缺省 = 保持原值（只改 scope 的请求不会顺手把它关掉）。单独改落审计 `device.allow_all_paths`。
+- **迁移**：加列那一次若旧键为 `true`，给**当时未撤销**的设备置位，随后删除旧键。无条件删会吞掉
+  「加列之后才写进来的旧键」（回滚再升级的场景）—— 这条是被用例抓出来的，见 `tests/all-paths.spec.ts`。
+- **面板**：开关搬到设备卡每台手机的行里，勾选并保存前确认一次；打开状态的设备在标题行常驻一个
+  徽标。根目录卡只留一句「已挪到设备卡」。
+
+**与上游差异**：上游没有这个能力，纯本仓演进。**真机必测**：开一台、关一台，同一路径两台各自
+`/roots/resolve` 的结果必须不同（单测已覆盖，但真机是唯一能证明快照重建走到 WS 的方式）。
+
 ## v2.20.0-asulada.1 · 核心号抬到 2.20.0：上游五个提交逐条核对（2026-12-03）
 
 上游 v2.20.0 的五个提交没有 git merge 进本仓，但**功能上已经覆盖**，按 2026-12-03 新口径
