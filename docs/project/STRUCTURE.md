@@ -220,7 +220,7 @@ host services 之上重建 0.1.x 的 `apiProxy` 面容，让 `chat-adapter` / `s
 | `e2e/` | `styles.spec.ts`：渲染真实 DOM 量计算样式，**不需要服务器**，只需 chromium |
 | `assets/` | 面板截图与 QR 图，进发布包（`package.json` 的 `files`） |
 | `artifacts/`、`lib/` | 产物目录，**勿手改** |
-| `.github/workflows/` | 三个工作流：`ci.yml`（三平台 × 双 Node 矩阵 + e2e + 安装冒烟 + Kotlin SDK）、`mirror-sync.yml`（Gitee 主源 → GitHub 从站，每 3 小时）、`publish.yml`（tag `v*` 触发，**可信发布者 / OIDC** 自动发 npm，仓库里不存任何 npm 凭据；前置与配置见 [RELEASE.md](RELEASE.md) §2.1） |
+| `.github/workflows/` | 三个工作流：`ci.yml`（`core` 三组合：ubuntu × 双 Node + windows × 24；macOS 全量轮在 `core-macos`，只跑 tag 与手动触发；另有 e2e + 三系统安装冒烟 + Kotlin SDK）、`mirror-sync.yml`（Gitee 主源 → GitHub 从站，每 3 小时）、`publish.yml`（tag `v*` 触发，**可信发布者 / OIDC** 自动发 npm，仓库里不存任何 npm 凭据；前置与配置见 [RELEASE.md](RELEASE.md) §2.1） |
 
 ---
 

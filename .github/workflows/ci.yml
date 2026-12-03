@@ -23,9 +23,21 @@ jobs:
       contents: write
     strategy:
       fail-fast: false
+      # 全量测试只跑 3 个组合，不铺满 2 × 2（2026-12-03 收窄）：
+      # node 版本的兼容性是 node 自身的问题，不会因为换了 OS 才出现；而 OS 差异
+      # 会 —— 本仓红过的「Windows 绑 0.0.0.0 不是双栈」「读源码做正则抽取的用例
+      # 要先归一 CRLF」「cloudflared 归档名只按 linux 拼」全都只在某一个 OS 上红，
+      # 在 Linux 上永远是绿的。所以矩阵该花在**会失败**的那根轴上。
+      #
+      # macOS 的全量轮挪到下面 `core-macos`，只在打 tag 与手动触发时跑：它的
+      # 特有失败源（/private/var 的 realpath、系统自带 bash 3.2）变化频率很低，
+      # 而 macOS runner 是最贵最慢的一档。改了会话路径比对或打包脚本的提交，
+      # 手动点一次 Run workflow 定向验即可。
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-        node: [22.19.0, 24]
+        include:
+          - { os: ubuntu-latest, node: 22.19.0 }
+          - { os: ubuntu-latest, node: 24 }
+          - { os: windows-latest, node: 24 }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -43,7 +55,7 @@ jobs:
       # 打包并把产物留档。`prepack`（= `npm run check`：typecheck → test → docs:check
       # → build）会在这里再跑一遍，所以这一步同时是**最严格的那道闸** ——
       # 与 AGENTS.md §2「发版前必须 dry-run，prepack 才触发完整门禁」同一口径。
-      # 12 个矩阵组合各留一份 tgz 没有意义（内容按 commit 相同），只留 ubuntu + node 24。
+      # 每个矩阵组合各留一份 tgz 没有意义（内容按 commit 相同），只留 ubuntu + node 24。
       # 「打包 + 留档 + 发版」四步同一个条件：少一处判据就多一处漂移的可能。
       # 代价：不再验证 `npm pack` 在 Windows/macOS 上也能跑 —— tgz 内容与平台无关
       # （运行时依赖只有 lucide-react 与 ws，纯 JS，无原生模块），可以接受。
@@ -109,6 +121,26 @@ jobs:
           fi
           gh release view "$tag" --json url,assets --jq '.url, (.assets[].name)'
 
+  # macOS 的全量轮：打 tag 与手动触发时跑，PR 上不跑（2026-12-03 从 core 的矩阵里
+  # 拆出来，理由写在 core 的 matrix 注释里）。这里**不做** pack / 发版 —— 产物只有一个
+  # 来源（core 的 ubuntu + node 24），多一个 OS 打包只会多出一份哈希不同的 tgz。
+  core-macos:
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with: { version: 11.19.0 }
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm docs:check
+      - run: pnpm build
+
   browser:
     runs-on: ubuntu-latest
     steps:
@@ -127,6 +159,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # 这里**保留** 3 个 OS（与 core 不对称），是有意的：这个 job 验的是
+        # 「打出来的 tarball 装进真内核后，在该平台上能不能起来」。平台差异在这里
+        # 是真实失败面，不是多余保险 —— `cloudflared 归档名只按 linux 拼`、
+        # `Windows 绑 0.0.0.0 不是双栈` 两个坑都只会在这道闸上红。
+        # 想把 macOS 也挪成 tag-only，需要把下面整段 smoke 复制成一个新 job
+        # （矩阵条目不支持逐条 `if`），复制成本大于省下的 runner 分钟，暂不做。
         os: [ubuntu-latest, windows-latest, macos-latest]
         # 与 package.json 的 engines.dsh（>=0.2.2-rc.1 <0.3.0）对齐：
         # 下界（0.2.2-rc.1）+ 上界附近（0.2.2-rc.4）各测一档。

@@ -721,9 +721,11 @@ activeProject = await realpath(project)   // 而不是 activeProject = project
 approval replay / subscribe / 各类 options / host snapshot / agent-team / subagents /
 todos / goal / session-stats / 分块上传 / file-resolve）。
 
-**CI 矩阵**（`.github/workflows/ci.yml`）：`os: [ubuntu-latest, windows-latest, macos-latest]`
-× `node: [22.19.0, 24]` —— 所以 macos 与 windows 的 core 与 profile-install 都会跑到，
-ubuntu 不会暴露这条。
+**CI 矩阵**（`.github/workflows/ci.yml`）：`core` 是 `ubuntu-latest × {22.19.0, 24}` +
+`windows-latest × 24` 三个组合，macOS 的全量轮拆到 `core-macos`（只在打 tag 与
+`workflow_dispatch` 时跑，2026-12-03 收窄）；`profile-install` 仍是三系统。
+所以这条只会在 windows / macos 上暴露，ubuntu 不会。改了 CI 矩阵别顺手把 macOS 删掉 ——
+它红的东西 ubuntu 一辈子遇不到（同 §bash 3.2 把中文吃进变量名）。
 
 ---
 

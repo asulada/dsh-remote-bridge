@@ -77,7 +77,10 @@ dsh-Chat 的协议基线为 bridge ≥ 2.10.0（协议 v3，子协议 `dsh-mobil
 
 当前 npm 上的旧版 DSH 包存在未发布的内部依赖，独立插件开发仓库设置 `auto-install-peers=false`；插件不在运行时导入这些包，而由已启动的 DSH Host 通过 Cordis service 注入 `apiProxy` 和 `webServer`。
 
-Windows 11 / Node 24.18.0 已完成本地全套验证。GitHub Actions 已配置 Node 22.19/24 核心矩阵、三系统 tarball profile 安装、Ubuntu DSH 真实启动和 JDK 17 SDK 编译；远程仓库创建后才能取得 hosted macOS/Linux 结果。
+Windows 11 / Node 24.18.0 已完成本地全套验证。GitHub Actions 的 `core` 跑
+`ubuntu-latest × {22.19.0, 24}` + `windows-latest × 24` 三个组合，macOS 的全量轮在 `core-macos`
+（打 tag 与手动触发时才跑，2026-12-03 从常驻矩阵里拆出）；`profile-install` 仍是三系统
+tarball 安装冒烟 + Ubuntu 上的 DSH 真实启动，另有 JDK 17 编译 Kotlin SDK。
 
 ## 网络监听
 
