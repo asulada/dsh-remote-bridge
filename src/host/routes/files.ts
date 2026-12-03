@@ -7,6 +7,7 @@ import { ApiError } from '../errors.ts'
 import { imageHandoffView, saveHandoffSubdir } from '../image-handoff.ts'
 import { inspectResolvedPath, matchAuthorizedRootResolved } from '../root-resolver.ts'
 import { allowAllPaths, rootsForPrincipal, syntheticRootFor, writeAllowAllPaths } from '../all-paths.ts'
+import { invalidateSessions } from '../chat/session-cache.ts'
 import { readJson, readBytes, sendJson, optionalInteger, etagMatches, parseRange, decodePathSegment, audit, type ApiRouteCtx, type RouteCtx } from './shared.ts'
 
 // rootsApi：/api/v1/roots, /api/v1/roots/resolve, /api/v1/trash（原 router.ts dispatch 块，issue #3 纯搬移）
@@ -234,6 +235,9 @@ export async function manageRoots(ctx: RouteCtx): Promise<boolean> {
       typeof body.label === 'string' ? body.label : undefined,
       { requestId },
     )
+    // 新根一登记，落到它里面的会话就可能进列表。缓存键只看 principal（`rootIds==='all'`
+    // 的管理员键不变），所以这里显式作废，不然设置面板加完根、手机上还看不见。
+    invalidateSessions()
     sendJson(res, 201, root)
     return true
   }
@@ -242,6 +246,7 @@ export async function manageRoots(ctx: RouteCtx): Promise<boolean> {
 
   if (method === 'DELETE' && rootRoute !== null) {
     options.database.removeRoot(decodePathSegment(rootRoute[1] as string))
+    invalidateSessions()
     res.writeHead(204)
     res.end()
     return true
@@ -262,6 +267,9 @@ export async function manageRoots(ctx: RouteCtx): Promise<boolean> {
     const body = await readJson(req, 16_384) as Record<string, unknown>
     if (typeof body.enabled !== 'boolean') throw new ApiError(400, 'BODY_INVALID', 'enabled must be a boolean.')
     writeAllowAllPaths(options.database, body.enabled)
+    // 会话/工作区的可见集合跟着这个开关走（`rootsForPrincipal()` 整份换掉根集合），
+    // 而缓存键只看 principal —— 不作废就会让「刚打开开关」的手机看到 3 秒前的旧列表。
+    invalidateSessions()
     options.database.audit('admin', 'loopback-admin', 'paths.allow_all', undefined, undefined, { enabled: body.enabled }, requestId)
     sendJson(res, 200, { enabled: body.enabled })
     return true

@@ -435,12 +435,23 @@ export type PromptContentPartLike / FileUploadsLike / AttachmentStoreLike / Sess
 （历史页 → 追加块，幂等）。相对路径要靠 `options.baseDir`（会话绝对 cwd）才解析，入口在
 `resolveMediaPath`；实时那一路不递基准。契约见 [API.md](API.md) 的「助手回复里的媒体」一节。
 
+`chat/session-cache.ts` 同样**不是**方法家族：它是进程内短 TTL 缓存（会话列表 3 s、模型清单
+10 s），由 `listSessions(principal, { cached: true })` 与 `models(principal, sessionId, { cached: true })`
+显式选入，键是「principal（`kind:id:roots`，`roots:'all'` 归一成 `*`）+ 分桶（archived / 会话 id）」，
+所以同一设备换根、或另一个 principal 来问，都是不同的条目。**默认不吃缓存**：授权判据
+（`chat/access.ts` 的 `requireSession` / `isSessionAuthorized`）、`ws-handler.ts` 的
+`pushSessionStatus`（订阅后要此刻的 running）、`ws-file-transfer.ts` 的会话校验三条路永远直呼内核。
+作废点：`chat/sessions.ts` 里所有写方法（建/改/删工作区、建/改名/fork/归档/钉住会话、选预设）与
+`models-commands.ts` 的 `selectModel`；管理员开关 `allow_all_paths` 与授权根增删在
+`src/host/routes/files.ts` 里调 `invalidateSessions()` —— 那里 principal 键不变（admin 恒为
+`all`），不主动作废就会把旧列表端给下一个请求。`load` 抛错不落表。
+
 私有方法（`requireSession` 等）**不在** `DshChatAdapter` 的合并接口里，只出现在
 `ChatAdapterInternals` 与各家族的 `*InternalMethods` 上；跨模块导入仍可照旧从
 `src/host/chat-adapter.ts` 拿全部旧导出（`export *` + 具名 re-export）。
 
 ```txt
-listSessions(principal, { archived? })        listWorkspaces(principal)      createWorkspace(principal, rootId, relativePath)
+listSessions(principal, { archived?, cached? })        listWorkspaces(principal)      createWorkspace(principal, rootId, relativePath)
 listWorkspaceState(principal)                 // { workspaces, pinnedSessionIds }（同一次 workspace.list）
 renameWorkspace(principal, workspaceId, title) deleteWorkspace(principal, workspaceId)
 listAgentPresets()                            listPermissionPresets()        selectAgentPreset(principal, sessionId, agentPreset)
@@ -455,7 +466,7 @@ pinSession(principal, sessionId)              unpinSession(principal, sessionId)
 listPendingApprovals(principal, sessionId)    replayPendingApprovals(principal)
 replayPendingQuestions(principal)            decideApproval(principal, sessionId, approvalId, allowOnce)
 listUserQuestions(principal, sessionId)      answerUserQuestion(principal, sessionId, callId, answers)
-models(principal, sessionId)                  selectModel(principal, sessionId, selection)
+models(principal, sessionId, { cached? })     selectModel(principal, sessionId, selection)
 listCommands(principal, sessionId)            executeCommand(principal, sessionId, line)
 isSessionAuthorized(principal, sessionId)     startEvents(signal, emit)
 ```
@@ -646,6 +657,13 @@ export const PLUGIN_VERSION: string          // shared/version.ts，与 package.
 | `export const contentMethods` | `src/host/chat/content.ts` | const（混入对象） |
 | `export const hitlMethods` | `src/host/chat/hitl.ts` | const（混入对象） |
 | `export const modelsCommandsMethods` | `src/host/chat/models-commands.ts` | const（混入对象） |
+| `export const SESSIONS_TTL_MS` | `src/host/chat/session-cache.ts` | const（会话列表缓存 3 s） |
+| `export const MODELS_TTL_MS` | `src/host/chat/session-cache.ts` | const（模型清单缓存 10 s） |
+| `export const MAX_PRINCIPALS` | `src/host/chat/session-cache.ts` | const（缓存里最多留几套 principal，超出丢最老） |
+| `export async function cachedSessions` | `src/host/chat/session-cache.ts` | function（带 TTL 的 `listSessions` 包装，load 抛错不落表） |
+| `export function invalidateSessions` | `src/host/chat/session-cache.ts` | function（清空全部会话列表条目：写操作与授权根变更后调） |
+| `export async function cachedModels` | `src/host/chat/session-cache.ts` | function（带 TTL 的 `models` 包装，按会话分桶） |
+| `export function invalidateModels` | `src/host/chat/session-cache.ts` | function（只清某 principal 某会话的模型条目） |
 | `export const FILE_UPLOAD_STREAM_UNSUPPORTED` | `src/host/bridge/file-upload-stream.ts` | const |
 | `export interface KernelEndpoint` | `src/host/bridge/kernel-endpoints.ts` | interface |
 | `export function describeKernelEndpoint` | `src/host/bridge/kernel-endpoints.ts` | function |

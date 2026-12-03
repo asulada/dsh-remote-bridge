@@ -12,13 +12,14 @@ import { randomUUID } from 'node:crypto'
 import type { Principal } from '../../shared/contracts.ts'
 import { DEFINITION_TO_BUILTIN, unwrapDsh } from '../chat-contracts.ts'
 import type { AgentPresetView, ChatAdapterInternals, CommandDescriptorView, CommandExecutionView, ModelSelectionView, PermissionOptionView, SessionModelsView } from '../chat-contracts.ts'
+import { cachedModels, invalidateModels, invalidateSessions } from './session-cache.ts'
 
 /** models-commands 家族的公开面（进 `DshChatAdapter` 的合并接口）。 */
 export interface ModelsCommandsMethods {
   listAgentPresets(): Promise<AgentPresetView[]>
   listPermissionPresets(): Promise<{ options: PermissionOptionView[]; defaultPreset: string }>
   selectAgentPreset(principal: Principal, sessionId: string, agentPreset: string): Promise<string>
-  models(principal: Principal, sessionId: string): Promise<SessionModelsView>
+  models(principal: Principal, sessionId: string, options?: { cached?: boolean }): Promise<SessionModelsView>
   selectModel(
     principal: Principal,
     sessionId: string,
@@ -69,12 +70,29 @@ export const modelsCommandsMethods = {
       rpcId: randomUUID(),
       payload: { sessionId, agentPreset: requested },
     }))
+    // 会话列表里带着 `agentPreset`，换了预设那张列表就旧了。
+    invalidateSessions()
     return value.agentPreset
   },
 
-  async models(this: ChatAdapterInternals, principal: Principal, sessionId: string): Promise<SessionModelsView> {
+  /**
+   * 一个会话可选哪些模型、当前选的是哪个。
+   *
+   * `options.cached === true` 时走 10 秒缓存（`session-cache.ts`）：同一次浏览里客户端会
+   * 反复问（进会话、开模型面板、回来再看），而模型清单几乎不变。**先算可见性再查缓存** ——
+   * `requireSession()` 在缓存之外，授权判据不吃 10 秒旧值。改选择（`selectModel`）与
+   * 换预设都在写路径上主动作废。
+   */
+  async models(
+    this: ChatAdapterInternals,
+    principal: Principal,
+    sessionId: string,
+    options: { cached?: boolean } = {},
+  ): Promise<SessionModelsView> {
     await this.requireSession(principal, sessionId)
-    return unwrapDsh(await this.api.sessions.models({ rpcId: randomUUID(), payload: { sessionId } }))
+    const load = async (): Promise<SessionModelsView> =>
+      unwrapDsh(await this.api.sessions.models({ rpcId: randomUUID(), payload: { sessionId } }))
+    return options.cached === true ? cachedModels(principal, sessionId, load) : load()
   },
 
   async selectModel(
@@ -93,7 +111,10 @@ export const modelsCommandsMethods = {
       model: selection.model,
       ...(selection.reasoningEffort === undefined ? {} : { reasoningEffort: selection.reasoningEffort }),
     }
-    return unwrapDsh(await this.api.sessions.selectModel({ rpcId: randomUUID(), payload })).selected
+    const selected = unwrapDsh(await this.api.sessions.selectModel({ rpcId: randomUUID(), payload })).selected
+    // 「我刚选了它，面板还显示旧的」是缓存能犯的最刺眼的错 —— 写路径立刻作废。
+    invalidateModels(principal, sessionId)
+    return selected
   },
 
   async listCommands(this: ChatAdapterInternals, principal: Principal, sessionId: string): Promise<CommandDescriptorView[]> {

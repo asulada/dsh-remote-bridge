@@ -88,7 +88,10 @@ export class MobileBasicFrames {
 
   async sessions(frame: ClientFrame): Promise<void> {
     const archived = (frame as Record<string, unknown>).archived === true
-    const sessions = await this.chat.listSessions(this.principal, { archived })
+    // `cached: true`：客户端在大厅里反复刷这帧（进会话、返回、切分组），而列表重建要问两次
+    // 内核 RPC 并对每条会话做 realpath。3 秒保鲜期内复用；所有写操作都会主动作废（见
+    // `chat/session-cache.ts`）。授权判据不在这里，`requireSession()` 不吃这份缓存。
+    const sessions = await this.chat.listSessions(this.principal, { archived, cached: true })
     this.send({ kind: 'sessions', data: { sessions } })
   }
 

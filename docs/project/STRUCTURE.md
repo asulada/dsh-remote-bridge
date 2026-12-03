@@ -228,7 +228,7 @@ host services 之上重建 0.1.x 的 `apiProxy` 面容，让 `chat-adapter` / `s
 
 | 文件 | 量级 | 改它会影响 |
 | --- | --- | --- |
-| `src/host/chat-adapter.ts` | ≈92 行（装配根） | 会话/历史/审批/提问/命令/附件全部 REST 行为 —— issue #26 阶段 9 拆成装配根 + `chat/` 五族（access 583 / sessions 532 / hitl 374 / content 204 / models-commands 163）+ `chat-contracts.ts`（571），六个模块都在 600 行预算内 |
+| `src/host/chat-adapter.ts` | ≈92 行（装配根） | 会话/历史/审批/提问/命令/附件全部 REST 行为 —— issue #26 阶段 9 拆成装配根 + `chat/` 五族（access 593 / sessions 627 / hitl 374 / content 204 / models-commands 184）+ `chat-contracts.ts`（571）+ `chat/session-cache.ts`（142）。**`sessions.ts` 627 已越过 600 预算**（2026-12-03 接缓存失效钩子 +27），按纪律登记在 `TECH-DEBT.md` |
 | `src/host/router.ts` | ≈345 行 | 分发组合根（healthz / 配对兑换 / `/manage` 门 + routes 循环）；改路由去 `src/host/routes/` 并同步 `routes/registry.ts`，鉴权与契约要求不变 |
 | `src/host/database.ts` | ≈410 行 | 持久层组合根：全部公开方法与跨表族事务都在这（2026-10-31 拆表族后）；改表结构去 `db/migrations.ts` 并跑 `migration-drill` |
 | `src/host/plugin-inventory.ts` | ≈640 行 | 插件清单与启停；profile 解析相关 |
@@ -311,9 +311,10 @@ host services 之上重建 0.1.x 的 `apiProxy` 面容，让 `chat-adapter` / `s
 | `src/host/chat/access.ts` | file | 可见性/授权根/事件接入（583 行）：`isSessionAuthorized`/`startEvents` + 私有 `requireSession`/`rememberVisibility`/`requireWorkspace`/`visibleWorkspaces`（async，比较前 realpath）/`requireAuthorizedRoot`/`authorizedRoots`/`sessionRootId`/`commandAgent` + `normalizeDshEvent`/`turnFailureOf`/`hasReplyContentOf` |
 | `src/host/chat/content.ts` | file | 会话内容（204 行）：`prompt`/`uploadAttachment`/`uploadAttachmentStream`/`readAttachment`/`readHandoffImage` |
 | `src/host/chat/hitl.ts` | file | 审批与提问（374 行）：`listPendingApprovals`/`replayPendingApprovals`/`replayPendingQuestions`/`decideApproval`/`listUserQuestions`/`answerUserQuestion`/`cancelUserQuestion` + 私有 `captureApproval`/`hasPendingApproval` + `publicApproval`/`approvalKey`/`approvalReplayEvents`/`questionReplayEvents` 等纯函数 |
-| `src/host/chat/models-commands.ts` | file | 预设/模型/命令（163 行）：`listAgentPresets`/`listPermissionPresets`/`selectAgentPreset`/`models`/`selectModel`/`listCommands`/`executeCommand` |
-| `src/host/chat/sessions.ts` | file | 会话与工作区读写（532 行）：`listSessions`/`listWorkspaces`/`createWorkspace`/`renameWorkspace`/`deleteWorkspace`/`createSessionInWorkspace`/`createSession`/`history`/`subagentHistory`/`cancel`/`renameSession`/`forkSession`/`archiveSession`/`sessionWait`/`sessionProjections` + 私有 `reusableBlankId`/`blankSessionInWorkspace`/`blankSessionAtPath` |
+| `src/host/chat/models-commands.ts` | file | 预设/模型/命令（184 行）：`listAgentPresets`/`listPermissionPresets`/`selectAgentPreset`/`models`/`selectModel`/`listCommands`/`executeCommand`；`models` 可选 `{ cached: true }` 走 `session-cache.ts` |
+| `src/host/chat/sessions.ts` | file | 会话与工作区读写（627 行，**超 600 预算，见 TECH-DEBT**）：`listSessions`/`listWorkspaces`/`createWorkspace`/`renameWorkspace`/`deleteWorkspace`/`createSessionInWorkspace`/`createSession`/`history`/`subagentHistory`/`cancel`/`renameSession`/`forkSession`/`archiveSession`/`pinSession`/`unpinSession`/`sessionWait`/`sessionProjections` + 私有 `reusableBlankId`/`blankSessionInWorkspace`/`blankSessionAtPath`；`listSessions` 可选 `{ cached: true }`，写方法统一调 `invalidateSessions()` |
 | `src/host/chat/media-blocks.ts` | file | 助手正文的媒体引用投影（308 行，纯文本变换、不碰文件系统）：`MEDIA_BLOCK_MAX_PER_MESSAGE`/`MediaBlockView`/`mediaRefsInText`/`mediaTypeForName`/`baseNameOf`/`mediaBlocksOfText`/`mediaBlocksOfMessage`/`projectMediaIntoHistory`；历史与实时两条路共用（见 API.md「助手回复里的媒体」） |
+| `src/host/chat/session-cache.ts` | file | 会话列表与模型清单的**进程内短 TTL 缓存**（142 行）：`SESSIONS_TTL_MS`(3000)/`MODELS_TTL_MS`(10000)/`MAX_PRINCIPALS`(64)/`cachedSessions`/`invalidateSessions`/`cachedModels`/`invalidateModels`；键含 principal（kind:id:roots）与 archived/会话，授权判据三条路径**不许**吃它 |
 | `src/host/cloudflared.ts` | file | Cloudflare 隧道与二进制管理 |
 | `src/host/config-text.ts` | file | DSH1 配置文本编解码 |
 | `src/host/database.ts` | file | node:sqlite 持久层组合根（连接/PRAGMA/迁移装配/跨表族事务，公开方法委托到 db/*.ts） |

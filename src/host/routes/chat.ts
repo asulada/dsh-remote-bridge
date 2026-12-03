@@ -80,7 +80,9 @@ export async function sessionsApi(ctx: ApiRouteCtx): Promise<boolean> {
       // `archived=true` 列已归档的那批（默认列未归档）—— 没有它，「归档」在手机端
       // 就是单向门：点了之后那条会话再也看不到。恢复不在本桥能力内（见 listSessions 注释）。
       const archived = url.searchParams.get('archived') === 'true'
-      sendJson(res, 200, { items: await ro.chat.listSessions(principal, { archived }) })
+      // 与 WS `sessions` 帧共用同一份 3 秒缓存：老客户端（REST 面）也在轮询这条列表，
+      // 而重建它要问两次内核 RPC 并对每条会话做 realpath。写操作会主动作废。
+      sendJson(res, 200, { items: await ro.chat.listSessions(principal, { archived, cached: true }) })
       return true
     }
     if (method === 'POST') {

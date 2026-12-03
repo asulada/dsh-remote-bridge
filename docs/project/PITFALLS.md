@@ -2012,4 +2012,37 @@ markdown 渲染器的灰色破图方块（`![](D:/…)` 被当本地图片去加
 `～/.dsh/storages/workspace.json` 的 `tables.workspaces`）。回归锚
 `tests/workspace-realpath.spec.ts` 的「嵌套根取最长匹配」组。
 
+### 缓存把授权判据一起吃掉
+
+**症状**：给某个读面加了缓存之后，**降权不生效**——设备被撤销根或改 scope 已经落库、
+`/manage` 面板上明明已经在，手机上还能点开那张图/那个会话几十秒；或者反过来，刚加的根
+要等一会儿才在手机端出现。功能用例全绿，因为没人测「改完立刻读」。
+
+**为什么**：`listSessions` 返回的不是「数据」，而是**过滤结果**——它内部就用
+`rootsForPrincipal` + `matchRootResolved(roots, cwd)` 判了这次请求能看见哪些会话。缓存把
+这份**判据的产物**存了下来，于是 TTL 窗口内新写进去的权限变化看不见：授权信息是
+「谁现在能看什么」的答案，它只在**请求到来那一刻**算一次才有意义。模型清单里同理藏着
+`current` 与 `routable`（选模型后立刻要变）。
+
+**哪些地方永远不许吃缓存**（本仓三条，改这几处前先读 `chat/session-cache.ts` 的头注释）：
+
+| 路径 | 为什么 |
+| --- | --- |
+| `chat/access.ts` 的 `requireSession` / `isSessionAuthorized` | 授权判据本身；每个请求都要过 |
+| `ws-handler.ts` 的 `pushSessionStatus` | 订阅后推的是「此刻」的 running，缓存会把停机当在跑 |
+| `ws-file-transfer.ts` 的会话校验 | 下载/上传开闸第一道判据 |
+
+**还有一个不对称的坑（本仓独有）**：缓存键是 `kind:id:roots`，而 **admin 的 `roots` 恒为
+`'all'`**——回环面板上改授权根，admin 的键一个字都不变，`allow_all_paths` 开关也不在键里。
+所以 `routes/files.ts` 里那三处写操作（`allow_all_paths`、`addRoot`、`removeRoot`）**必须**
+显式 `invalidateSessions()`，否则「刚加的根」在 3 秒内对设备不可见，而面板上已经是加好了的。
+
+**怎么改**：`cached` 做成**显式可选参数**（默认关），让每个调用点都得回答「这里要不要新鲜」；
+写路径逐个调 `invalidateSessions()` / `invalidateModels()`，宁可多作废也不要少作废。
+别用「抬 TTL 换调用点」的顺序调优——先补作废点，再看 TTL。
+
+**怎么验**：`tests/session-cache.spec.ts` 下半段用真 adapter 计内核往返次数，钉住
+「带 cached 复用一次往返」与「`archiveSession` / `selectModel` 之后立刻重新拉」；新增调用点时
+照抄这组用例的写法（`countingApi()`），不要只断言返回值。
+
 

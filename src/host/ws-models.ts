@@ -51,7 +51,9 @@ export class ModelsHandler {
       return true
     }
     try {
-      const view = await this.chat.models(principal, sessionId)
+      // `cached: true`：进会话、开模型面板、返回再看，客户端会反复问同一份清单；
+      // 10 秒保鲜期内复用，`select-model` 立刻作废（见 `chat/session-cache.ts`）。
+      const view = await this.chat.models(principal, sessionId, { cached: true })
       this.sendFrame({ kind: 'models', data: { sessionId, current: view.current, routable: view.routable, groups: view.groups, failures: view.failures } })
     } catch (error) {
       this.reportError(error, 'Failed to list models.')

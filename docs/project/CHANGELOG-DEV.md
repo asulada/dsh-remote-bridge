@@ -1,6 +1,28 @@
 > **历史说明：`dsh-companion` 已停止更新（2026-11-28）。** 本文件里提到它、以它为验证对象或
 > 兼容对象的条目都是历史记录，不再要求与它同步；当前唯一在更新的客户端是 `dsh-Chat`。
 
+## 未发布 · 会话列表与模型清单的短 TTL 缓存（2026-12-03）
+
+手机端开着的会话抽屉会按订阅推轮状态、每切一次页再拉一次 `listSessions`，而这条链每次都要
+`sessions.list` + `workspace.list` 两次内核往返、再对**每条会话**做一次 `realpath` 比对。真机
+观感是「抽屉切换有一下顿」。参照上游 v2.20.0 的做法加了一层进程内缓存（`src/host/chat/session-cache.ts`，
+142 行）：会话列表 3 s、模型清单 10 s，按「principal（`kind:id:roots`）+ 分桶（archived / 会话 id）」
+分键，最多留 64 套 principal，`load` 抛错不落表。取用是**显式**的 —— `listSessions(principal,
+{ cached: true })` 与 `models(principal, sessionId, { cached: true })`，接线在 `ws-basic.ts` 的
+`sessions` 帧、`ws-host.ts` 的挂载枚举、`ws-models.ts` 与 REST `GET /api/v1/chat/sessions`。
+**授权判据不吃缓存**：`chat/access.ts` 的 `requireSession` / `isSessionAuthorized`、
+`ws-handler.ts` 的 `pushSessionStatus`（订阅后要此刻的 running）、`ws-file-transfer.ts` 的会话校验
+一律直呼内核 —— 缓存只是省往返，不能变成「刚被降权的设备还看得到列表」。作废：会话/工作区的
+全部写方法与 `selectModel`/`selectAgentPreset` 调 `invalidateSessions()` / `invalidateModels()`；
+`allow_all_paths` 开关与授权根增删在 `routes/files.ts` 里也调一次（admin 的 principal 键不含根，
+不主动作废会把旧列表端出去）。同批把 `listSessions` 里「每条会话 `workspaces.find`」换成预建的
+`Map`（`rootId + path` → 工作区），即把 O(n×m) 扫表降成 O(n)。回归锚：
+`tests/session-cache.spec.ts`（TTL 边界、分桶、principal/root 隔离、抛错不落表、挤掉最老，
+以及用真 adapter 计的往返次数与作废时机）。
+**与上游的差异**：上游同版还给助手消息附图加了内存 registry（`[Image: source: …]` → attachment），
+本仓**不采用** —— 本地 `chat/media-blocks.ts` 走「客户端拿路径去 `/roots/{id}/content` 取字节」，
+不碰文件系统、也更贴合授权根；图那条留待真机需求再说。
+
 ## 未发布 · 提问目录窄口帧 `history-questions`（2026-12-02）
 
 手机端「正文目录」要列每轮的用户提问，而历史只有 `history` 帧一个数据源 —— 那是**整段事件流**

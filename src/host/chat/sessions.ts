@@ -16,11 +16,12 @@ import { randomUUID } from 'node:crypto'
 import { lstat } from 'node:fs/promises'
 import type { Principal } from '../../shared/contracts.ts'
 import { clampInt, matchRootResolved, unwrapDsh } from '../chat-contracts.ts'
+import { cachedSessions, invalidateSessions } from './session-cache.ts'
 import type { ChatAdapterInternals, ChatSessionView, ChatWorkspaceView, CreateSessionOptions, DshSessionSummary } from '../chat-contracts.ts'
 
 /** sessions 家族的公开面（进 `DshChatAdapter` 的合并接口）。 */
 export interface SessionsMethods {
-  listSessions(principal: Principal, options?: { archived?: boolean }): Promise<ChatSessionView[]>
+  listSessions(principal: Principal, options?: { archived?: boolean; cached?: boolean }): Promise<ChatSessionView[]>
   listWorkspaces(principal: Principal): Promise<ChatWorkspaceView[]>
   listWorkspaceState(principal: Principal): Promise<{ workspaces: ChatWorkspaceView[]; pinnedSessionIds: string[] }>
   createWorkspace(principal: Principal, rootId: string, relativePath: string): Promise<ChatWorkspaceView>
@@ -91,8 +92,21 @@ export const sessionsMethods = {
    * 内核是否提供 unarchive 从本仓**不可证** —— `node_modules` 下没有 `@deepseek-ai/*`
    * （那些包随 DSH 主包安装）。按 `PITFALLS.md` §空结果的来源要验证，
    * 这里只能写「不可证」，不能写「没有」。
+   *
+   * `options.cached === true` 时走短 TTL 缓存（`session-cache.ts`，3 秒）。**只在帧层显式
+   * 要求时才吃**：`requireSession()` 和订阅后的补推走的是不带它的调用 —— 那两条要的是
+   * 此刻的真值（授权、`running`），迟 3 秒就变成越权或把在跑的轮次判成已结束。
    */
-  async listSessions(this: ChatAdapterInternals, principal: Principal, options: { archived?: boolean } = {}): Promise<ChatSessionView[]> {
+  async listSessions(
+    this: ChatAdapterInternals,
+    principal: Principal,
+    options: { archived?: boolean; cached?: boolean } = {},
+  ): Promise<ChatSessionView[]> {
+    if (options.cached === true) {
+      const archived = options.archived === true
+      // 递归回自己、但不带 `cached`：加载函数永远是「真的算一次」的那条路。
+      return cachedSessions(principal, archived, () => this.listSessions(principal, { archived }))
+    }
     const [sessionsResponse, workspaceResponse] = await Promise.all([
       this.api.sessions.list({ rpcId: randomUUID(), payload: {} }),
       this.api.workspace.list({ rpcId: randomUUID(), payload: {} }),
@@ -102,6 +116,13 @@ export const sessionsMethods = {
     const workspaces = await this.visibleWorkspaces(principal, workspaceValue.items)
     const archivedSessionIds = new Set(workspaceValue.archivedSessionIds)
     const roots = this.authorizedRoots(principal)
+    // 先按 `rootId + 相对路径` 建一份索引：授权根一多（开了「授权全部路径」时有几十个盘符
+    // 合成根 + 具体根），逐条 `workspaces.find()` 就是「会话数 × 工作区数」的字符串比较，
+    // 全部落在事件循环里。键与原来的两字段相等判断等价，`\u0000` 不可能是路径里的字符。
+    const workspaceByLocation = new Map<string, ChatWorkspaceView>()
+    for (const workspace of workspaces) {
+      workspaceByLocation.set(`${workspace.rootId}\u0000${workspace.path}`, workspace)
+    }
     const visible: ChatSessionView[] = []
     for (const session of value.items) {
       // 默认只列未归档；`archived: true` 时**反过来**只列归档的那批。
@@ -112,7 +133,7 @@ export const sessionsMethods = {
       if (absoluteCwd === undefined) continue
       const match = await matchRootResolved(roots, absoluteCwd)
       if (match === undefined) continue
-      const workspace = workspaces.find(item => item.rootId === match.root.id && item.path === match.relative)
+      const workspace = workspaceByLocation.get(`${match.root.id}\u0000${match.relative}`)
       const title = sessionTitle(session)
       visible.push({
         id: session.sessionId,
@@ -174,6 +195,8 @@ export const sessionsMethods = {
     if (path === undefined) {
       throw new ApiError(403, 'WORKSPACE_OUTSIDE_ROOT', 'The created DSH workspace is outside the authorized root.')
     }
+    // 工作区进了列表，会话视图里的 `workspaceId` / `workspaceTitle` 也跟着变（见 listSessions）。
+    invalidateSessions()
     return {
       id: value.workspace.workspaceId,
       title: value.workspace.title,
@@ -196,12 +219,14 @@ export const sessionsMethods = {
     if (renamed === undefined) {
       throw new ApiError(403, 'WORKSPACE_OUTSIDE_ROOT', 'The renamed DSH workspace is outside the authorized roots.')
     }
+    invalidateSessions()
     return { ...renamed, rootId: workspace.rootId, path: workspace.path }
   },
 
   async deleteWorkspace(this: ChatAdapterInternals, principal: Principal, workspaceId: string): Promise<void> {
     await this.requireWorkspace(principal, workspaceId)
     unwrapDsh(await this.api.workspace.delete({ rpcId: randomUUID(), payload: { workspaceId } }))
+    invalidateSessions()
   },
 
   async createSessionInWorkspace(
@@ -222,6 +247,7 @@ export const sessionsMethods = {
       ...(options.agentPreset === undefined ? {} : { agentPreset: options.agentPreset }),
     }
     const value = unwrapDsh(await this.api.sessions.create({ rpcId: randomUUID(), payload }))
+    invalidateSessions()
     return { id: value.sessionId, ...(value.agentPreset === undefined ? {} : { agentPreset: value.agentPreset }) }
   },
 
@@ -242,6 +268,7 @@ export const sessionsMethods = {
       ...(options.agentPreset === undefined ? {} : { agentPreset: options.agentPreset }),
     }
     const value = unwrapDsh(await this.api.sessions.create({ rpcId: randomUUID(), payload }))
+    invalidateSessions()
     return { id: value.sessionId, ...(value.agentPreset === undefined ? {} : { agentPreset: value.agentPreset }) }
   },
 
@@ -411,10 +438,12 @@ export const sessionsMethods = {
     await this.requireSession(principal, sessionId)
     const normalized = title.trim()
     if (normalized === '') throw new ApiError(400, 'SESSION_TITLE_INVALID', 'The session title cannot be empty.')
-    return unwrapDsh(await this.api.sessions.rename({
+    const value = unwrapDsh(await this.api.sessions.rename({
       rpcId: randomUUID(),
       payload: { sessionId, title: normalized },
     }))
+    invalidateSessions()
+    return value
   },
 
   async forkSession(this: ChatAdapterInternals, principal: Principal, sessionId: string, atSeq?: number): Promise<string> {
@@ -426,15 +455,19 @@ export const sessionsMethods = {
     if (!await this.isSessionAuthorized(principal, value.sessionId)) {
       throw new ApiError(403, 'SESSION_FORK_OUTSIDE_ROOT', 'The forked session is outside the authorized roots.')
     }
+    invalidateSessions()
     return value.sessionId
   },
 
   async archiveSession(this: ChatAdapterInternals, principal: Principal, sessionId: string): Promise<string[]> {
     await this.requireSession(principal, sessionId)
-    return unwrapDsh(await this.api.workspace.archiveSession({
+    const archivedSessionIds = unwrapDsh(await this.api.workspace.archiveSession({
       rpcId: randomUUID(),
       payload: { sessionId },
     })).archivedSessionIds
+    // 归档改的正是「默认列表里还有没有它」，不立刻作废就会看到刚归档的会话还在原处。
+    invalidateSessions()
+    return archivedSessionIds
   },
 
   /**
@@ -447,18 +480,22 @@ export const sessionsMethods = {
    */
   async pinSession(this: ChatAdapterInternals, principal: Principal, sessionId: string): Promise<string[]> {
     await this.requireSession(principal, sessionId)
-    return unwrapDsh(await this.api.workspace.pinSession({
+    const pinnedSessionIds = unwrapDsh(await this.api.workspace.pinSession({
       rpcId: randomUUID(),
       payload: { sessionId },
     })).pinnedSessionIds
+    invalidateSessions()
+    return pinnedSessionIds
   },
 
   async unpinSession(this: ChatAdapterInternals, principal: Principal, sessionId: string): Promise<string[]> {
     await this.requireSession(principal, sessionId)
-    return unwrapDsh(await this.api.workspace.unpinSession({
+    const pinnedSessionIds = unwrapDsh(await this.api.workspace.unpinSession({
       rpcId: randomUUID(),
       payload: { sessionId },
     })).pinnedSessionIds
+    invalidateSessions()
+    return pinnedSessionIds
   },
 
   /**
