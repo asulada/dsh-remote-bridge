@@ -710,6 +710,12 @@ activeProject = await realpath(project)   // 而不是 activeProject = project
 对齐既有约定：`tests/chat-adapter.spec.ts` 与 `tests/http-api.spec.ts` 早已在夹具里 realpath，
 `mobile-gateway-ws.spec.ts` 是漏做的那一个。
 
+**第二个漏做的（2026-12-03 补）**：`tests/frame-fixtures.spec.ts` 的 `startHarness` 同样把
+`path.join(base, 'project')` 直接喂给 `database.addRoot`。它的症状不是「列表空」而是
+**「帧形状漂移：workspaces」** —— 工作区被滤空后 `normalize` 把项目路径换成 `<PROJECT>` 也对不上，
+报出来的错指向活体比对，跟符号链接毫无关系，所以上次排查时被当成 fixture 过期跳过了。
+注意 `realpath` 必须在 `mkdir` **之后**（先解析不存在的路径是 `ENOENT`）。
+
 **铁律**：
 - 夹具的路径口径必须与产品代码的规范化口径**一致** —— 产品那边 `canonicalRoot` 已经 realpath 了，
   夹具就不能拿原始路径去比。

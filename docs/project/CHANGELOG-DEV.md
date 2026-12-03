@@ -1,6 +1,27 @@
 > **历史说明：`dsh-companion` 已停止更新（2026-11-28）。** 本文件里提到它、以它为验证对象或
 > 兼容对象的条目都是历史记录，不再要求与它同步；当前唯一在更新的客户端是 `dsh-Chat`。
 
+## 未发布 · 核心号抬到 2.20.0：上游五个提交逐条核对（2026-12-03）
+
+上游 v2.20.0 的五个提交没有 git merge 进本仓，但**功能上已经覆盖**，按 2026-12-03 新口径
+「核对等价即视为已并入」（`docs/decisions/2026-12.md`）抬核心号。逐条：
+
+| 上游提交 | 本仓等价物 |
+|---|---|
+| `4cea2e8` 会话/模型短缓存 | `src/host/chat/session-cache.ts`（多一层显式 `cached` 开关与三条永不吃缓存的路） |
+| `4cea2e8` 助手附图 registry | **不采用** —— 本仓走 `chat/media-blocks.ts` + `/roots/{id}/content`，不碰文件系统、更贴授权根 |
+| `4643384` / `5d069b7` 版本号与产物校验值 | 无需：本仓自有版本序列与产物哈希 |
+| `ceed065` remote-command 钉死网卡 | 本仓显式注入 `urls`（`tests/remote-command.spec.ts:32`），不依赖本机网卡 |
+| `7a8682e` 三处平台特有失败 | CRLF 归一（`tests/frame-fixtures.spec.ts:204`）、cloudflared 落盘名（`tests/cloudflared-deb-race.spec.ts:97`）已有；**realpath 那半条本次补** |
+
+核对撞出的缺口已补：`tests/frame-fixtures.spec.ts` 的 `startHarness` 把未规范化的临时目录直接
+喂给 `database.addRoot`，macOS（`/var` → `/private/var`）与 Windows 8.3 短名下工作区会被滤空，
+报出来的是「帧形状漂移：workspaces」，与符号链接毫无关系 —— 所以上轮排查时被当成 fixture 过期
+跳过了。顺手把这条补记进 `PITFALLS.md` §CI 矩阵上的跨平台路径规范化假失败（第二个漏做的夹具）。
+
+同批给 `scripts/bump-release.sh` 头部写明：`upstream` 之前要核对、但脚本不替你核对。
+**wire 形状、能力位、端点一律未动**（纯文档 + 一处测试夹具）。
+
 ## v2.19.0-asulada.6 · 会话缓存、提问目录窄口帧与 CI 矩阵收窄（2026-12-02 / 12-03）
 
 ### 一、会话列表与模型清单的短 TTL 缓存（2026-12-03）

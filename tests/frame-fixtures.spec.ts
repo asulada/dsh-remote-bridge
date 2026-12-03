@@ -15,7 +15,7 @@
  * 重新生成活体 fixture：`UPDATE_FRAME_FIXTURES=1 node node_modules/vitest/vitest.mjs run tests/frame-fixtures.spec.ts`
  */
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
-import { mkdir, mkdtemp } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -113,8 +113,13 @@ function fixtureFakeApi() {
 
 async function startHarness(): Promise<{ database: WorkspaceDatabase; rootId: string; url: string }> {
   const base = cleanup.dir(await mkdtemp(path.join(os.tmpdir(), 'daw-fixtures-')))
-  const project = path.join(base, 'project')
-  await mkdir(project)
+  await mkdir(path.join(base, 'project'))
+  // 必须 realpath（先建目录再解析，否则 ENOENT）：生产 `addRoot` 存的是解析过的绝对路径
+  // （见 `canonicalRoot`），而 `matchRoot` 拿会话 cwd 与授权根做精确比对。macOS 的 `/var`
+  // → `/private/var` 是符号链接、Windows 的 8.3 短名（`RUNNER~1`）两者都让 `path.resolve`
+  // 的结果与库内那份不等 —— 一旦落空，工作区被滤成空数组，报出来的是「帧形状漂移：workspaces」
+  // 这种误导性的错。与 `tests/mobile-gateway-ws.spec.ts` 既有约定一致。
+  const project = await realpath(path.join(base, 'project'))
   activeProject = project
   const database = cleanup.db(new WorkspaceDatabase(path.join(base, 'state')))
   const root = await database.addRoot(project, 'Project')
