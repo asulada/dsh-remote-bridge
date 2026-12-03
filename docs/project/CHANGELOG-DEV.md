@@ -1,31 +1,9 @@
 > **历史说明：`dsh-companion` 已停止更新（2026-11-28）。** 本文件里提到它、以它为验证对象或
 > 兼容对象的条目都是历史记录，不再要求与它同步；当前唯一在更新的客户端是 `dsh-Chat`。
 
-## 未发布 · CI 矩阵收窄：core 只留「会失败」的那根轴（2026-12-03）
+## 未发布 · 会话缓存、提问目录窄口帧与 CI 矩阵收窄（2026-12-02 / 12-03）
 
-`core` 原来是 `os × node` 铺满的 3 × 2 = 6 个组合，每个组合都要把 install → typecheck →
-test → docs:check → build 跑一遍。现在收成 **3 个组合**：`ubuntu-latest × {22.19.0, 24}` +
-`windows-latest × 24`。
-
-判据是「这个组合会不会真的红」：node 版本的兼容性是 node 自身的问题，不会因为换了 OS 才出现；
-而 OS 差异会 —— 本仓红过的 `Windows 绑 0.0.0.0 不是双栈`、`读源码做正则抽取的用例要先归一 CRLF`、
-`cloudflared 归档名只按 linux 拼`、`bash 3.2 把中文吃进变量名` 全都只在某一个 OS 上红。
-多一个不会红的组合，只是多一份等待，不是多一层保险。
-
-macOS 的全量轮没有删，拆成独立 job `core-macos`（`if: startsWith(github.ref, 'refs/tags/v') ||
-github.event_name == 'workflow_dispatch'`）：它的特有失败源（`/private/var` 的 realpath、
-系统自带 bash 3.2）变化频率很低，而 macOS runner 是最贵最慢的一档。**它不做 pack、不发版** ——
-产物仍然只有一个来源（`core` 的 ubuntu + node 24），多一个 OS 打包只会多出一份哈希不同的 tgz。
-
-`profile-install` **故意保持三系统**：它验的是「打出来的 tarball 装进真内核后在该平台能不能起来」，
-平台差异在这里是真实失败面。要把它的 macOS 也挪成 tag-only，得把整段 smoke 复制成新 job
-（矩阵条目不支持逐条 `if`），复制成本大于省下的 runner 分钟。
-
-顺手修掉 `ci.yml` 里一句过时注释（原文「12 个矩阵组合各留一份 tgz」，实际从来没到过 12 个）。
-同步了 `COMPATIBILITY.md` 的环境说明、`STRUCTURE.md` 的工作流一行、`PITFALLS.md`
-§CI 矩阵上的跨平台路径规范化假失败 里的矩阵描述。
-
-## 未发布 · 会话列表与模型清单的短 TTL 缓存（2026-12-03）
+### 一、会话列表与模型清单的短 TTL 缓存（2026-12-03）
 
 手机端开着的会话抽屉会按订阅推轮状态、每切一次页再拉一次 `listSessions`，而这条链每次都要
 `sessions.list` + `workspace.list` 两次内核往返、再对**每条会话**做一次 `realpath` 比对。真机
@@ -47,7 +25,7 @@ github.event_name == 'workflow_dispatch'`）：它的特有失败源（`/private
 本仓**不采用** —— 本地 `chat/media-blocks.ts` 走「客户端拿路径去 `/roots/{id}/content` 取字节」，
 不碰文件系统、也更贴合授权根；图那条留待真机需求再说。
 
-## 未发布 · 提问目录窄口帧 `history-questions`（2026-12-02）
+### 二、提问目录窄口帧 `history-questions`（2026-12-02）
 
 手机端「正文目录」要列每轮的用户提问，而历史只有 `history` 帧一个数据源 —— 那是**整段事件流**
 （助手正文、工具入参、工具输出全在）。客户端此前逐页往前扫 32 页 × 200 条、只为了抽每行提问的
@@ -70,6 +48,30 @@ scannedPages}`，**不带 `turn`**：轮次号是客户端拼装后的展示顺�
 回归锚：`tests/history-questions.spec.ts`（抽取判据 + 处理器：缺 `sessionId`、缺 `chat.read`、
 分页与游标），帧名与能力位另有 `tests/mobile-frame-contract.spec.ts`（联合 ↔ AsyncAPI 双向）与
 `tests/capabilities.spec.ts`（能力位 ↔ 契约字面量）盯着。
+
+### 三、CI 矩阵收窄：core 只留「会失败」的那根轴（2026-12-03）
+
+`core` 原来是 `os × node` 铺满的 3 × 2 = 6 个组合，每个组合都要把 install → typecheck →
+test → docs:check → build 跑一遍。现在收成 **3 个组合**：`ubuntu-latest × {22.19.0, 24}` +
+`windows-latest × 24`。
+
+判据是「这个组合会不会真的红」：node 版本的兼容性是 node 自身的问题，不会因为换了 OS 才出现；
+而 OS 差异会 —— 本仓红过的 `Windows 绑 0.0.0.0 不是双栈`、`读源码做正则抽取的用例要先归一 CRLF`、
+`cloudflared 归档名只按 linux 拼`、`bash 3.2 把中文吃进变量名` 全都只在某一个 OS 上红。
+多一个不会红的组合，只是多一份等待，不是多一层保险。
+
+macOS 的全量轮没有删，拆成独立 job `core-macos`（`if: startsWith(github.ref, 'refs/tags/v') ||
+github.event_name == 'workflow_dispatch'`）：它的特有失败源（`/private/var` 的 realpath、
+系统自带 bash 3.2）变化频率很低，而 macOS runner 是最贵最慢的一档。**它不做 pack、不发版** ——
+产物仍然只有一个来源（`core` 的 ubuntu + node 24），多一个 OS 打包只会多出一份哈希不同的 tgz。
+
+`profile-install` **故意保持三系统**：它验的是「打出来的 tarball 装进真内核后在该平台能不能起来」，
+平台差异在这里是真实失败面。要把它的 macOS 也挪成 tag-only，得把整段 smoke 复制成新 job
+（矩阵条目不支持逐条 `if`），复制成本大于省下的 runner 分钟。
+
+顺手修掉 `ci.yml` 里一句过时注释（原文「12 个矩阵组合各留一份 tgz」，实际从来没到过 12 个）。
+同步了 `COMPATIBILITY.md` 的环境说明、`STRUCTURE.md` 的工作流一行、`PITFALLS.md`
+§CI 矩阵上的跨平台路径规范化假失败 里的矩阵描述。
 
 ## v2.19.0-asulada.5 · 发版正文只取这一版 + 会话按「具体根」分组
 
