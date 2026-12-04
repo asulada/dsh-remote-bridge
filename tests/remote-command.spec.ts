@@ -93,7 +93,7 @@ describe('/remote 命令', () => {
     const [first] = outcome.text.split('\n')
     expect(first).toBe(`http://192.168.1.126:3090#${CODE}`)
     expect(outcome.text).toContain('远程访问已开启')
-    expect(outcome.text).toContain('GitHub https://github.com/westanke/dsh-Chat/releases')
+    expect(outcome.text).toContain('GitHub https://github.com/asulada/dsh-Chat/releases')
   })
 
   it('接受 lan / wan，大小写与空白都归一', async () => {

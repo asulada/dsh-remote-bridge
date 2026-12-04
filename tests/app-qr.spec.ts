@@ -186,7 +186,7 @@ describe('App 下载二维码', () => {
       expect(code.url).not.toMatch(/v\d+\.\d+\.\d+/)
     }
     expect(APP_QR_CODES.map(code => code.url)).toEqual([
-      'https://github.com/westanke/dsh-Chat/releases',
+      'https://github.com/asulada/dsh-Chat/releases',
       'https://gitee.com/westanke/dsh-Chat/releases',
     ])
   })

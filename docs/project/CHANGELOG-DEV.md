@@ -1,6 +1,28 @@
 > **历史说明：`dsh-companion` 已停止更新（2026-11-28）。** 本文件里提到它、以它为验证对象或
 > 兼容对象的条目都是历史记录，不再要求与它同步；当前唯一在更新的客户端是 `dsh-Chat`。
 
+## 未发布 · 公开地址改为本 fork 的仓库与客户端仓（2026-12-04）
+
+本仓是 `asulada/dsh-remote-bridge`（上游 `westanke/dsh-remote-bridge`），客户端是
+`asulada/dsh-Chat`（上游 `westanke/dsh-Chat`），但对外文档与产品字符串一直写着上游地址 ——
+照 README 去 GitHub 会落到上游仓，扫 App 二维码装到的是上游的包。
+
+- **README 双站**：仓库链接、作者行（上游维护 westanke / 本 fork 维护 asulada）、dsh-Chat 段与
+  客户端下载页换成本 fork 的 GitHub 地址；Gitee 那几处标「上游镜像」（本 fork 在 Gitee/AtomGit
+  没有仓）；安装示例的 tarball 换成 fork 上真实存在的资产（`v2.20.0-asulada.2`，原示例的
+  `v2.14.0` 在本 fork 上不存在），并写明 **npm 包与 Gitee 镜像由上游发布、本 fork 的构建只在
+  GitHub Release 上**；dsh-Chat 的 Android 版本号改为 `1.0.46-asulada.3`。
+- **`/remote` 回执与 App 下载二维码**：`CLIENT_DOWNLOADS`、`scripts/generate-app-qr.mjs` 的 GitHub
+  目标改为 `asulada/dsh-Chat/releases`，二维码重生成（脚本自带 jsQR 解码回读校验），
+  `src/client/app-qr.ts` 的 data URL 与两张 PNG/SVG 同批更新。
+- **元数据与文档**：`package.json` 的 `repository`/`homepage`/`bugs`、`RELEASE.md` 的
+  `repository.url` 校验口径、`COMPATIBILITY.md` 的下载页、`AGENTS.md` §1 的上游与客户端描述、
+  两处 workflow 注释里的旧仓名（`host-remote-bridge` → `dsh-remote-bridge`）。
+
+未动：Gitee/AtomGit 远端与 npm 发布者（仍属上游）、`dsh-companion`（本 fork 不存在）、
+历史 CHANGELOG/STATUS 条目、`scripts/` 的发布拓扑。回归：`tests/app-qr.spec.ts`、
+`tests/remote-command.spec.ts`。
+
 ## 未发布 · 设置页那节不再重复、设备行不再显示旧值（2026-12-04）
 
 真机报的两件事，一个根因在注册时机，一个在草稿态。

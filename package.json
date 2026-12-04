@@ -110,11 +110,11 @@
   ],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/westanke/dsh-remote-bridge.git"
+    "url": "git+https://github.com/asulada/dsh-remote-bridge.git"
   },
-  "homepage": "https://github.com/westanke/dsh-remote-bridge#readme",
+  "homepage": "https://github.com/asulada/dsh-remote-bridge#readme",
   "bugs": {
-    "url": "https://github.com/westanke/dsh-remote-bridge/issues"
+    "url": "https://github.com/asulada/dsh-remote-bridge/issues"
   },
   "publishConfig": {
     "access": "public"

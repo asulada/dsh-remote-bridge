@@ -23,7 +23,7 @@
   <img alt="License" src="https://img.shields.io/badge/license-AGPL--3.0-2da44e">
 </p>
 
-`dsh-remote-bridge` is the remote-access bridge plugin for DeepSeek Harness (DSH). It translates DSH's private remote protocol into **two device protocol surfaces**: the bidirectional `/ws/mobile` frames (every new capability lands only here, since v2.8) and the versioned REST `/api/v1` (legacy: frozen, shrink-only, being retired) so dsh-Chat ([GitHub](https://github.com/westanke/dsh-Chat) · [Gitee](https://gitee.com/westanke/dsh-Chat)), among other trusted clients, can keep using the same chat, workspace, and file capabilities while away from the machine. On the desktop it provides a **Phone settings** section inside your DSH settings, rendering collapsible cards inline: four in the main list (Remote / Public tunnel / Devices / App download) plus a collapsed-by-default **Advanced settings** group holding Roots, Image reading and Plugins — every card folds on its own and several may stay open at once.
+`dsh-remote-bridge` is the remote-access bridge plugin for DeepSeek Harness (DSH). It translates DSH's private remote protocol into **two device protocol surfaces**: the bidirectional `/ws/mobile` frames (every new capability lands only here, since v2.8) and the versioned REST `/api/v1` (legacy: frozen, shrink-only, being retired) so dsh-Chat ([GitHub](https://github.com/asulada/dsh-Chat) · [Gitee](https://gitee.com/westanke/dsh-Chat)), among other trusted clients, can keep using the same chat, workspace, and file capabilities while away from the machine. On the desktop it provides a **Phone settings** section inside your DSH settings, rendering collapsible cards inline: four in the main list (Remote / Public tunnel / Devices / App download) plus a collapsed-by-default **Advanced settings** group holding Roots, Image reading and Plugins — every card folds on its own and several may stay open at once.
 
 **Who it is for**: people who use DSH as their main tool but do not want to be tied to the desk. Remote access is **off by default** — until you enable it, the plugin listens on loopback only, so installing it never exposes the machine to the LAN by itself.
 
@@ -82,20 +82,21 @@ So seeing `dsh-workspace` in a REST address or the state directory is **expected
 - Node.js `^22.19.0` or `>=24.0.0`
 - Port `3090`, or another available port
 
-Run as the same operating-system user that runs DSH WebUI. **The npm package name is recommended** — all three routes install the same build:
+Run as the same operating-system user that runs DSH WebUI. The three install sources are **not quite the same thing**: the npm package and the Gitee mirror are published by the **upstream repository**, while **this fork's build is only on the GitHub release in 2**:
 
 ```sh
-# 1. npm package name (recommended: a prebuilt tarball, so pnpm never asks to approve a build)
+# 1. npm package name (published by the upstream repo: you get the upstream version, without this
+#    fork's changes; use 2 for this fork's build)
 dsh plugin --profile web add dsh-remote-bridge
 
 # ...or point at the mainland-China mirror
 dsh plugin --profile web add dsh-remote-bridge --registry https://registry.npmmirror.com
 
-# 2. tarball from the GitHub release
-dsh plugin --profile web add https://github.com/westanke/dsh-remote-bridge/releases/download/v2.14.0/dsh-remote-bridge-v2.14.0.tgz
+# 2. tarball from this fork's GitHub release
+dsh plugin --profile web add https://github.com/asulada/dsh-remote-bridge/releases/download/v2.20.0-asulada.2/dsh-remote-bridge-2.20.0-asulada.2.tgz
 
-# 3. tarball from the Gitee release (faster from mainland China)
-dsh plugin --profile web add https://gitee.com/westanke/dsh-remote-bridge/releases/download/v2.14.0/dsh-remote-bridge-v2.14.0.tgz
+# 3. tarball from the upstream repository's Gitee mirror (faster from mainland China)
+dsh plugin --profile web add https://gitee.com/westanke/dsh-remote-bridge/releases/download/v2.21.0/dsh-remote-bridge-2.21.0.tgz
 
 npx @deepseek-ai/dsh web
 ```
@@ -109,10 +110,10 @@ npx @deepseek-ai/dsh web
 
 Restart DSH after installation, then open settings — The section is titled **📱 Phone settings**. It is settings-only and does **not** contain the file tree. The in-conversation **Files** tab was removed in 2.0.4. **The desktop no longer offers a UI for browsing or editing files**: the standalone page `/dsh-workspace` was deleted in 2.2.0 — use the phone app, or ask the agent to use its tools in a conversation.
 
-To install a downloaded release archive:
+To install a downloaded release archive (the file name is listed among that release's assets):
 
 ```sh
-dsh plugin --profile web add ./dsh-remote-bridge-v2.14.0.tgz
+dsh plugin --profile web add ./dsh-remote-bridge-2.20.0-asulada.2.tgz
 ```
 
 ## First connection
@@ -170,7 +171,7 @@ When the active model cannot see images (a text-only model), this plugin saves t
 Two client repositories are listed side by side; both talk to the same bridge:
 
 - **[dsh-companion](https://github.com/westanke/dsh-companion) ([Gitee](https://gitee.com/westanke/dsh-companion))** — the Android client, a fork of the upstream [dsh-android-app](https://github.com/Hakunm/dsh-android-app). **No longer maintained or updated**; kept for historical reference only.
-- **[dsh-Chat](https://github.com/westanke/dsh-Chat) ([Gitee](https://gitee.com/westanke/dsh-Chat))** — Flutter (`app/`, Android 1.0.36 released, with the iOS channel and the HarmonyOS Flutter-OH host) plus the frozen legacy HarmonyOS ArkTS build (`harmony/`). It targets bridge ≥ 2.10.0 (protocol v3, `dsh-mobile-v1` subprotocol).
+- **[dsh-Chat](https://github.com/asulada/dsh-Chat) ([Gitee](https://gitee.com/westanke/dsh-Chat))** — Flutter (`app/`, Android 1.0.46-asulada.3 released, with the iOS channel and the HarmonyOS Flutter-OH host) plus the frozen legacy HarmonyOS ArkTS build (`harmony/`). It targets bridge ≥ 2.10.0 (protocol v3, `dsh-mobile-v1` subprotocol).
 
 **There is also an "Access" panel inside dsh-Go (v2.15.0 onwards)**. dsh-Go has a native plugin
 protocol: a plugin declares entries in its `package.json` under `dshGo` and registers view functions
@@ -196,7 +197,7 @@ host, so publishing a new version never requires regenerating them:
 
 Download pages (same targets as the codes):
 
-- dsh-Chat: <https://github.com/westanke/dsh-Chat/releases> · <https://gitee.com/westanke/dsh-Chat/releases>
+- dsh-Chat: <https://github.com/asulada/dsh-Chat/releases> · <https://gitee.com/westanke/dsh-Chat/releases>
 - dsh-companion: <https://github.com/westanke/dsh-companion/releases> · <https://gitee.com/westanke/dsh-companion/releases> (**no longer maintained; archive only** — no QR code, open the link directly)
 
 > The codes encode the Releases **list page**, not a specific APK filename — so a new release
@@ -676,9 +677,9 @@ inside the zero-change set, and 4 slots retained with 0 removed.
   runs, the four-layer admin criteria) is unchanged; see `docs/project/SECURITY.md` §「管理面的信任边界」.
 - **v2.5.1 was the security release**: it closed the remote privilege escalation and the `.heif`
   handoff-image 415 bug described in the changelog.
-- Author: upstream [Hakunm](https://github.com/Hakunm); this fork maintained by [westanke](https://github.com/westanke)
-- Repository: [GitHub](https://github.com/westanke/dsh-remote-bridge) · [Gitee](https://gitee.com/westanke/dsh-remote-bridge)
+- Author: upstream [Hakunm](https://github.com/Hakunm); upstream maintained by [westanke](https://github.com/westanke); this fork maintained by [asulada](https://github.com/asulada)
+- Repository: [GitHub](https://github.com/asulada/dsh-remote-bridge) · [Gitee (upstream mirror)](https://gitee.com/westanke/dsh-remote-bridge)
 - npm: [`dsh-remote-bridge`](https://www.npmjs.com/package/dsh-remote-bridge) ([mainland-China mirror](https://registry.npmmirror.com/dsh-remote-bridge))
 - License: [GNU Affero General Public License v3.0](./LICENSE)
 - Android client: dsh-companion ([GitHub](https://github.com/westanke/dsh-companion) · [Gitee](https://gitee.com/westanke/dsh-companion)), a fork of the upstream [dsh-android-app](https://github.com/Hakunm/dsh-android-app); **no longer maintained or updated**, kept for historical reference only
-- Primary client repository: dsh-Chat ([GitHub](https://github.com/westanke/dsh-Chat) · [Gitee](https://gitee.com/westanke/dsh-Chat)), containing a Flutter build (Android 1.0.36, iOS channel and HarmonyOS Flutter-OH host included) and the frozen legacy HarmonyOS ArkTS build
+- Primary client repository: dsh-Chat ([GitHub](https://github.com/asulada/dsh-Chat) · [Gitee (upstream mirror)](https://gitee.com/westanke/dsh-Chat)), containing a Flutter build (Android 1.0.46-asulada.3, iOS channel and HarmonyOS Flutter-OH host included) and the frozen legacy HarmonyOS ArkTS build

@@ -13,7 +13,7 @@
 | dsh-Chat | Flutter `app/`：Android 1.0.18+19 已发版（含 iOS 通道）；HarmonyOS ArkTS `harmony/`：2026-11-15 起步，未发版 | 与 bridge 2.12.1 联调**待实测** |
 | dsh-Go | 原生插件协议 `v: 1`；开发基线 App `1.2.0+1`（清单未写 `minApp`，桥接按自身能力裁决） | 清单与中英视图过 App 侧 `node sdk/plugin-kit/bin/check.mjs`；**真机联调待实测** |
 
-dsh-Chat 的协议基线为 bridge ≥ 2.10.0（协议 v3，子协议 `dsh-mobile-v1`），Android 产物名 `dsh-Chat-v<VER>.apk`；下载页见 [GitHub Releases](https://github.com/westanke/dsh-Chat/releases) · [Gitee Releases](https://gitee.com/westanke/dsh-Chat/releases)。收录本身不新增协议能力，也不代表上表之外已完成实测。
+dsh-Chat 的协议基线为 bridge ≥ 2.10.0（协议 v3，子协议 `dsh-mobile-v1`），Android 产物名 `dsh-Chat-v<VER>.apk`；下载页见 [GitHub Releases](https://github.com/asulada/dsh-Chat/releases) · [Gitee Releases（上游镜像）](https://gitee.com/westanke/dsh-Chat/releases)。收录本身不新增协议能力，也不代表上表之外已完成实测。
 
 ### dsh-Go 原生界面（v2.15.0 起）
 

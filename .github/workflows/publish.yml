@@ -20,8 +20,8 @@ name: Publish
 # （用的是 secret MIRROR_PAT，PAT 推送会触发工作流，GITHUB_TOKEN 推送不会），
 # 因此 GitHub 侧自动发布有 **0–3 小时延迟**。
 
-# ⚠️ 本仓（fork: asulada/host-remote-bridge）**不是** npm 包 `host-remote-bridge` 的
-# 发布者：可信发布者记录配在上游仓 `westanke/host-remote-bridge` 上，OIDC 换不到令牌。
+# ⚠️ 本仓（fork: asulada/dsh-remote-bridge）**不是** npm 包 `dsh-remote-bridge` 的
+# 发布者：可信发布者记录配在上游仓 `westanke/dsh-remote-bridge` 上，OIDC 换不到令牌。
 # 因此这里**取消 tag 触发**（原来 push v* 就发 npm），只保留手工 `workflow_dispatch`：
 # 打 tag 只表示「这个提交可以发布」，不再顺带把 job 刷红。
 #

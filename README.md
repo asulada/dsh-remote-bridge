@@ -23,7 +23,7 @@
   <img alt="License" src="https://img.shields.io/badge/license-AGPL--3.0-2da44e">
 </p>
 
-`dsh-remote-bridge` 是 DeepSeek Harness（DSH）的远程访问桥接插件：它把 DSH 内核的私有 remote 协议翻译成**两个设备协议面**——`/ws/mobile` 的双向帧（新能力只在这里落，v2.8 起）与版本化 REST `/api/v1`（老协议：已冻结、只减不增、逐步下线），让 dsh-Chat（[GitHub](https://github.com/westanke/dsh-Chat) · [Gitee](https://gitee.com/westanke/dsh-Chat)）等受信任客户端在离开电脑后仍能使用同一套聊天、工作区与文件能力；桌面端在你的 DSH 设置里提供一个「手机设置」，内联折叠卡片：主列表四张（远程访问 / 外网隧道 / 设备 / App 下载），另有默认收起的「高级设置」组收纳根目录、识图与插件三项，每张卡片各自折叠、可多张同时展开。
+`dsh-remote-bridge` 是 DeepSeek Harness（DSH）的远程访问桥接插件：它把 DSH 内核的私有 remote 协议翻译成**两个设备协议面**——`/ws/mobile` 的双向帧（新能力只在这里落，v2.8 起）与版本化 REST `/api/v1`（老协议：已冻结、只减不增、逐步下线），让 dsh-Chat（[GitHub](https://github.com/asulada/dsh-Chat) · [Gitee](https://gitee.com/westanke/dsh-Chat)）等受信任客户端在离开电脑后仍能使用同一套聊天、工作区与文件能力；桌面端在你的 DSH 设置里提供一个「手机设置」，内联折叠卡片：主列表四张（远程访问 / 外网隧道 / 设备 / App 下载），另有默认收起的「高级设置」组收纳根目录、识图与插件三项，每张卡片各自折叠、可多张同时展开。
 
 **它适合谁**：把 DSH 当主力工具、但不想被「必须坐在电脑前」绑住的人。远程访问**默认关闭**，未启用时只监听回环地址——装完不会自动把机器暴露到局域网。
 
@@ -76,20 +76,20 @@
 - Node.js `^22.19.0` 或 `>=24.0.0`
 - 默认端口 `3090` 可用，或准备一个其他端口
 
-使用运行 DSH WebUI 的同一系统用户执行。**推荐用 npm 包名**（三种方式装的是同一份产物）：
+使用运行 DSH WebUI 的同一系统用户执行。三条安装源装的不完全是一份东西：npm 包与 Gitee 镜像由**上游仓**发布，**本 fork 的构建只在 ② 的 GitHub Release 上**。
 
 ```sh
-# ① npm 包名（推荐：装的是预构建产物，不需要 pnpm 的构建授权）
+# ① npm 包名（上游仓发布：装到的是上游版本，不含本 fork 的改动；要本 fork 的构建用 ②）
 dsh plugin --profile web add dsh-remote-bridge
 
 # 国内镜像更快时，指定 registry
 dsh plugin --profile web add dsh-remote-bridge --registry https://registry.npmmirror.com
 
-# ② GitHub Release 的 tarball
-dsh plugin --profile web add https://github.com/westanke/dsh-remote-bridge/releases/download/v2.14.0/dsh-remote-bridge-v2.14.0.tgz
+# ② 本 fork 的 GitHub Release tarball
+dsh plugin --profile web add https://github.com/asulada/dsh-remote-bridge/releases/download/v2.20.0-asulada.2/dsh-remote-bridge-2.20.0-asulada.2.tgz
 
-# ③ Gitee Release 的 tarball（国内访问更快）
-dsh plugin --profile web add https://gitee.com/westanke/dsh-remote-bridge/releases/download/v2.14.0/dsh-remote-bridge-v2.14.0.tgz
+# ③ 上游仓的 Gitee 镜像 tarball（国内访问更快）
+dsh plugin --profile web add https://gitee.com/westanke/dsh-remote-bridge/releases/download/v2.21.0/dsh-remote-bridge-2.21.0.tgz
 
 npx @deepseek-ai/dsh web
 ```
@@ -102,10 +102,10 @@ npx @deepseek-ai/dsh web
 
 重启 DSH 后，打开设置就能看到「手机设置」。它是**纯设置**，不含文件树；会话视图中工具轨迹旁的「文件」标签页已在 2.0.4 移除。**桌面端不再有浏览或编辑文件的界面**：独立页 `/dsh-workspace` 已在 2.2.0 删除，文件操作请走手机 App，或在会话里让 agent 用工具完成。
 
-从 GitHub Release 下载离线安装包时，可直接安装 tarball：
+从 GitHub Release 下载离线安装包时，可直接安装 tarball（文件名见该 Release 的资产列表）：
 
 ```sh
-dsh plugin --profile web add ./dsh-remote-bridge-v2.14.0.tgz
+dsh plugin --profile web add ./dsh-remote-bridge-2.20.0-asulada.2.tgz
 ```
 
 ## 第一次使用
@@ -162,7 +162,7 @@ dsh plugin --profile web add ./dsh-remote-bridge-v2.14.0.tgz
 桥同时配套两个客户端仓，二者连的是同一套接口：
 
 - **[dsh-companion](https://github.com/westanke/dsh-companion)（[Gitee](https://gitee.com/westanke/dsh-companion)）** —— Android 客户端，上游 [dsh-android-app](https://github.com/Hakunm/dsh-android-app) 的 fork。**已停止维护更新**，仅作历史参考。
-- **[dsh-Chat](https://github.com/westanke/dsh-Chat)（[Gitee](https://gitee.com/westanke/dsh-Chat)）** —— Flutter 版（`app/`，Android 已发版 1.0.36，含 iOS 通道与 HarmonyOS Flutter-OH 宿主）与已冻结的旧 HarmonyOS ArkTS 版（`harmony/`）。协议基线要求桥 ≥ 2.10.0（协议 v3，子协议 `dsh-mobile-v1`）。
+- **[dsh-Chat](https://github.com/asulada/dsh-Chat)（[Gitee](https://gitee.com/westanke/dsh-Chat)）** —— Flutter 版（`app/`，Android 已发版 1.0.46-asulada.3，含 iOS 通道与 HarmonyOS Flutter-OH 宿主）与已冻结的旧 HarmonyOS ArkTS 版（`harmony/`）。协议基线要求桥 ≥ 2.10.0（协议 v3，子协议 `dsh-mobile-v1`）。
 
 **另外：dsh-Go 里也有一块「接入」面板（v2.15.0 起）**。dsh-Go 有一套原生插件协议 —— 插件
 在 `package.json` 的 `dshGo` 里声明条目、在宿主进程内注册视图函数，App 直接画。我们用它放一个
@@ -184,7 +184,7 @@ dsh plugin --profile web add ./dsh-remote-bridge-v2.14.0.tgz
 
 下载页（与二维码同址）：
 
-- dsh-Chat：<https://github.com/westanke/dsh-Chat/releases> · <https://gitee.com/westanke/dsh-Chat/releases>
+- dsh-Chat：<https://github.com/asulada/dsh-Chat/releases> · <https://gitee.com/westanke/dsh-Chat/releases>
 - dsh-companion：<https://github.com/westanke/dsh-companion/releases> · <https://gitee.com/westanke/dsh-companion/releases>（**已停止维护，仅存档**；不提供二维码，直接开链接）
 
 > 二维码里写的是 Releases **列表页**，不是某个具体的 APK 文件名 —— 扫码永远落到最新版本。
@@ -284,7 +284,7 @@ https://<random>.trycloudflare.com,http://<LAN-IP>:3090,http://<virtual-IP>:3090
 ```
 http://192.168.1.126:3090,http://100.64.250.1:3090#48291-30675
 （本范围：全部地址；远程访问已开启，监听 :::3090；10 分钟内有效、只能用一次；一行粘进 App 的导入框即可）
-客户端下载：dsh-Chat GitHub https://github.com/westanke/dsh-Chat/releases · Gitee https://gitee.com/westanke/dsh-Chat/releases
+客户端下载：dsh-Chat GitHub https://github.com/asulada/dsh-Chat/releases · Gitee https://gitee.com/westanke/dsh-Chat/releases
 ```
 
 `tun` 不在这个命令里 —— 要公网隧道请用 `/tunnel`。`/remote` **不启动 cloudflared**：
@@ -693,9 +693,9 @@ DSH **0.2.1-rc.3** 隔离实例上**实跑验过**，不是静态推断：插件
 - **v2.5.1 是安全修复版**：堵住「开隧道/反代后管理面免凭据对公网开放」的远程提权（`/manage/**`
   与回环 admin 头此前只按「TCP 来源是否回环」判定，而隧道转发进来的请求来源恒为 `127.0.0.1`），
   并修复 `.heif` 交接图必被只读路由 415 的问题。
-- 作者：上游 [Hakunm](https://github.com/Hakunm)，本 fork 维护 [westanke](https://github.com/westanke)
-- 仓库：[GitHub](https://github.com/westanke/dsh-remote-bridge) · [Gitee](https://gitee.com/westanke/dsh-remote-bridge)
+- 作者：上游 [Hakunm](https://github.com/Hakunm)，上游维护 [westanke](https://github.com/westanke)，本 fork 维护 [asulada](https://github.com/asulada)
+- 仓库：[GitHub](https://github.com/asulada/dsh-remote-bridge) · [Gitee（上游镜像）](https://gitee.com/westanke/dsh-remote-bridge)
 - npm：[`dsh-remote-bridge`](https://www.npmjs.com/package/dsh-remote-bridge)（[国内镜像](https://registry.npmmirror.com/dsh-remote-bridge)）
 - 许可证：[GNU Affero General Public License v3.0](./LICENSE)
 - Android 客户端：dsh-companion（[GitHub](https://github.com/westanke/dsh-companion) · [Gitee](https://gitee.com/westanke/dsh-companion)），上游 [dsh-android-app](https://github.com/Hakunm/dsh-android-app) 的 fork；**已停止维护更新**，仅作历史参考
-- 主要客户端仓：dsh-Chat（[GitHub](https://github.com/westanke/dsh-Chat) · [Gitee](https://gitee.com/westanke/dsh-Chat)），内含 Flutter 版（Android 1.0.36，含 iOS 通道与 HarmonyOS Flutter-OH 宿主）与已冻结的旧 HarmonyOS ArkTS 版
+- 主要客户端仓：dsh-Chat（[GitHub](https://github.com/asulada/dsh-Chat) · [Gitee（上游镜像）](https://gitee.com/westanke/dsh-Chat)），内含 Flutter 版（Android 1.0.46-asulada.3，含 iOS 通道与 HarmonyOS Flutter-OH 宿主）与已冻结的旧 HarmonyOS ArkTS 版

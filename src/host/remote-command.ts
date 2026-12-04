@@ -62,7 +62,7 @@ const REMOTE_COMMAND_USAGE =
  * `tests/remote-command.spec.ts` 会核对，防止两处各写一份后漂移）。
  */
 export const CLIENT_DOWNLOADS = [
-  { client: 'dsh-Chat', label: 'GitHub', url: 'https://github.com/westanke/dsh-Chat/releases' },
+  { client: 'dsh-Chat', label: 'GitHub', url: 'https://github.com/asulada/dsh-Chat/releases' },
   { client: 'dsh-Chat', label: 'Gitee', url: 'https://gitee.com/westanke/dsh-Chat/releases' },
 ] as const
 

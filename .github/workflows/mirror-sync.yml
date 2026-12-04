@@ -12,7 +12,7 @@ name: 从 Gitee 同步镜像
 # 完成后，Gitee 版（调用 scripts/ci/mirror-push.sh 的版本）即成为权威，本内嵌段
 # 只是它的等价副本。GITHUB_TOKEN 发起的 push 不会递归触发 workflow（GitHub 官方行为）。
 # ⚠️ 本文件里的 Gitee / AtomGit 地址是**上游仓**（westanke/…）的，不是本仓的远端。
-# 本仓（fork）只有 `origin = github.com/asulada/host-remote-bridge`，既没连 Gitee，
+# 本仓（fork）只有 `origin = github.com/asulada/dsh-remote-bridge`，既没连 Gitee，
 # 也没配 `secrets.MIRROR_PAT`。
 #
 # 定时的 `--mirror` 同步在 fork 上是**破坏性**的：`git push --mirror` 的语义是「让目标

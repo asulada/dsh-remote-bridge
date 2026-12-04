@@ -42,7 +42,7 @@ const keyToFile = (key, extension) => `app-qr-${key}.${extension}`
  *   PNG 在两站都稳。
  */
 const TARGETS = [
-  { client: 'dsh-Chat', key: 'chat-github', label: 'GitHub', url: 'https://github.com/westanke/dsh-Chat/releases' },
+  { client: 'dsh-Chat', key: 'chat-github', label: 'GitHub', url: 'https://github.com/asulada/dsh-Chat/releases' },
   { client: 'dsh-Chat', key: 'chat-gitee', label: 'Gitee', url: 'https://gitee.com/westanke/dsh-Chat/releases' },
 ]
 

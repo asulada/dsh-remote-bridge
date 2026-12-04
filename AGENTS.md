@@ -38,12 +38,13 @@
   （**新能力的唯一落点**，WS 优先）与版本化 REST `/api/v1`（**老协议，逐步下线**，只服务已发布客户端）；
   同时在 DSH WebUI 设置里提供「📱 手机设置」面板（**只做设置**：主列表 5 张卡 +
   默认收起的「高级设置」组 3 张，见 `docs/project/STRUCTURE.md` 的 `client/cards/` 一节）。
-- **上游**：`Hakunm/dsh-workspace` v1.0.0（AGPL-3.0），本仓库是它的延续与改名
-  （`dsh-workspace` → `dsh-remote-bridge`）。
+- **上游**：近端上游是 `westanke/dsh-remote-bridge`（本仓 `asulada/dsh-remote-bridge` 是它的
+  fork，核到哪个上游版本看 `docs/project/UPSTREAM.md` 的 `upstream-verified:` 行）；源头是
+  `Hakunm/dsh-workspace` v1.0.0（AGPL-3.0），改名 `dsh-workspace` → `dsh-remote-bridge` 由此而来。
 - **与谁配**：当前唯一在更新的客户端是 `dsh-Chat`。历史 Android 客户端 `dsh-companion`
   （**已停止更新**）曾要求 bridge ≥ 2.3.7；客户端会解析 `connection.ready` 的能力位做**运行时**探测
   （见 `src/host/capabilities.ts`），因此「最低版本」是**安装门槛**，不是功能判据。
-- **并列收录**：`dsh-Chat`（双客户端仓：Flutter `app/` + HarmonyOS ArkTS `harmony/`；协议基线
+- **并列收录**：`dsh-Chat`（`asulada/dsh-Chat`，上游 `westanke/dsh-Chat`；双客户端仓：Flutter `app/` + HarmonyOS ArkTS `harmony/`；协议基线
   bridge ≥ 2.10.0、子协议 `dsh-mobile-v1`）。它与历史客户端 `dsh-companion`（已停止更新）连同一个桥，下载入口在「App 下载」卡。
 - **不做什么**：不跑内核、不做移动端 UI 适配。
   WebUI 的移动端适配是 `dsh-web-mobile` 那条线，**与本项目的「手机设置」面板不是一回事**——

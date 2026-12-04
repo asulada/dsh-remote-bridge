@@ -30,10 +30,10 @@ gitee    -> Gitee    gitee.com/westanke/dsh-remote-bridge.git        （主站�
 atomgit  -> AtomGit  atomgit.com/westanke163/dsh-remote-bridge.git      （备站）
 origin   -> GitHub   github.com/westanke/dsh-remote-bridge.git       （从站，自动同步）
 ```
-> **这条拓扑属于上游仓 `westanke/host-remote-bridge`，不是每个克隆都成立。**
-> 本仓（`asulada/host-remote-bridge`）只有 `origin`：既没连 Gitee/AtomGit，也没有
+> **这条拓扑属于上游仓 `westanke/dsh-remote-bridge`，不是每个克隆都成立。**
+> 本仓（`asulada/dsh-remote-bridge`）只有 `origin`：既没连 Gitee/AtomGit，也没有
 > `secrets.MIRROR_PAT`，`release.sh` / `push-all.sh` / `setup-remotes.sh` 在这里跑不通，
-> npm 包 `host-remote-bridge` 的发布者也是上游。因此本仓对三处 workflow 做了收紧
+> npm 包 `dsh-remote-bridge` 的发布者也是上游。因此本仓对三处 workflow 做了收紧
 > （2026-11-27）：`mirror-sync.yml` 取消定时（`push --mirror` 会让目标与源完全一致，
 > 定时跑等于随时删掉本仓自己的分支）、`publish.yml` 取消 tag 触发只留手工、
 > `ci.yml` 在 ubuntu + node 24 那一格上传 tgz artifact（保留 14 天）。
@@ -322,7 +322,7 @@ Add security key（**抄下恢复码**，用恢复码登录会触发 72 小时�
 **三个必查项**（错了都是发布失败，不是配置报错）：
 
 1. `package.json` 的 `repository.url` 必须与 GitHub 仓库完全一致 —— 本仓是
-   `git+https://github.com/westanke/dsh-remote-bridge.git` ✅。
+   `git+https://github.com/asulada/dsh-remote-bridge.git` ✅。
 2. 工作流必须写 `permissions: id-token: write`，否则 npm 跳过 OIDC 并报 `ENEEDAUTH`。
 3. **只能用 GitHub 托管 runner**（`ubuntu-latest`），自托管 runner 不支持。
 
