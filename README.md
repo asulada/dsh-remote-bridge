@@ -17,7 +17,7 @@
 
 <p align="center">
   <a href="./README.en.md">English</a> ·
-  <img alt="Version" src="https://img.shields.io/badge/version-v2.20.0-asulada.2-087f8c">
+  <img alt="Version" src="https://img.shields.io/badge/version-v2.21.0-asulada.1-087f8c">
   <img alt="DSH plugin" src="https://img.shields.io/badge/DeepSeek_Harness-plugin-1f2328">
   <img alt="Platforms" src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-586069">
   <img alt="License" src="https://img.shields.io/badge/license-AGPL--3.0-2da44e">
@@ -86,7 +86,7 @@ dsh plugin --profile web add dsh-remote-bridge
 dsh plugin --profile web add dsh-remote-bridge --registry https://registry.npmmirror.com
 
 # ② 本 fork 的 GitHub Release tarball
-dsh plugin --profile web add https://github.com/asulada/dsh-remote-bridge/releases/download/v2.20.0-asulada.2/dsh-remote-bridge-2.20.0-asulada.2.tgz
+dsh plugin --profile web add https://github.com/asulada/dsh-remote-bridge/releases/download/v2.21.0-asulada.1/dsh-remote-bridge-2.20.0-asulada.2.tgz
 
 # ③ 上游仓的 Gitee 镜像 tarball（国内访问更快）
 dsh plugin --profile web add https://gitee.com/westanke/dsh-remote-bridge/releases/download/v2.21.0/dsh-remote-bridge-2.21.0.tgz
@@ -533,7 +533,7 @@ v2.5.0 在 DSH **0.2.1-rc.2** 上完成真机验证：14/14 宿主服务全部�
 CI 覆盖 Windows、Ubuntu 和 macOS **各两档内核**（`0.2.2-rc.1` 与 `0.2.2-rc.4`），
 即 `engines.dsh` 声明区间的下界与上界附近各测一次（issue #26 阶段 0.1）。
 
-**当前 HEAD（v2.20.0-asulada.2）的测试集**：125 个测试文件 / **1528 个用例**（`npx vitest list` 统计）。这一版合并了上游 v2.21.0：分信道（`X-DSH-Channel`）让审批卡不再被会话流挤掉、二进制分帧把 base64 的 1.33× 膨胀归零、图片走独立二进制通道（`image-binary-v1`），另有设备工具、插件管理与 `tool-result-images-v1`；本地那批改动（逐设备「授权全部路径」、会话与模型清单短缓存、提问目录窄口帧、`history-questions`）都在（明细见 `docs/project/CHANGELOG-DEV.md`）。默认单帧上限 1 MiB、`maxFrameBytes` 上限仍未动。合并前的 `pnpm check` 是完整门禁。
+**当前 HEAD（v2.21.0-asulada.1）的测试集**：125 个测试文件 / **1528 个用例**（`npx vitest list` 统计）。这一版合并了上游 v2.21.0：分信道（`X-DSH-Channel`）让审批卡不再被会话流挤掉、二进制分帧把 base64 的 1.33× 膨胀归零、图片走独立二进制通道（`image-binary-v1`），另有设备工具、插件管理与 `tool-result-images-v1`；本地那批改动（逐设备「授权全部路径」、会话与模型清单短缓存、提问目录窄口帧、`history-questions`）都在（明细见 `docs/project/CHANGELOG-DEV.md`）。默认单帧上限 1 MiB、`maxFrameBytes` 上限仍未动。合并前的 `pnpm check` 是完整门禁。
 
 **v2.16.0 的验证状态**：95 个测试文件 / **1073 个用例**全绿、`typecheck`/`docs:check`/构建通过。
 这一版把配置码升级成**有序候选列表**（`MOB-016`，issue IKX5K7）：一个 `DSH1:` 同时带隧道、LAN
@@ -645,7 +645,7 @@ DSH **0.2.1-rc.3** 隔离实例上**实跑验过**，不是静态推断：插件
 
 ## 项目信息
 
-- 当前版本：`v2.20.0-asulada.2`
+- 当前版本：`v2.21.0-asulada.1`
 - **v2.9.0 是团队成员（子会话）可读版**：手机端的团队面板此前只能看到成员与子会话的名字，点开读不到
   任何内容 —— 因为 `sessions.list` 会把 `origin === 'subagent'` 的行整批滤掉（桥自己的
   `dsh-0.2-bridge.ts:2327`，注释写明「暴露出来只会得到点开就崩的行」），子会话 id 打 `/messages`
