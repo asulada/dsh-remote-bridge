@@ -124,6 +124,79 @@ const EVIDENCE: Record<string, { openapi?: string[]; asyncapi?: string[] }> = {
   // 阶段 5 的 WS 帧落地前也没有事件字面量可指。与 mobile-tasks-v1 同类，故用空依据。
   'kernel-endpoint-catalog-v1': {},
   'kernel-call-v1': {},
+  // 工作区变更投影（2026-12-03，issue IKZX7G）：纯帧能力，依据就是两个帧名。
+  'workspace-changes-v1': { asyncapi: ['workspace-changes-summary', 'workspace-changes-diff'] },
+  // 工具结果图片（2026-12-03，issue IKZX7G）：图片挂在 tool/result 等事件的
+  // `images` 字段上，没有独立帧名 —— 依据是 AsyncAPI 里那三个事件 schema。
+  'tool-result-images-v1': { asyncapi: ['tool/result', 'tool/ptc-dispatch', 'tool/code-dispatch'] },
+
+  // 设备工具代理（2026-12-03，issue IKZX7G）：帧族齐全（注册/查询/结果回传
+  // + 反向 invoke/cancel/permissions），依据是这七个帧名。
+  'device-tools-v1': {
+    asyncapi: [
+      'device-tools-register',
+      'device-tools-status',
+      'device-tool-result',
+      'device-tool-cancelled',
+      'device-tools-registered',
+      'device-tool-invoke',
+      'device-tools-permissions',
+    ],
+  },
+  // 插件管理补齐（issue IL00L0）：依据是补齐的六个帧名。
+  'plugin-management-v1': {
+    asyncapi: [
+      'plugin-install-cancel',
+      'plugin-bundle-set-enabled',
+      'plugin-entry-set-enabled',
+      'plugin-settings-mutate',
+      'plugin-version-exemptions',
+      'plugin-version-exemption-set',
+    ],
+  },
+  // 更新进度 + 两层结果（issue IL00L0）。
+  'plugin-updates-v1': { asyncapi: ['plugin-update-state', 'plugin-update-result'] },
+  // 宿主级任务模型（issue IL00L0）：依据是三个帧名（语义差异写在那三条的
+  // description 里，但机检认的是帧名本身）。
+  'schedule-management-v2': {
+    asyncapi: ['schedule-list', 'schedule-edit', 'schedule-delete-inactive'],
+  },
+  // 轮次大纲（issue IL00L0）：一帧。
+  'turn-outline-v1': { asyncapi: ['turn-outline-updated'] },
+  // 分信道（2026-12-03）：升级头 X-DSH-Channel + wrong-channel 错误帧。
+  // 错误帧不是独立帧名（走通用 error 帧），所以依据落在 asyncapi 的通道说明上。
+  'split-channels-v1': { asyncapi: ['split-channels'] },
+  // 二进制分帧（2026-12-03）：文件字节走二进制 WS 帧（零膨胀）。
+  'binary-framing-v1': { asyncapi: ['binary-framing-v1'] },
+  // 图片二进制通道（2026-12-03）：五个客户端帧 + 六个服务端帧。
+  'image-binary-v1': {
+    asyncapi: [
+      'image-upload-open',
+      'image-upload-finish',
+      'image-upload-cancel',
+      'image-download-open',
+      'image-download-read',
+      'image-upload-opened',
+      'image-upload-chunk-accepted',
+      'image-upload-completed',
+      'image-upload-cancelled',
+      'image-download-opened',
+      'image-download-chunk',
+    ],
+  },
+  // 语音输入面（issue IL00L0）：八个帧名。
+  'speech-input-v1': {
+    asyncapi: [
+      'speech-catalog',
+      'speech-subscribe',
+      'speech-unsubscribe',
+      'speech-configure',
+      'speech-prepare',
+      'speech-cancel-preparation',
+      'speech-transcribe',
+      'speech-cancel',
+    ],
+  },
 }
 
 describe('bridge capability declaration', () => {

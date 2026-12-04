@@ -8,8 +8,10 @@
  * `this: ChatAdapterInternals` 参数。改行为改这里，装配在 ../chat-adapter.ts。
  */
 import { FILE_UPLOAD_STREAM_UNSUPPORTED } from '../bridge/file-upload-stream.ts'
+import { lookupSyntheticAttachment } from './assistant-images.ts'
 import { ApiError } from '../errors.ts'
 import { randomUUID } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
 import type { Principal } from '../../shared/contracts.ts'
 import type { HandoffLocale } from '../dsh-0.2-bridge.ts'
 import { unwrapDsh } from '../chat-contracts.ts'
@@ -37,6 +39,23 @@ export interface ContentMethods {
     data: AsyncIterable<Uint8Array>,
     name?: string,
 ): Promise<{ receiptId: string; name: string | null; attachment?: { attachmentId: string; name: string; bytes: number } }>
+  /**
+   * 流式图片上传（**可选**）：宿主没有这条能力时整个方法缺席，
+   * 调用方退回「客户端内联 base64」那条路。
+   *
+   * 产出的是**图片形态**的凭证：文件形态的凭证进 prompt 会被内核当成普通
+   * 文件附件，图片语义就丢了。
+   */
+  uploadImageStream?(
+    principal: Principal,
+    sessionId: string,
+    data: AsyncIterable<Uint8Array>,
+    mediaType: string,
+    name?: string,
+): Promise<{
+    receiptId: string
+    image: { attachmentId: string; mediaType: string; bytes: number; width?: number; height?: number; name?: string }
+  }>
   readAttachment(
     principal: Principal,
     sessionId: string,
@@ -143,6 +162,50 @@ export const contentMethods = {
   },
 
   /**
+   * 流式图片上传：字节以**流**交给内核的附件服务，不经过 base64 字符串。
+   *
+   * 为什么图片要单独一条路：base64 那条路把 N 字节放大成 1.33N 的字符串，
+   * 再加内核解码与校验的第二份拷贝；1 MiB 的图就是 1.33 MiB 的字符串，
+   * 桥进程峰值实测放大到 5.67 倍。桥跑在宿主进程里 —— 涨爆的是宿主。
+   *
+   * 宿主不能流式（老内核没有 `uploadImageStream`）时这里抛
+   * `FILE_UPLOAD_STREAM_UNSUPPORTED`，**由持有字节的那一层**（WS 的 spool
+   * 文件）回落成 base64 —— 本层拿到的流是一次性的，读一次就没了。
+   */
+  async uploadImageStream(
+    this: ChatAdapterInternals,
+    principal: Principal,
+    sessionId: string,
+    data: AsyncIterable<Uint8Array>,
+    mediaType: string,
+    name?: string,
+  ): Promise<{
+    receiptId: string
+    image: { attachmentId: string; mediaType: string; bytes: number; width?: number; height?: number; name?: string }
+  }> {
+    await this.requireSession(principal, sessionId)
+    const upload = this.api.sessions.uploadImageStream
+    if (upload === undefined) {
+      throw Object.assign(
+        new Error('this DSH build cannot stream image uploads'),
+        { code: FILE_UPLOAD_STREAM_UNSUPPORTED },
+      )
+    }
+    const response = await upload.call(this.api.sessions, {
+      rpcId: randomUUID(),
+      payload: { sessionId, data, mediaType, ...(name === undefined ? '' : { name }) },
+    })
+    // 「不能流式」这个 code 必须**原样**透出去（理由同 uploadAttachmentStream）。
+    if (!response.result.ok && response.result.error.code === FILE_UPLOAD_STREAM_UNSUPPORTED) {
+      throw Object.assign(
+        new Error(response.result.error.message),
+        { code: FILE_UPLOAD_STREAM_UNSUPPORTED },
+      )
+    }
+    return unwrapDsh(response)
+  },
+
+  /**
    * 取回会话历史里某个图片附件的字节。
    *
    * **为什么会走内核的 `sessionController.attachment()`，而不自己调
@@ -177,6 +240,14 @@ export const contentMethods = {
     //（引用校验由桥的 resolveImageRef 完成：只搜这个会话的历史），这层归属闸
     // 恰好把两者圈进同一个 sessionId —— 权限语义与 0.2.1 相当。
     await this.requireSession(principal, sessionId)
+    // 桥合成附件（助手消息里的图，见 `assistant-images.ts`）：这些 ref 不在内核的
+    // 会话 records 里，`resolveImageRef` 扫不到，交给内核只会 404 —— 字节由桥直接回。
+    // 授权仍由上面那条 requireSession 把关（会话归属 + scope），语义与内核那条一致。
+    const synthetic = lookupSyntheticAttachment(sessionId, attachmentId)
+    if (synthetic !== undefined) {
+      const bytes = new Uint8Array(await readFile(synthetic.path))
+      return { bytes, mediaType: synthetic.mediaType }
+    }
     return unwrapDsh(await this.api.sessions.readAttachment({
       rpcId: randomUUID(),
       payload: { sessionId, attachmentId },

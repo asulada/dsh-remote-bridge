@@ -19,7 +19,7 @@ dsh-remote-bridge/
 │   ├── host/                宿主侧：HTTP 服务、路由、各类 adapter、持久层
 │   ├── client/              DSH WebUI 浏览器半边（React 面板 + 图片交接渲染）
 │   └── shared/              双端共享的契约类型与版本号
-├── tests/                   vitest 单元与合约测试（95 个 spec，见 §3.4）
+├── tests/                   vitest 单元与合约测试（101 个 spec，见 §3.4）
 ├── e2e/                     playwright 样式契约（4 用例，无需服务器）
 ├── scripts/                 发版 / 推送 / 文档门禁 / 探针脚本（不是运行时代码）
 ├── kotlin-sdk/              给 Android 客户端的 Kotlin SDK（随包分发）
@@ -174,19 +174,20 @@ host services 之上重建 0.1.x 的 `apiProxy` 面容，让 `chat-adapter` / `s
 | `contracts.ts` | 共享契约类型：`DeviceScope` / `RootView` / `DeviceView` / `FileEntryView` / `WorkspaceEvent` / `Principal` |
 | `version.ts` | `PLUGIN_VERSION`（随版本号同步的唯一出处） |
 
-### 3.4 `tests/` —— 单元与合约测试（96 个 spec）
+### 3.4 `tests/` —— 单元与合约测试（125 个 spec）
 
 按主题分组，**新增测试按这张表找位置**：
 
 | 主题 | spec |
 | --- | --- |
 | 路由与 HTTP 合约 | `http-api`、`approval-api`、`attachment-api`、`command-api`、`job-api`、`plugin-inventory-api`、`security` |
-| 鉴权与设备 | `database-auth`、`device-revocation`、`pairing-continuity`、`scope-picker`、`websocket-security` |
+| 鉴权与设备 | `database-auth`、`device-revocation`、`pairing-continuity`、`scope-picker`、`websocket-security`、`remote-command`（面板「发码」命令：经 `candidateUrlsFor` 算地址、审计 `via`；网卡用假数据，见 `PITFALLS.md` §测试依赖真实网卡地址） |
 | 内核适配 | `dsh-0.2-bridge`、`chat-adapter`、`settings-adapter`、`history-projections`、`capabilities`、`patch-discipline` |
 | 文件与路径 | `file-service`、`path-policy`、`root-resolver`、`builtin-root`、`builtin-root-real`、`builtin-coexist`、`all-paths`（「授权全部路径」**逐设备授权位**：默认关=旧行为、只对授予的那台生效、合成根的 `..` 逃逸仍被拒、改动落审计） |
 | 图片交接 | `image-handoff`、`client-handoff` |
 | 事件与预算 | `history-budget`、`interaction-replay`、`session-snapshot`、`deliverables`、`wire-json` |
 | 运维脚本与配置 | `config-text`、`listener-config`、`plugin-inventory`、`cloudflared`、`host-service-probe`、`app-qr`、`i18n`、`styles`、`settings-section`（设置页那一节**只登记一次**：切语言不重注册，`label` 交 thunk —— 重注册会让整节出现两份，见 `PITFALLS.md` §重注册槽位换文案：整节重复） |
+| 帧形状与契约对拍 | `frame-fixtures`（三端对拍 golden fixtures：词表机检 + 活体集比对；路径与行尾两处平台口径见 `PITFALLS.md` §CI 矩阵上的跨平台路径规范化假失败） |
 | 发版与推送链路 | `release-tag-push`（跑真的 `scripts/push-all.sh`，远端用本地 bare 仓库冒充；钉住「tag 推送是发版脚本的义务」这条，issue #25） |
 | 数据迁移演练 | `migration-drill`、`purge-drill` |
 
@@ -315,6 +316,7 @@ host services 之上重建 0.1.x 的 `apiProxy` 面容，让 `chat-adapter` / `s
 | `src/host/chat/sessions.ts` | file | 会话与工作区读写（627 行，**超 600 预算，见 TECH-DEBT**）：`listSessions`/`listWorkspaces`/`createWorkspace`/`renameWorkspace`/`deleteWorkspace`/`createSessionInWorkspace`/`createSession`/`history`/`subagentHistory`/`cancel`/`renameSession`/`forkSession`/`archiveSession`/`pinSession`/`unpinSession`/`sessionWait`/`sessionProjections` + 私有 `reusableBlankId`/`blankSessionInWorkspace`/`blankSessionAtPath`；`listSessions` 可选 `{ cached: true }`，写方法统一调 `invalidateSessions()` |
 | `src/host/chat/media-blocks.ts` | file | 助手正文的媒体引用投影（308 行，纯文本变换、不碰文件系统）：`MEDIA_BLOCK_MAX_PER_MESSAGE`/`MediaBlockView`/`mediaRefsInText`/`mediaTypeForName`/`baseNameOf`/`mediaBlocksOfText`/`mediaBlocksOfMessage`/`projectMediaIntoHistory`；历史与实时两条路共用（见 API.md「助手回复里的媒体」） |
 | `src/host/chat/session-cache.ts` | file | 会话列表与模型清单的**进程内短 TTL 缓存**（142 行）：`SESSIONS_TTL_MS`(3000)/`MODELS_TTL_MS`(10000)/`MAX_PRINCIPALS`(64)/`cachedSessions`/`invalidateSessions`/`cachedModels`/`invalidateModels`；键含 principal（kind:id:roots）与 archived/会话，授权判据三条路径**不许**吃它 |
+| `src/host/chat/assistant-images.ts` | file | 助手消息里的图片（189 行）：把正文里的 `[Image: source: …]` / `![](…)` 换成客户端认识的 `{type:'image', attachment:{attachmentId}}` 块，字节登记在桥侧索引（内核不认识桥合成 ref）；`registerAssistantImage`/`lookupSyntheticAttachment`/`splitImageMarkers`/`expandAssistantImages` |
 | `src/host/cloudflared.ts` | file | Cloudflare 隧道与二进制管理 |
 | `src/host/config-text.ts` | file | DSH1 配置文本编解码 |
 | `src/host/database.ts` | file | node:sqlite 持久层组合根（连接/PRAGMA/迁移装配/跨表族事务，公开方法委托到 db/*.ts） |
@@ -365,8 +367,11 @@ host services 之上重建 0.1.x 的 `apiProxy` 面容，让 `chat-adapter` / `s
 | `src/host/ws-basic.ts` | file | 移动端网关 WS 基础帧处理器（message/workspaces/sessions/history/history-questions/attachment，与 13 个域处理器同构：每连接一个实例，/ws/mobile；workspaces 应答带 pinnedSessionIds） |
 | `src/host/ws-commands.ts` | file | 移动端网关 WS 命令域（commands/command-execute、model/permission 通用二级菜单 command-options/select、permission 会话档位切换，/ws/mobile） |
 | `src/host/ws-connection-policy.ts` | file | 移动端网关 WS 连接策略（连接上限判定 + 心跳调度，持 sockets 引用而非副本，/ws/mobile） |
+| `src/host/mobile-channel.ts` | file | 移动端网关分信道判定：通道解析（legacy/control/conversation）、请求/事件/推送三类分流判据、跨道错误帧载荷（wrong-channel） |
+| `src/host/binary-framing.ts` | file | 移动端网关二进制分帧：64 字节帧头（DSHB 魔数 + 版本 + kind + flags + 序号 + 偏移 + 16 字节 id）、编解码与坏头拒绝、每连接序号发号器、消息增量块（kind=3）的自包含载荷编解码 |
 | `src/host/ws-event-bridge.ts` | file | 移动端网关 WS 事件桥：订阅事件总线，按主体授权 + subscribe 会话白名单过滤后主动推 {kind:'event'}（/ws/mobile） |
 | `src/host/ws-file-transfer.ts` | file | 移动端网关 WS 分块文件传输域（file-download open/read/cancel 随机读+末块 SHA-256；file-upload open/chunk/finish/cancel spool 落盘+校验+内核附件换 receiptId；file-upload-status 结果幂等查询，设备级归属，2 分钟 TTL，/ws/mobile） |
+| `src/host/ws-image-transfer.ts` | file | 移动端网关 WS 分块**图片**传输域（会话面：files.read/files.write + 会话归属；image-upload open/finish/cancel 二进制块 spool 落盘+SHA-256+换图片形态凭证，宿主不支持流式时回 fallback=inline-base64；image-download open/read 二进制块下发；/ws/mobile） |
 | `src/host/ws-files.ts` | file | 移动端网关 WS 文件域（file-list、directory-create、file-write/rename/delete、trash-list/trash-restore，授权根内浏览与写/回收站，与 REST 同一 FileService，/ws/mobile） |
 | `src/host/ws-goals.ts` | file | 移动端网关 WS 任务/目标/统计域（tasks/goal/session-stats/context-usage 读会话投影；goal-* 写代理内核 goals Remote，缺失回 unsupported） |
 | `src/host/ws-handler.ts` | file | 移动端网关 WebSocket 总装（/ws/mobile）：子协议 dsh-pair/dsh-auth、鉴权三入口、hello 帧、消息分发、发送/背压路径；6 个基础帧见 ws-basic.ts，连接上限与心跳见 ws-connection-policy.ts |
@@ -382,6 +387,17 @@ host services 之上重建 0.1.x 的 `apiProxy` 面容，让 `chat-adapter` / `s
 | `src/host/ws-protocol.ts` | file | WS 线路协议常量、帧类型与编解码（/ws/mobile） |
 | `src/host/ws-kernel-call.ts` | file | 通用内核调用面 WS 处理器（issue #26 阶段 5）：KernelCallHandler —— 只认 kernel-call / kernel-call-cancel，仅在协商到 dshrb-v1 时启用（否则回 NOT_IMPLEMENTED），连接建立即推一帧 kernel-endpoints（白名单 ∩ 目录），连接关闭 dispose 掉在飞行调用；权限与参数判定不在这里（在 kernel-allowlist / kernel-call） |
 | `src/host/ws-kernel-frames.ts` | file | 通用内核调用面「既有帧 → 内核端点」处理器（issue #26 阶段 7）：KernelFrameHandler —— 插件族十帧经 kernel-allowlist 的 KERNEL_FRAME_CALLS 走同一个 KernelCallService（scope 判据/在飞行表/幂等与 kernel-call 帧同源），载荷按描述符 wire 键翻译，结果装进 `{ok,value}` / `{ok,error}` 信封按同 kind 回包；未协商 dshrb-v1 回 NOT_IMPLEMENTED |
+| `src/host/device-tool-validation.ts` | file | 设备工具入参/出参校验器（issue IKZX7G）：29 个设备工具的严格键集白名单与值域（health.daily-summary v2 的 13 项指标、calendar 的 31 天上界与 UTC 偏移、marker 的成对经纬度、photos.select 单图 base64 往返），写入类工具清单 WRITES 供断线降级用 |
+| `src/host/device-tools.ts` | file | 设备工具 broker（issue IKZX7G）：租约制注册（register/status/result/cancelled）、invoke 的完整错误链、写入类断线降级 outcome_unknown、权限变更推送；数据源是内核可选服务与设备表 |
+| `src/host/phone-tools.ts` | file | 手机设备工具面（issue IKZX7G）：25 个 phone_* 工具（发现/通用/读取/写入/地图/音乐），入参校验与身份（sessionId/toolCallId/deviceId），结果塑形（地图卡片、音乐卡片），photos.select 的存图两条路径 |
+| `src/host/phone-photo-store.ts` | file | phone-tools 的兜底存图（issue IKZX7G）：内核附件服务缺席时把手机选中的照片落到会话 cwd 的交接子目录，按 PNG/GIF/JPEG/WebP 解析尺寸，返回图片引用 |
+| `src/host/tool-images.ts` | file | 工具结果图片提取（issue IKZX7G，能力位 tool-result-images-v1）：从 tool/result 与子调用派发事件里取出持久附件引用（失败结果不生图），事件交付前注入 images |
+| `src/host/ws-device-tools.ts` | file | 移动端网关 WS 设备工具域（issue IKZX7G）：device-tools-register/status/result/cancelled 四帧转 broker；每条连接 attach 一个句柄，断开即清理 |
+| `src/host/ws-workspace-changes.ts` | file | 移动端网关 WS 工作区变更域（issue IKZX7G，能力位 workspace-changes-v1）：workspace-changes-summary/diff 两帧代理内核可选服务 workspaceChanges，缺服务回 workspace-changes-unavailable；摘要不返回 cwd 与快照 ID |
+| `src/host/chat/message-text.ts` | file | 消息正文的文本与引用部分序列化（issue IL00L0）：排队编辑的 text/textParts 互斥校验、quote 段的 `> ` Markdown 化与反向解析，供 ws-queues.ts 与 phone-tools.ts 共用 |
+| `src/host/phone-request-sources.ts` | file | 消息来源绑定（issue IL00L0）：记录「哪个会话的消息来自哪台设备」，供 phone_* 工具在省略 deviceId 时隐式绑定；刻意不用 globalThis 槽位（宿主可能装多份桥） |
+| `src/host/ws-plugin-settings.ts` | file | 移动端网关 WS 插件设置命名空间写入域（issue IL00L0，能力位 plugin-management-v1）：plugin-settings-mutate 帧复用桥既有的命名空间写入路径（白名单 → ops 校验 → CAS → 审计只记路径），不另写一套判据 |
+| `src/host/tailscale-addresses.ts` | file | Tailscale 地址探测：IPv4 的 100.64/10 与 IPv6 的 `fd7a:115c:a1e0:` 段判据、只认 Tailscale 接口、按监听地址生成 ws:// URL；供 `/manage/status` 的 `tailscale` 字段使用 |
 | `src/host/ws-schedule.ts` | file | 移动端网关 WS 定时任务域（schedule-*，代理内核 schedule Remote，缺失回 unavailable）；阶段 7 起含五个直通帧（schedule-create/edit/view/run/delete-inactive，`{request}` 原样进内核，同 kind 回 `{ok,value\|error}`） |
 | `src/host/ws-sessions.ts` | file | 移动端网关 WS 会话生命周期域（session-create/cancel/archive/rename/pin/unpin、fork、session-wait、workspace-create/update/delete，/ws/mobile） |
 | `src/host/ws-speech.ts` | file | 移动端网关 WS 官方语音域（speech-*，纯代理内核 speech Remote，4MiB/4并发/180s，缺失回 unavailable） |

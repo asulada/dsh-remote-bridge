@@ -140,6 +140,56 @@ export const BRIDGE_CAPABILITIES: readonly string[] = [
   // `tests/capabilities.spec.ts` 因此对它们用空依据（既有先例：mobile-tasks-v1 等）。
   'kernel-endpoint-catalog-v1', // 运行时：ctx.typert.local.list() 非空
   'kernel-call-v1', // 运行时：目录非空 + 端点白名单非空（阶段 5 起才可能为真）
+  // —— 设备工具 / 工作区投影 / 图片通道（issue IKZX7G）——
+  // 工作区变更拉取：帧 workspace-changes-summary/workspace-changes-diff，
+  // 依赖内核可选服务 workspaceChanges，缺席时帧回 workspace-changes-unavailable。
+  'workspace-changes-v1', // WS: workspace-changes-summary / workspace-changes-diff
+  // 工具结果图片：工具事件交付时附带持久附件引用（tool/result、tool/ptc-dispatch、
+  // tool/code-dispatch），字节走既有 attachment 帧。位固定声明（不探测），
+  // 依据是 AsyncAPI 的事件帧 images 字段。
+  'tool-result-images-v1', // 事件帧 images 字段
+  // 设备工具（手机端能力）：设备注册模块工具清单，Agent 经 phone_* 工具下发调用。
+  // 依赖内核 tools registry 可选服务，缺席时剔除（见 CAPABILITY_REQUIREMENTS 的 phoneTools 键）。
+  'device-tools-v1', // WS: device-tools-register / device-tools-status / device-tool-invoke / device-tool-result / device-tool-cancel / device-tools-permissions
+  // —— 插件管理补齐（issue IL00L0）——
+  // 帧名与网关 v0.12.2 同名，客户端按同一套 kind 找回调。
+  'plugin-management-v1', // WS: plugin-install-cancel / plugin-bundle-set-enabled / plugin-entry-set-enabled / plugin-settings-mutate / plugin-version-exemptions / plugin-version-exemption-set
+  // 更新进度推送 + 两层结果（外层 PluginUpdateResult + 内层 ChangeResult）。
+  // 位固定声明：进度帧只在「客户端自己发起了更新」时才有内容，没有更新在跑时
+  // 不发这个位等于让客户端以为「这桥不支持看更新进度」。
+  'plugin-updates-v1', // WS: plugin-update-state（进度）+ plugin-update-result（两层结果）
+  // —— 宿主级任务模型（issue IL00L0）——
+  // 与 chat-schedules-v1（REST 对等面）并存：这条说的是 WS 帧面上的宿主级语义
+  // （分页 + CAS 的 expectedUpdatedAt + delete-inactive 的 confirm）。
+  'schedule-management-v2', // WS: schedule-list（active/limit/offset + shown/total）/ schedule-edit（action/expectedUpdatedAt/patch）/ schedule-delete-inactive（confirm）
+  // —— 语音（issue IL00L0）——
+  // 网关用的是 speech-input-v1（覆盖「语音输入」这一整面：目录、订阅、准备、转写）；
+  // 桥此前的 speech-transcription-v1 说的是 REST 那条转写端点。两条并存：
+  // 前者是 WS 帧面，后者是 REST 对等面。
+  'speech-input-v1', // WS: speech-catalog / speech-subscribe / speech-unsubscribe / speech-configure / speech-prepare / speech-cancel-preparation / speech-transcribe / speech-cancel
+  // —— 分信道与二进制分帧（2026-12-03）——
+  // 分信道：客户端在 upgrade 头声明 X-DSH-Channel: control | conversation，
+  // 缺省 legacy（老客户端行为不变）。跨道请求回 wrong-channel 错误帧。
+  // 位固定声明：客户端带这个头就能用，不需要服务端探测。
+  'split-channels-v1', // WS: X-DSH-Channel 头 + wrong-channel 错误帧
+  // 二进制分帧：文件字节走二进制 WS 帧（零膨胀），base64 文本帧仍并存。
+  // 位固定声明，依据是 AsyncAPI 的 binaryChunk 帧定义。
+  'binary-framing-v1', // WS: 二进制块（DSHB 帧头 64 字节）
+  // 图片二进制通道（2026-12-03）：图片走**会话面**（files.read/files.write +
+  // 会话归属），与文件那条（授权根）判据不同，所以分帧、分授权、分 spool。
+  // 上传：image-upload-open → 二进制块 → image-upload-finish（换图片形态凭证，
+  // 零膨胀；宿主不支持流式图片上传时回 fallback=inline-base64 让客户端内联）。
+  // 下载：image-download-open → image-download-read → 二进制块。
+  'image-binary-v1', // WS: 图片分块上传/下载（DSHB kind=4）
+  // —— 轮次大纲（issue IL00L0）——
+  // 帧 turn-outline-updated：整份大纲数组（turn/seq/prompt/response），
+  // 客户端整体替换。读的是 session/projections 的 `values.turnOutline`。
+  //
+  // 为什么位固定声明而不探测：投影单元 `turnOutline` 由宿主 profile 决定
+  // （官方 Web profile 组合了 @deepseek-ai/dsh-session-turn-outline，自定义 profile
+  // 可能没有）。位说的是「桥这一面支持发这个帧」，不是「这台机器一定有大纲数据」——
+  // 宿主没挂单元时投影里没有这个键，桥就不推；这与内核端点缺席的处理一致。
+  'turn-outline-v1', // WS: turn-outline-updated（依赖投影里的 values.turnOutline 键，缺则不推）
 ]
 
 /**
@@ -197,6 +247,10 @@ export interface CapabilityFlags {
    * 恒为 `false` —— 声明一个没人能服务的能力面，比不声明更糟。
    */
   kernelCall?: boolean
+  /** 内核 tools registry 在不在（设备工具 phone_* 的注册与下发通道，issue IKZX7G）。 */
+  phoneTools?: boolean
+  /** 内核可选服务 workspaceChanges（dsh-workspace-changes）在场时 workspace-changes-v1 才有效。 */
+  workspaceChanges?: boolean
 }
 
 const CAPABILITY_REQUIREMENTS: Readonly<Partial<Record<string, keyof CapabilityFlags>>> = {
@@ -219,6 +273,10 @@ const CAPABILITY_REQUIREMENTS: Readonly<Partial<Record<string, keyof CapabilityF
   'kernel-endpoint-catalog-v1': 'kernelCatalog',
   // 通用调用面：目录 + 白名单都非空才给位（白名单是阶段 5 的唯一执法点）。
   'kernel-call-v1': 'kernelCall',
+  // 工作区变更：内核可选服务 workspaceChanges 缺席时，帧只回 workspace-changes-unavailable。
+  'workspace-changes-v1': 'workspaceChanges',
+  // 设备工具：内核 tools registry 缺席时 phone_* 工具无法注册，位随之剔除。
+  'device-tools-v1': 'phoneTools',
 }
 
 /**

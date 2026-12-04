@@ -260,6 +260,15 @@
   的 `kernelCapabilityFlags` 用例与 `tests/capabilities.spec.ts` 两侧钉住：
   **目录非空才给目录位**；调用面要等端点白名单（阶段 5），在此之前恒不给。
 - 最高频的新增动作：加帧 → 加能力位 → 写依据 → 跑 `capabilities.spec`（**新能力不再加 REST 路由**，见 [AGENTS.md](../../AGENTS.md) §1.1）。
+- **2026-12-03 新增三位（issue IKZX7G）**：
+  - `workspace-changes-v1`：依据 = AsyncAPI 帧 `workspace-changes-summary` / `workspace-changes-diff`；
+    运行时绑内核可选服务 `workspaceChanges`，服务缺席时该位被剔除（`CAPABILITY_REQUIREMENTS`）。
+  - `tool-result-images-v1`：依据 = AsyncAPI 的 `tool/result` 与 `tool/ptc-dispatch` /
+    `tool/code-dispatch` 事件携带 `images`（持久附件引用）；固定声明，不探测。
+  - `device-tools-v1`：依据 = AsyncAPI 帧 `device-tools-register` / `device-tools-status` /
+    `device-tool-result` / `device-tool-cancelled`（客户端向）与 `device-tools-registered` /
+    `device-tools-status` / `device-tool-invoke` / `device-tool-cancel` /
+    `device-tools-permissions`（服务端向）；运行时绑内核可选服务 `tools`（工具注册表），缺席时剔除。
 
 ### 3.5 移动端网关 WebSocket (/ws/mobile)
 
@@ -753,6 +762,14 @@ export const PLUGIN_VERSION: string          // shared/version.ts，与 package.
 | `export class TeamHandler` | `src/host/ws-team.ts` | class |
 | `export class GoalsHandler` | `src/host/ws-goals.ts` | class（投影读 + goals Remote 写；goals-get 读 activation，goal-clear 回墓碑 ref） |
 | `export type GoalChangeNotice` | `src/host/ws-goals.ts` | type（目标变更回调：clear 带墓碑，其余不带） |
+| `export interface MessageTextPart` | `src/host/chat/message-text.ts` | interface（type: 'text' \| 'quote'，text） |
+| `export function serializeMessageText` | `src/host/chat/message-text.ts` | function（text 与 textParts 互斥、1..100 项、quote 段 `> ` Markdown 化 → 规范化文本） |
+| `export function messageTextParts` | `src/host/chat/message-text.ts` | function（规范化文本 → MessageTextPart[] \| undefined，反向解析保留代码围栏） |
+| `export class PhoneRequestSources` | `src/host/phone-request-sources.ts` | class（capture/originOf/has/clear：会话 → 来源设备） |
+| `export class PluginSettingsHandler` | `src/host/ws-plugin-settings.ts` | class（plugin-settings-mutate 帧：白名单 → ops 校验 → CAS → 审计只记路径） |
+| `export function isTailscaleIp` | `src/host/tailscale-addresses.ts` | function（IPv4 的 100.64/10 与 IPv6 的 `fd7a:115c:a1e0:` 段判据） |
+| `export function tailscaleAddresses` | `src/host/tailscale-addresses.ts` | function（只认 Tailscale 接口 → {addresses（IPv4 在前）, interfaces}） |
+| `export function tailscaleUrls` | `src/host/tailscale-addresses.ts` | function（按监听地址生成 ws:// URL；未监听或地址族不匹配则空） |
 | `export class QueueHandler` | `src/host/ws-queues.ts` | class（session-queues 读 inbox 投影，queue-update 代理内核 session/updateQueue） |
 | `export function queueEntriesFromInbox` | `src/host/ws-queues.ts` | function（inbox 投影值 → QueueEntry[]，坏项丢弃） |
 | `export interface QueueEntry` | `src/host/ws-queues.ts` | interface（inboxId/requestId/slot/mode/text/resendable/sourceKind） |
@@ -792,6 +809,12 @@ export const PLUGIN_VERSION: string          // shared/version.ts，与 package.
 | `FilesHandler.handleFileWrite` | `src/host/ws-files.ts` | method（`file-write`：base64 → `writeContent`，上限与 REST `maxUploadBytes` 同源） |
 | `FilesHandler.handleTrashRestore` | `src/host/ws-files.ts` | method（`trash-restore`：`overwrite` 时先收站再重试） |
 | `export class FileTransferHandler` | `src/host/ws-file-transfer.ts` | class（分块下载/上传，连接隔离 + 并发上限 + SHA-256） |
+| `export class ImageTransferHandler` | `src/host/ws-image-transfer.ts` | class（图片分块上传/下载，会话面归属 + 连接隔离 + 上限 + SHA-256） |
+| `handleBinaryChunk` | `src/host/ws-image-transfer.ts` | method（图片二进制块入站，kind=BINARY_KIND_IMAGE） |
+| `closeConnection` | `src/host/ws-image-transfer.ts` | method（连接关闭清理该连接全部图片传输） |
+| `DEFAULT_IMAGE_MAX_BYTES` | `src/host/ws-image-transfer.ts` | const（单张图片上限 8 MiB） |
+| `DEFAULT_IMAGE_CHUNK_BYTES` | `src/host/ws-image-transfer.ts` | const（图片块上限 256 KiB） |
+| `DEFAULT_IMAGE_MAX_TRANSFERS` | `src/host/ws-image-transfer.ts` | const（每连接并发图片上传上限 4） |
 | `closeConnection` | `src/host/ws-file-transfer.ts` | method（连接关闭清理该连接全部传输） |
 | `mediaTypeOf` | `src/host/ws-file-transfer.ts` | function |
 | `UPLOAD_RESULT_TTL_MS` | `src/host/ws-file-transfer.ts` | const（`file-upload-status` 已结束上传结果保留时长，2 分钟，issue #IKXGYW） |
@@ -812,6 +835,22 @@ export const PLUGIN_VERSION: string          // shared/version.ts，与 package.
 | `export class SettingsHandler` | `src/host/ws-settings.ts` | class |
 | `export class CommandsHandler` | `src/host/ws-commands.ts` | class（commands/execute + model/permission 通用二级菜单 + permission 档位切换） |
 | `export class HostHandler` | `src/host/ws-host.ts` | class（host 主机快照） |
+| `export type MobileChannel` | `src/host/mobile-channel.ts` | type（legacy/control/conversation） |
+| `export const MOBILE_CHANNEL_HEADER` | `src/host/mobile-channel.ts` | const（升级头名 x-dsh-channel） |
+| `export function parseMobileChannel` | `src/host/mobile-channel.ts` | function（精确匹配；缺省/不认识一律 legacy） |
+| `export function channelAcceptsRequest` | `src/host/mobile-channel.ts` | function（跨道请求判据） |
+| `export function channelAcceptsEvent` | `src/host/mobile-channel.ts` | function（会话流事件分流判据） |
+| `export function channelAcceptsPush` | `src/host/mobile-channel.ts` | function（推送帧分流判据） |
+| `export function wrongChannelPayload` | `src/host/mobile-channel.ts` | function（跨道错误帧载荷） |
+| `export const BINARY_MAGIC` | `src/host/binary-framing.ts` | const（DSHB） |
+| `export const BINARY_HEADER_BYTES` | `src/host/binary-framing.ts` | const（64） |
+| `export function encodeBinaryChunk` | `src/host/binary-framing.ts` | function（二进制块编码） |
+| `export function decodeBinaryChunk` | `src/host/binary-framing.ts` | function（二进制块解码 + 坏头拒绝） |
+| `export class BinarySequence` | `src/host/binary-framing.ts` | class（每连接单调序号发号器） |
+| `export const BINARY_KIND_DELTA` | `src/host/binary-framing.ts` | const（帧类型 3：消息增量） |
+| `export interface DeltaMeta` | `src/host/binary-framing.ts` | interface（会话标识 / 增量种类 / 序号 / 轮次 / 步） |
+| `export function encodeBinaryDelta` | `src/host/binary-framing.ts` | function（消息增量的二进制块编码） |
+| `export function decodeBinaryDelta` | `src/host/binary-framing.ts` | function（消息增量的二进制块解码） |
 | `export class MobileEventBridge` | `src/host/ws-event-bridge.ts` | class（attach/detach/setFilter/clearFilter，连接级订阅白名单） |
 | `export function makeEventAuthorizer` | `src/host/ws-event-bridge.ts` | function |
 | `export function makeSessionFilter` | `src/host/ws-event-bridge.ts` | function（subscribe 会话白名单谓词） |

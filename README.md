@@ -533,7 +533,7 @@ v2.5.0 在 DSH **0.2.1-rc.2** 上完成真机验证：14/14 宿主服务全部�
 CI 覆盖 Windows、Ubuntu 和 macOS **各两档内核**（`0.2.2-rc.1` 与 `0.2.2-rc.4`），
 即 `engines.dsh` 声明区间的下界与上界附近各测一次（issue #26 阶段 0.1）。
 
-**当前 HEAD（v2.20.0-asulada.2）的测试集**：99 个测试文件 / **1228 个用例**（`npx vitest list` 统计）。v2.19.0 修手机接入面板的三处体验（二维码挪到最后并排缩小、非会话入口「开启并取码」直接执行、`/remote` 空根不再拦路），v2.18.0 那条线上的 Windows 双栈、cloudflared 三平台、两处地址范围都在（明细见 `docs/project/CHANGELOG-DEV.md`）；默认单帧上限保持 1 MiB 不变。合并前的 `npm run check` 是完整门禁。
+**当前 HEAD（v2.20.0-asulada.2）的测试集**：125 个测试文件 / **1528 个用例**（`npx vitest list` 统计）。这一版合并了上游 v2.21.0：分信道（`X-DSH-Channel`）让审批卡不再被会话流挤掉、二进制分帧把 base64 的 1.33× 膨胀归零、图片走独立二进制通道（`image-binary-v1`），另有设备工具、插件管理与 `tool-result-images-v1`；本地那批改动（逐设备「授权全部路径」、会话与模型清单短缓存、提问目录窄口帧、`history-questions`）都在（明细见 `docs/project/CHANGELOG-DEV.md`）。默认单帧上限 1 MiB、`maxFrameBytes` 上限仍未动。合并前的 `pnpm check` 是完整门禁。
 
 **v2.16.0 的验证状态**：95 个测试文件 / **1073 个用例**全绿、`typecheck`/`docs:check`/构建通过。
 这一版把配置码升级成**有序候选列表**（`MOB-016`，issue IKX5K7）：一个 `DSH1:` 同时带隧道、LAN

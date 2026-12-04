@@ -30,3 +30,11 @@ Thumbs.db
 .mm
 .c3
 docs/project/.release-body-*.md
+
+# 对比勘察报告：保存在仓库内供查阅，但不进 git 提交范围
+reports/
+
+# 本地工具与记忆目录：不进提交（各自有自己的初始化流程）
+.chatc/
+.codegraph/
+.memory/

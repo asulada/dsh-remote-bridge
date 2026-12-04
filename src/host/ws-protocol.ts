@@ -1,7 +1,7 @@
 /**
  * 移动端网关 WebSocket 线路协议（/ws/mobile）。
  *
- * 与 `dsh-plugin-mobile-gateway` 对齐：全 JSON 文本帧，连接即推 `hello`，
+ * 与移动端协议对齐：全 JSON 文本帧，连接即推 `hello`，
  * 子协议 `dsh-mobile-v1, dsh-pair.<code>`（首次配对）或
  * `dsh-mobile-v1, dsh-auth.<token>`（后续连接，或等价的 Authorization: Bearer 头）。
  * 不允许 URL query 带 token。
@@ -83,7 +83,22 @@ export const PROTOCOL_AUTH_PREFIX = 'dsh-auth.'
  * 只在**客户端主动提出**时才生效（RFC 7692 的协商），不支持压缩的老客户端行为完全不变。
  */
 export const WS_PERMESSAGE_DEFLATE = {
-  threshold: 1024,
+  /**
+   * 压缩阈值（字节）：2026-12-03 从 1024 降到 256。
+   *
+   * 为什么降：消息流的一帧增量只有**几百字节**（实测 40 字正文约 167 B 固定开销），
+   * 原来的 1024 阈值等于**每帧都不压** —— 压缩这条最大的流量路径根本没生效。
+   * 256 能覆盖绝大多数增量帧，单帧 deflate 约 1.5–2×。
+   *
+   * 为什么不是 0（全都压）：握手/ack 那种几十字节的小帧压了反而更慢
+   * （要付 deflate 的启动成本），256 是个保守的分界。
+   *
+   * 注意：这**不替代**二进制帧 —— deflate 有两个天花板：
+   * ①`noContextTakeover` 让每帧独立压，拿不到跨帧字典（一段回复里的重复词压不下去）；
+   * ②压缩比再高也改变不了「每帧都要带 JSON 固定开销」这件事。
+   * 二进制帧（binary-framing-v1）解决的是后者，deflate 解决的是前者，两条并存。
+   */
+  threshold: 256,
   serverNoContextTakeover: true,
   clientNoContextTakeover: true,
 } as const
@@ -139,6 +154,13 @@ export type ClientFrameType =
   // 「只列每轮用户提问」的窄口（能力位 history-questions-v1，2026-12-02）：服务端翻页抽
   // `user/message` 再回一份扁平清单，客户端不必为了目录把整段历史（助手正文/工具载荷）拉下来。
   | 'history-questions'
+  // 图片二进制通道（能力位 image-binary-v1，issue IL00L0）。图片属会话语境
+  // （会话归属 + files.read），与「文件属授权根」是两条授权面，所以帧分开放。
+  | 'image-upload-open'
+  | 'image-upload-finish'
+  | 'image-upload-cancel'
+  | 'image-download-open'
+  | 'image-download-read'
   | 'file-download-open'
   | 'file-download-read'
   | 'file-download-cancel'
@@ -233,7 +255,7 @@ export type ClientFrameType =
   // 才接受/发出，dsh-mobile-v1 的已发布 App 既不发也不收（见 {@link KernelCallFrameData}）。
   | 'kernel-call'
   | 'kernel-call-cancel'
-  // 竞品已覆盖的插件管理与定时任务记录面（issue #26 阶段 7，MOB-011）：这里只补词表，
+  // 插件管理与定时任务记录面（issue #26 阶段 7，MOB-011）：这里只补词表，
   // 转发表分别是 kernel-allowlist.ts 的 KERNEL_FRAME_CALLS 与 ws-schedule.ts 的直通表。
   | 'plugin-detail'
   | 'plugin-install-status'
@@ -241,11 +263,32 @@ export type ClientFrameType =
   | 'plugin-update'
   | 'plugin-versions'
   | 'plugin-registries'
+  // 插件管理补齐（issue IL00L0）：按网关 v0.12.2 的 plugin-management-v1 /
+  // plugin-updates-v1 补齐缺帧。既有 `plugin-settings` 保持原义（启用/停用
+  // bundle），故启用类另起 `plugin-bundle-set-enabled` 与网关同名。
+  | 'plugin-install-cancel'
+  | 'plugin-bundle-set-enabled'
+  | 'plugin-entry-set-enabled'
+  | 'plugin-settings-mutate'
+  | 'plugin-version-exemptions'
+  | 'plugin-version-exemption-set'
   | 'schedule-create'
   | 'schedule-edit'
   | 'schedule-view'
   | 'schedule-run'
   | 'schedule-delete-inactive'
+  // 工作区变更投影（2026-12-03，issue IKZX7G）
+  // workspace-changes-summary / workspace-changes-diff。只读面，
+  // 摘要来自内核 workspaceChanges 服务的会话快照，diff 取指定文件的行级差异。
+  | 'workspace-changes-summary'
+  | 'workspace-changes-diff'
+  // 设备工具代理（2026-12-03，issue IKZX7G）：device-tool 帧族。
+  // 这六帧由已配对设备发向桥：注册/查询设备工具能力，回传工具调用结果或取消。
+  // invoke/cancel/permissions 是反向帧（桥 → 设备），见 ServerFrameKind。
+  | 'device-tools-register'
+  | 'device-tools-status'
+  | 'device-tool-result'
+  | 'device-tool-cancelled'
   // 后台任务拉取帧（2026-11-27）：与 REST 三条 jobs 端点同义。
   // 状态推送不新增 kind，走 `event` 帧的 chat.job.updated / chat.job.finished。
   | 'job-list'
@@ -267,6 +310,8 @@ export const CLIENT_FRAME_TYPES: readonly ClientFrameType[] = [
   'ping', 'subscribe', 'unsubscribe', 'message',
   'workspaces', 'sessions', 'history', 'attachment',
   'history-questions',
+  'image-upload-open', 'image-upload-finish', 'image-upload-cancel',
+  'image-download-open', 'image-download-read',
   'file-download-open', 'file-download-read', 'file-download-cancel', 'file-resolve',
   'file-list', 'directory-create', 'file-write', 'file-rename',
   'file-delete', 'trash-list', 'trash-restore', 'host',
@@ -288,8 +333,15 @@ export const CLIENT_FRAME_TYPES: readonly ClientFrameType[] = [
   'schedule-catalog', 'schedule-list', 'schedule-history', 'schedule-update',
   'schedule-delete', 'kernel-call', 'kernel-call-cancel', 'plugin-detail',
   'plugin-install-status', 'plugin-remove', 'plugin-update', 'plugin-versions',
-  'plugin-registries', 'schedule-create', 'schedule-edit', 'schedule-view',
-  'schedule-run', 'schedule-delete-inactive', 'job-list', 'job-output',
+  'plugin-registries', 'plugin-install-cancel', 'plugin-bundle-set-enabled',
+  'plugin-entry-set-enabled', 'plugin-settings-mutate',
+  'plugin-version-exemptions', 'plugin-version-exemption-set',
+  'schedule-create', 'schedule-edit', 'schedule-view',
+  'schedule-run', 'schedule-delete-inactive',
+  'workspace-changes-summary', 'workspace-changes-diff',
+  'device-tools-register', 'device-tools-status',
+  'device-tool-result', 'device-tool-cancelled',
+  'job-list', 'job-output',
   'job-kill',
 ]
 
@@ -330,6 +382,12 @@ export type ServerFrameKind =
   | 'command-executed'
   | 'command-selected'
   | 'attachment'
+  | 'image-upload-opened'
+  | 'image-upload-chunk-accepted'
+  | 'image-upload-completed'
+  | 'image-upload-cancelled'
+  | 'image-download-opened'
+  | 'image-download-chunk'
   | 'file-list'
   | 'directory-create'
   | 'file-written'
@@ -384,6 +442,19 @@ export type ServerFrameKind =
   | 'plugin-versions'
   | 'plugin-registries'
   | 'plugin-settings'
+  // 插件管理补齐的应答（与请求同名），外加更新进度推送帧。
+  | 'plugin-install-cancel'
+  | 'plugin-bundle-set-enabled'
+  | 'plugin-entry-set-enabled'
+  | 'plugin-settings-mutate'
+  | 'plugin-version-exemptions'
+  | 'plugin-version-exemption-set'
+  // 更新进度推送（plugin-updates-v1）：内核每换一步推一次。
+  | 'plugin-update-state'
+  // 三帧另有 kind（网关口径，客户端按 kind 找回调）。
+  | 'plugin-inspection'
+  | 'plugin-install-result'
+  | 'plugin-update-result'
   | 'session-cancelled'
   | 'session-created'
   | 'fork'
@@ -413,6 +484,9 @@ export type ServerFrameKind =
   | 'queue-item-updated'
   | 'goals-get'
   | 'goal-updated'
+  // 轮次大纲快照（2026-12-03，issue IL00L0）：整份数组，客户端整体替换。
+  // 与队列/目标推送同构 —— 丢得起（重读 projections 即可补齐）。
+  | 'turn-outline-updated'
   | 'question-response'
   // 待处理提问清单应答：`{sessionId, items}`，与 REST 同形（2026-11-27）。
   | 'questions'
@@ -423,6 +497,18 @@ export type ServerFrameKind =
   | 'kernel-call-result'
   | 'kernel-endpoints'
   | 'connection-resync-required'
+  // 工作区变更投影应答（2026-12-03，issue IKZX7G）：对应客户端帧
+  // workspace-changes-summary / workspace-changes-diff。
+  | 'workspace-changes-summary'
+  | 'workspace-changes-diff'
+  // 设备工具代理（2026-12-03，issue IKZX7G）：桥 → 设备的反向帧与应答。
+  // registered/status 对应客户端 device-tools-register/status；invoke/cancel 是
+  // Agent 调设备工具时桥发往设备的调用帧与超时取消帧；permissions 是授权变更推送。
+  | 'device-tools-registered'
+  | 'device-tools-status'
+  | 'device-tool-invoke'
+  | 'device-tool-cancel'
+  | 'device-tools-permissions'
 
 // ───────────────────────── 帧载荷类型 ─────────────────────────
 
@@ -482,6 +568,14 @@ export interface HelloData {
    * error，再以 close `1009` 关闭（reason 带 limitBytes）。
    */
   maxFrameBytes?: number
+  /**
+   * 本连接协商到的通道（分信道，2026-12-03 新增）。
+   *
+   * `legacy` = 客户端没声明 `X-DSH-Channel`（老客户端，行为与引入前一致）；
+   * `control` = 控制面；`conversation` = 会话面。客户端据此知道「我这条连接
+   * 收哪些帧」，不用靠猜。
+   */
+  channel?: 'legacy' | 'control' | 'conversation'
 }
 
 /** `paired` 载荷：配对成功后。 */
@@ -1030,6 +1124,8 @@ const REQUEST_ID_ECHO_EXCLUDED: readonly ServerFrameKind[] = [
   // 客户端会把推送误当成某个未决请求的结果。
   'queue-item-updated',
   'goal-updated',
+  // 轮次大纲快照：主动推送，不回答任何一次请求（与队列/目标同理）。
+  'turn-outline-updated',
 ]
 
 /**
@@ -1072,6 +1168,8 @@ const REBUILDABLE_SERVER_KINDS: ReadonlySet<string> = new Set<ServerFrameKind>([
   // 必须从这里删掉，否则反压时会静默丢一次变更（issue IKX1ZM）。
   'queue-item-updated',
   'goal-updated',
+  // 轮次大纲也是**整份快照**（不是增量），丢了重读一次 projections 即可补齐。
+  'turn-outline-updated',
 ])
 
 /** 该服务端帧是否属于「丢了可以重拉补齐」的类型（反压溢出时优先丢它）。 */

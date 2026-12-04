@@ -1,7 +1,7 @@
 /**
  * 移动端网关 WebSocket 处理器（/ws/mobile）。
  *
- * 与 `dsh-plugin-mobile-gateway` 对齐：**WS 优先，REST 兜底**。连接即推 `hello`，
+ * 与移动端协议对齐：**WS 优先，REST 兜底**。连接即推 `hello`，
  * 子协议 `dsh-mobile-v1, dsh-pair.<code>`（首次配对）或
  * `dsh-mobile-v1, dsh-auth.<token>`（后续连接）。全 JSON 文本帧，帧形状 { type/kind, ... }。
  *
@@ -24,6 +24,15 @@ import type { AuthService } from './auth.ts'
 import type { WorkspaceEventBus } from './event-bus.ts'
 import { ApiError } from './errors.ts'
 import { errorFrameRetryable } from './error-codes.ts'
+import { applyToolImages } from './tool-images.ts'
+import { decodeBinaryChunk } from './binary-framing.ts'
+import {
+  MOBILE_CHANNEL_HEADER,
+  channelAcceptsRequest,
+  parseMobileChannel,
+  wrongChannelPayload,
+  type MobileChannel,
+} from './mobile-channel.ts'
 import { availableCapabilities, type CapabilityFlags } from './capabilities.ts'
 import {
   WS_PATH,
@@ -52,8 +61,10 @@ import { GoalsHandler } from './ws-goals.ts'
 import { FilesHandler } from './ws-files.ts'
 import type { FilesDomainService } from './ws-files.ts'
 import { FileTransferHandler } from './ws-file-transfer.ts'
+import { ImageTransferHandler } from './ws-image-transfer.ts'
 import { SettingsHandler } from './ws-settings.ts'
 import { HostHandler } from './ws-host.ts'
+import { PluginSettingsHandler } from './ws-plugin-settings.ts'
 import { TeamHandler } from './ws-team.ts'
 import { ScheduleHandler } from './ws-schedule.ts'
 import { KernelCallHandler } from './ws-kernel-call.ts'
@@ -62,10 +73,15 @@ import { createKernelCallService } from './bridge/kernel-call.ts'
 import type { KernelEndpointCatalog } from './bridge/kernel-endpoints.ts'
 import { SpeechHandler } from './ws-speech.ts'
 import { MobileBasicFrames, type MobileDeviceView } from './ws-basic.ts'
+import type { PhoneRequestSources } from './phone-request-sources.ts'
 import { MobileConnectionPolicy } from './ws-connection-policy.ts'
 import { QueueHandler } from './ws-queues.ts'
 import { SessionPushes, type PushTarget } from './ws-pushes.ts'
 import type { JobAdapter } from './job-adapter.ts'
+import { WorkspaceChangesHandler } from './ws-workspace-changes.ts'
+import type { WorkspaceChangesService } from './ws-workspace-changes.ts'
+import { DeviceToolFrameHandler } from './ws-device-tools.ts'
+import type { DeviceToolBroker } from './device-tools.ts'
 import { JobsHandler, JobWatchers } from './ws-jobs.ts'
 import type { HostRemoteHandle } from './ws-host-services.ts'
 import { MobileEventBridge, makeEventAuthorizer, makeSessionFilter } from './ws-event-bridge.ts'
@@ -109,6 +125,12 @@ interface MobileSocketState {
   clientFrames: readonly string[]
   /** 连接唯一标识（文件传输归属隔离用）。 */
   connectionKey: string
+  /**
+   * 本连接声明的通道（分信道）：legacy / control / conversation。
+   *
+   * 由 upgrade 请求头的 `X-DSH-Channel` 决定，缺省 legacy（老客户端不受影响）。
+   */
+  channel: MobileChannel
   /** 本条连接接入的监听端口（hello.port，取 socket 本地端口；LAN/隧道场景随实际监听）。 */
   listenerPort: number | undefined
   /** 发送队列（背压）。元素带「是否可重建」标记，溢出时据此选牺牲者。 */
@@ -150,6 +172,12 @@ interface MobileSocketState {
     settings?: SettingsHandler
     host: HostHandler
     schedule: ScheduleHandler
+    /** 工作区变更拉取帧（issue IKZX7G）；始终存在，缺内核服务时回 workspace-changes-unavailable。 */
+    workspaceChanges: WorkspaceChangesHandler
+    /** 设备工具帧（issue IKZX7G）；始终存在，缺 broker 时回结构化错误。 */
+    deviceTools: DeviceToolFrameHandler
+    /** 插件设置命名空间写入（issue IL00L0）；始终存在，缺写入服务时回结构化错误。 */
+    pluginSettings: PluginSettingsHandler
     /** 后台任务拉取帧（job-list / job-output / job-kill）；adapter 缺席时回结构化 404。 */
     jobs?: JobsHandler
     /** 通用内核调用面：只有协商到 `dshrb-v1` 且内核服务齐全时才存在。 */
@@ -255,10 +283,38 @@ export class MobileGatewayWsHandler {
    */
   private capabilityResolver: (() => CapabilityFlags) | undefined
 
+  /**
+   * 把内核的插件更新进度转给发起这次更新的那条连接（issue IL00L0）。
+   *
+   * 内核事件只带 `requestId`；归属由各连接的 `KernelFrameHandler` 记着
+   * （见 ws-kernel-frames.ts 的 `updateOwners`）。这里逐连接问一遍，
+   * 只有一个连接答得出「这是我发起的」，于是进度不会串到别的设备上。
+   */
+  forwardPluginUpdateState(requestId: string, step: string): boolean {
+    let delivered = false
+    for (const state of this.sockets.values()) {
+      if (state.handlers.kernelFrames?.pushUpdateState(requestId, step) === true) delivered = true
+    }
+    return delivered
+  }
+
+  /** 插件设置命名空间的写侧（issue IL00L0）；缺席时相关帧回结构化 unavailable。 */
+  private pluginSettings:
+    | {
+        mutateNamespace?: (
+          ns: string,
+          ops: unknown,
+          expectedRevision?: number,
+        ) => Promise<unknown>
+      }
+    | undefined
   /** 语音管理器：跨连接共享（全局转写并发计数需要进程级单一实例）。 */
   private speech: SpeechHandler
   /** 文件分块下载/上传管理器：跨连接共享（每连接并发计数 + spool 落盘需要进程级状态）。 */
   private fileTransfer: FileTransferHandler | undefined
+
+  /** 图片分块上传/下载管理器：会话面（与文件那条授权面不同），spool 落盘需要进程级状态。 */
+  private imageTransfer: ImageTransferHandler | undefined
 
   /**
    * 装配全局模型目录与文件浏览依赖。这两个域需要 DshSettingsAdapter / FileService，
@@ -280,10 +336,40 @@ export class MobileGatewayWsHandler {
     maxUploadBytes?: number
     /** 后台任务 adapter；缺席时 job-* 帧回结构化 404（与 REST 未挂载一致）。 */
     jobs?: JobAdapter
+    /**
+     * 工作区变更服务（内核可选服务 workspaceChanges）；缺席时
+     * workspace-changes-* 帧回 workspace-changes-unavailable，处理器仍挂载。
+     */
+    workspaceChanges?: WorkspaceChangesService
+    /** 设备工具 broker（可选服务）；缺席时 device-tool 帧仍被识别并回结构化错误。 */
+    deviceTools?: DeviceToolBroker
+    /**
+     * 插件设置命名空间的写侧（issue IL00L0）。
+     *
+     * 复用桥既有的命名空间写入路径（`PATCH /settings/namespaces/{ns}` 那一套判据：
+     * 白名单 → ops 校验 → CAS → 审计只记路径），所以这里只给「能写」的那一个方法；
+     * 缺席时 plugin-settings-mutate 帧回 PLUGIN_SETTINGS_UNAVAILABLE。
+     */
+    pluginSettings?: {
+      mutateNamespace?: (
+        ns: string,
+        ops: unknown,
+        expectedRevision?: number,
+      ) => Promise<unknown>
+    }
+    /**
+     * 消息来源登记簿（issue IL00L0）：会话 → 手机的绑定表，
+     * `phone_*` 工具据此隐式选中设备。缺席时工具必须显式传 deviceId。
+     */
+    phoneSources?: PhoneRequestSources
   }): void {
     this.settingsService = services.settings
     this.filesService = services.files
     this.fileWriteMaxBytes = services.maxUploadBytes
+    this.workspaceChanges = services.workspaceChanges
+    this.deviceTools = services.deviceTools
+    this.pluginSettings = services.pluginSettings
+    this.phoneSources = services.phoneSources
     if (services.jobs !== undefined) {
       this.jobsAdapter = services.jobs
       this.jobWatchers ??= new JobWatchers(this.chat, services.jobs, this.events)
@@ -291,6 +377,10 @@ export class MobileGatewayWsHandler {
     // 文件传输依赖 FileService 同款授权根 + chat 的会话授权/附件通道，spool 落 database.dataDir/uploads。
     if (this.fileTransfer === undefined) {
       this.fileTransfer = new FileTransferHandler(this.database, this.chat as never)
+    }
+    // 图片传输：会话面（files.read/files.write + 会话归属），spool 落 database.dataDir/image-uploads。
+    if (this.imageTransfer === undefined) {
+      this.imageTransfer = new ImageTransferHandler(this.database, this.chat as never)
     }
   }
 
@@ -363,7 +453,14 @@ export class MobileGatewayWsHandler {
         // 队列/目标状态另有**快照**推送（issue IKX1ZM）：事件本身照旧透传，
         // 推送器在授权之后、投递之前顺手把「这次变化后的整份队列/目标」扇出一次。
         this.pushes.onEvent(event)
-        this.sendFrame(conn, { kind: 'event', data: event })
+        // 工具结果图片（issue IKZX7G）：tool/result、tool/ptc-dispatch、
+        // tool/code-dispatch 三类事件注入持久附件引用，字节走既有 attachment 帧。
+        this.sendFrame(conn, { kind: 'event', data: applyToolImages(event) })
+      },
+      // 消息增量的二进制副本（2026-12-03）：文本事件照旧发，二进制帧并行发。
+      // 客户端按能力位 binary-framing-v1 决定收不收 —— 两条路径互不依赖。
+      (conn, payload) => {
+        this.sendDeltaBinaryFrame(conn, payload)
       },
     )
     // 语音处理器在构造期就存在：缺内核服务时也能回结构化 unavailable，服务后到时再 setRemote。
@@ -381,6 +478,19 @@ export class MobileGatewayWsHandler {
   private readonly eventBridge: MobileEventBridge<WebSocket>
   /** 后台任务 adapter（attachHostServices 注入；缺席时 job-* 帧回结构化 404）。 */
   private jobsAdapter: JobAdapter | undefined
+  /**
+   * 工作区变更服务（attachHostServices 注入；可选服务，随内核
+   * dsh-workspace-changes 提供）。缺席时 workspace-changes-* 帧回
+   * workspace-changes-unavailable，处理器仍挂载。
+   */
+  private workspaceChanges: WorkspaceChangesService | undefined
+  /**
+   * 设备工具 broker（attachHostServices 注入；可选服务。无 broker 时
+   * device-tool 帧仍被帧处理器识别并回结构化错误，而不是 UNKNOWN_TYPE）。
+   */
+  private deviceTools: DeviceToolBroker | undefined
+  /** 消息来源登记簿（issue IL00L0）：手机发过消息的会话 → 设备。 */
+  private phoneSources: PhoneRequestSources | undefined
   /** 会话级后台任务 roster watcher（只有存在 JobAdapter 时创建）。 */
   private jobWatchers: JobWatchers | undefined
   /** 队列/目标快照推送（issue IKX1ZM）。 */
@@ -581,6 +691,10 @@ export class MobileGatewayWsHandler {
   // ───────────────────────── 接受连接（公共）─────────────────────────
 
   private acceptSocket(webSocket: WebSocket, principal: Principal, req: IncomingMessage, device?: { id: string; name: string; scopes: DeviceScope[]; rootIds: string[]; pairingToken?: string }): void {
+    // 分信道（移动端协议 v0.12.2）：客户端在 upgrade 头里声明
+    // `X-DSH-Channel: control | conversation`。缺省或值不认识一律 legacy ——
+    // 老客户端不带这个头，行为必须与引入前完全一致。
+    const channel = parseMobileChannel(req.headers[MOBILE_CHANNEL_HEADER])
     const deviceView: MobileDeviceView | undefined = device === undefined ? undefined : {
       id: device.id,
       name: device.name,
@@ -628,6 +742,7 @@ export class MobileGatewayWsHandler {
     // 推送句柄在 state 之前建：`subscribed()` 现查 sockets 表（state 一登记就能读到）。
     const pushTarget: PushTarget = {
       principal,
+      channel: () => this.sockets.get(webSocket)?.channel ?? 'legacy',
       subscribed: () => this.sockets.get(webSocket)?.subscribed,
       send: frame => {
         // 连接可能已关：timer 里的推送不必再撞一次 stateOf 的异常。
@@ -643,6 +758,7 @@ export class MobileGatewayWsHandler {
       helloSent: false,
       clientFrames: availableClientFrames(kernelCallEnabled),
       connectionKey,
+      channel,
       listenerPort: req.socket.localPort,
       queue: [],
       draining: false,
@@ -651,7 +767,15 @@ export class MobileGatewayWsHandler {
       subscribed: undefined,
       pushTarget,
       handlers: {
-        basic: new MobileBasicFrames(this.chat, frame => this.sendFrame(webSocket, frame), principal, deviceView),
+        basic: new MobileBasicFrames(
+          this.chat,
+          frame => this.sendFrame(webSocket, frame),
+          principal,
+          deviceView,
+          this.phoneSources === undefined
+            ? undefined
+            : (sessionId, deviceId) => { this.phoneSources?.capture(sessionId, deviceId) },
+        ),
         sessions: new SessionHandler(this.chat, (frame) => this.sendFrame(webSocket, frame), this.database),
         hitl: new HitlHandler(this.chat, (frame) => this.sendFrame(webSocket, frame)),
         models: new ModelsHandler(this.chat, (frame) => this.sendFrame(webSocket, frame)),
@@ -677,6 +801,25 @@ export class MobileGatewayWsHandler {
         team: new TeamHandler(this.chat, (frame) => this.sendFrame(webSocket, frame)),
         // 定时任务处理器始终存在：缺内核服务时由其内部回 schedule/unavailable。
         schedule: new ScheduleHandler(this.hostRemote, (frame) => this.sendFrame(webSocket, frame)),
+        // 工作区变更处理器始终存在：缺内核服务时回 workspace-changes-unavailable
+        // （issue IKZX7G，可选服务 workspaceChanges）。
+        workspaceChanges: new WorkspaceChangesHandler(
+          this.chat,
+          this.workspaceChanges,
+          (frame) => this.sendFrame(webSocket, frame),
+        ),
+        // 始终存在：无 broker 时 device-tool 帧仍被识别并回结构化错误（不是 UNKNOWN_TYPE）。
+        deviceTools: new DeviceToolFrameHandler(
+          this.deviceTools,
+          // broker 发出的帧恒带 kind（结构化帧），按 ServerFrame 形状上送。
+          (frame) => this.sendFrame(webSocket, frame as unknown as ServerFrame),
+          () => webSocket.readyState,
+        ),
+        // 始终存在：缺写入服务时 plugin-settings-mutate 仍被识别并回结构化错误。
+        pluginSettings: new PluginSettingsHandler(
+          frame => this.sendFrame(webSocket, frame),
+          this.pluginSettings ?? {},
+        ),
         // 始终存在：adapter 缺席时三帧仍能识别并回 NOT_FOUND（不是 UNKNOWN_TYPE）。
         jobs: new JobsHandler(this.chat, this.jobsAdapter, (frame) => this.sendFrame(webSocket, frame)),
         ...(this.filesService === undefined ? {} : {
@@ -698,13 +841,22 @@ export class MobileGatewayWsHandler {
       },
     }
 
+    // 设备工具：设备连接建 broker 句柄（非设备连接（回环管理）不接入）。
+    if (state.principal.kind === 'device') state.handlers.deviceTools.attach(state.principal.id)
+
     this.sockets.set(webSocket, state)
-    this.eventBridge.attach(webSocket, state.principal)
+    this.eventBridge.attach(webSocket, state.principal, state.channel)
     // 心跳惰性启动：没有连接时不留定时器（`unref()` 之外的第二道保险）。
     this.connectionPolicy.startHeartbeat()
 
     webSocket.on('pong', () => { state.isAlive = true })
-    webSocket.on('message', (data: Buffer | string) => {
+    webSocket.on('message', (data: Buffer | string, isBinary?: boolean) => {
+      // 二进制帧（2026-12-03）：文件字节走二进制通道，零膨胀；文本帧照旧。
+      // `isBinary` 由 ws 给出：文本帧给字符串，二进制帧给 Buffer。
+      if (isBinary === true) {
+        void this.handleBinaryMessage(webSocket, state, Buffer.isBuffer(data) ? data : Buffer.from(data))
+        return
+      }
       const text = typeof data === 'string' ? data : data.toString('utf8')
       void this.handleMessage(webSocket, state, text)
     })
@@ -715,8 +867,11 @@ export class MobileGatewayWsHandler {
       this.speech?.closeClient(webSocket)
       // 文件传输归属该连接的全部下载/上传随连接关闭中止并清理 spool。
       void this.fileTransfer?.closeConnection(state.connectionKey)
+      void this.imageTransfer?.closeConnection(state.connectionKey)
       // 通用内核调用：中止该连接上在飞行中的调用（不要让它们挂到超时）。
       state.handlers.kernelCall?.dispose()
+      // 设备工具 broker：结算该连接在途调用（写类调用按网关语义降级 outcome_unknown）。
+      state.handlers.deviceTools?.close()
       // 后台任务 watcher：把该连接持有的会话引用全部释放，最后一条引用撤掉时 abort 内核流。
       this.jobWatchers?.releaseAll(state.connectionKey)
     }
@@ -770,6 +925,8 @@ export class MobileGatewayWsHandler {
       // 宣告本连接的入站单帧上限（issue #IKXGYX）：`maxPayloadBytes` 可配（issue #10），
       // 客户端不该按 1 MiB 默认值硬编码。总是带，值就是生效值。
       maxFrameBytes: this.maxPayloadBytes,
+      // 分信道：把本连接协商到的通道告诉客户端（纯增量字段，老客户端忽略）。
+      channel: state.channel,
       // 帧可用性信号（2026-11-28）：客户端不必拿能力位反推哪个帧能用。
       // 这里给的是**本连接**的集合（未协商 dshrb 时不含 kernel-call 两帧）。
       frames: [...state.clientFrames],
@@ -844,6 +1001,53 @@ export class MobileGatewayWsHandler {
    * 而 `handleHistory` 等基础帧是直接 `await this.chat.*`，一次越权的 `sessionId` 就能抛
    * `ApiError(404, 'SESSION_NOT_FOUND')`。所以分发必须整体包在 try/catch 里。
    */
+  /**
+   * 处理一条二进制帧（2026-12-03）。
+   *
+   * 二进制帧只承载文件字节：解码 → 校验归属 → 交给文件传输层追加。
+   * 元信息（SHA-256、eof、offset 校验结果）仍走文本帧，两条路径共用同一份
+   * 传输状态，所以客户端换一种取字节的方式不会得到两套语义。
+   */
+  private async handleBinaryMessage(webSocket: WebSocket, state: MobileSocketState, raw: Buffer): Promise<void> {
+    if (!(await this.refreshDevicePrincipal(state))) {
+      webSocket.close(4001, 'Device revoked')
+      return
+    }
+    if (raw.length > this.maxPayloadBytes) {
+      this.sendError(webSocket, 'FRAME_TOO_LARGE', 'Binary frame exceeds the configured limit.', 413)
+      return
+    }
+    const decoded = decodeBinaryChunk(raw)
+    if (!decoded.ok) {
+      // 帧级错误：不回显字节（二进制噪声进日志没意义），只报可行动的码。
+      this.sendFrame(webSocket, {
+        kind: 'error',
+        data: { code: decoded.code, message: 'Binary frame is malformed.' },
+      })
+      return
+    }
+    const acceptedImage = await this.imageTransfer?.handleBinaryChunk(
+      state.principal,
+      decoded.chunk,
+      state.connectionKey,
+      frame => this.sendFrame(webSocket, frame),
+    )
+    const accepted = acceptedImage === true
+      ? true
+      : await this.fileTransfer?.handleBinaryChunk(
+          state.principal,
+          decoded.chunk,
+          state.connectionKey,
+          frame => this.sendFrame(webSocket, frame),
+        )
+    if (accepted !== true) {
+      this.sendFrame(webSocket, {
+        kind: 'error',
+        data: { code: 'binary/unsupported', message: 'Binary chunks are not accepted on this connection.' },
+      })
+    }
+  }
+
   private async handleMessage(webSocket: WebSocket, state: MobileSocketState, text: string): Promise<void> {
     // 撤销/降权对**已建立**的连接也必须立刻生效（审计 M4）。`/api/v1/events` 一直
     // 每事件复核一次（`server.ts` 的 refreshPrincipal），WS 这条却没做 —— 而 WS 上
@@ -888,6 +1092,15 @@ export class MobileGatewayWsHandler {
     clientFrame: ClientFrame,
     type: string,
   ): Promise<void> {
+    // 分信道：control 与 conversation 各管各的帧。跨道请求回 wrong-channel ——
+    // 客户端据此把帧重发到对道，而不是当成「帧拼错了」或「能力没开」。
+    // legacy（老客户端）不受这条约束。
+    if (!channelAcceptsRequest(state.channel, type)) {
+      const requestId = requestIdOf(clientFrame)
+      this.sendFrame(webSocket, { kind: 'error', data: wrongChannelPayload(type, requestId) })
+      return
+    }
+
     // 基础帧（不依赖域处理器）。
     switch (type) {
       case 'ping':
@@ -938,6 +1151,9 @@ export class MobileGatewayWsHandler {
     if (await handlers.team.handle(state.principal, clientFrame)) return
     if (await handlers.host.handle(state.principal, clientFrame)) return
     if (await handlers.schedule.handle(state.principal, clientFrame)) return
+    if (await handlers.workspaceChanges.handle(state.principal, clientFrame)) return
+    if (await handlers.deviceTools.handle(state.principal, clientFrame)) return
+    if (await handlers.pluginSettings.handle(state.principal, clientFrame)) return
     if (handlers.jobs !== undefined && await handlers.jobs.handle(state.principal, clientFrame)) return
     if (handlers.files !== undefined && await handlers.files.handle(state.principal, clientFrame)) return
     // 文件分块下载/上传（跨连接共享，按 connectionKey 隔离归属）+ file-resolve 预览元数据。
@@ -945,6 +1161,16 @@ export class MobileGatewayWsHandler {
       await this.fileTransfer?.handle(
         state.principal, clientFrame, state.connectionKey,
         frame => this.sendFrame(webSocket, frame),
+        payload => this.sendBinaryFrame(webSocket, payload),
+      )
+      return
+    }
+    // 图片分块上传/下载（会话面：files.read/files.write + 会话归属），二进制块走 BINARY_KIND_IMAGE。
+    if (type.startsWith('image-upload-') || type.startsWith('image-download-')) {
+      await this.imageTransfer?.handle(
+        state.principal, clientFrame, state.connectionKey,
+        frame => this.sendFrame(webSocket, frame),
+        payload => this.sendBinaryFrame(webSocket, payload),
       )
       return
     }
@@ -1063,6 +1289,22 @@ export class MobileGatewayWsHandler {
    * requestId，交给 {@link withRequestIdEcho} 决定要不要塞进 `data`。处理器无需再各自
    * 复制一遍（已手写回显的处理器不受影响 —— 注入规则是「`data` 里已有就不覆盖」）。
    */
+  /**
+   * 发一条二进制帧（2026-12-03）。
+   *
+   * 二进制帧**不进反压队列**：它是消息增量的副本，丢了下一帧就补上；
+   * 文本帧才是客户端状态的权威。直接 `send`（ws 自己按 socket 缓冲），
+   * 不占文本队列的 512 深度。
+   */
+  private sendDeltaBinaryFrame(webSocket: WebSocket, payload: Buffer): void {
+    if (webSocket.readyState !== WebSocket.OPEN) return
+    try {
+      webSocket.send(payload, { binary: true })
+    } catch {
+      // 发送失败不重试：下一帧增量会补上这一段（客户端按 index 拼）。
+    }
+  }
+
   private sendFrame(webSocket: WebSocket, frame: ServerFrame): void {
     const state = this.stateOf(webSocket)
     // error 帧出口统一注入 `retryable`（issue #IKXGYS）：发送点只管给 code，语义查表
@@ -1112,6 +1354,25 @@ export class MobileGatewayWsHandler {
       state.draining = true
       void this.drain(webSocket, state)
     }
+  }
+
+  /**
+   * 发一条**二进制**帧（2026-12-03）。
+   *
+   * 与文本帧走同一条背压队列：二进制帧也是不可重建的（丢了就少一段字节，
+   * 客户端会算出 SHA-256 不匹配），所以不能被当成可牺牲品。
+   */
+  private sendBinaryFrame(webSocket: WebSocket, payload: Buffer): void {
+    const state = this.stateOf(webSocket)
+    const send = () => {
+      if (webSocket.readyState !== WebSocket.OPEN) return
+      try {
+        webSocket.send(payload, { binary: true })
+      } catch {
+        this.sockets.delete(webSocket)
+      }
+    }
+    this.enqueue(webSocket, state, { send, rebuildable: false })
   }
 
   private sendError(webSocket: WebSocket, code: string, message: string, statusCode?: number): void {

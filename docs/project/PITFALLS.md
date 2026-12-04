@@ -531,7 +531,7 @@ HTTP JSON（`router.ts` 的 `sendJson`）。**新增任何出网口都要走它*
 而那条 grep 的 0 命中来自一个**不存在的目录**（或压根没读到的文件）。结论有证据的外形，
 实际是**空证据**，还会被后来者当依据继续传播。
 
-**根因**（2026-10-17 实发）：为「历史响应为什么不照抄字段级裁剪」写理由时，
+**根因**（2026-10-17 实发）：为「历史响应为什么不做字段级裁剪」写理由时，
 `grep -rho "tool/result" node_modules/@deepseek-ai/` 返回 0，我据此写下
 「本仓与**内核的 `node_modules`** 里都零命中」。而 `node_modules/@deepseek-ai`
 **根本不存在** —— 官方内核包随 DSH 主包安装，本仓只把它们列为 peer 依赖；
@@ -681,7 +681,7 @@ goal / session-stats / file download / chunked upload / file-resolve），
 纯校验与结构化报错的用例全过。
 
 **根因**：夹具 `startHarness` 用 `mkdtemp(path.join(os.tmpdir(), 'daw-mgw-'))` 建临时目录，
-把**未规范化**的路径直接当会话 `cwd` 塞进 `fakeApi`（`tests/mobile-gateway-ws.spec.ts:41`、
+把**未规范化**的路径直接当会话 `cwd` 塞进 `fakeApi`（`tests/mobile-ws.spec.ts:41`、
 `:1152`/`:1162`/`:1163`）；而 `database.addRoot` 内部 `canonicalRoot()` 会
 `realpath(path.resolve(input))` 规范化（`src/host/path-policy.ts:35`）。两条路径字符串不等 →
 `matchRoot`（`src/host/chat-adapter.ts:1585`）→ `wireRelative(root.realPath, cwd)`
@@ -697,7 +697,7 @@ macOS 的 `/var/folders → /private/var/folders`、Windows 的 8.3 短名都是
 ```sh
 LINK_PARENT=$(mktemp -d)
 mkdir -p "$LINK_PARENT/real" && ln -s "$LINK_PARENT/real" "$LINK_PARENT/link"
-TMPDIR="$LINK_PARENT/link" npm run test -- tests/mobile-gateway-ws.spec.ts
+TMPDIR="$LINK_PARENT/link" npm run test -- tests/mobile-ws.spec.ts
 # 修复前：24 failed | 38 passed（与 CI 同数）；修复后：62 passed
 ```
 
@@ -707,8 +707,9 @@ TMPDIR="$LINK_PARENT/link" npm run test -- tests/mobile-gateway-ws.spec.ts
 activeProject = await realpath(project)   // 而不是 activeProject = project
 ```
 
-对齐既有约定：`tests/chat-adapter.spec.ts` 与 `tests/http-api.spec.ts` 早已在夹具里 realpath，
-`mobile-gateway-ws.spec.ts` 是漏做的那一个。
+对齐既有约定：`tests/chat-adapter.spec.ts` 与 `tests/http-api.spec.ts` 早已在夹具里 realpath。
+漏做的有两个：`mobile-ws.spec.ts`（会话列表那批）与 `tests/frame-fixtures.spec.ts`
+（活体集比对，2026-12-02 补上）。
 
 **第二个漏做的（2026-12-03 补）**：`tests/frame-fixtures.spec.ts` 的 `startHarness` 同样把
 `path.join(base, 'project')` 直接喂给 `database.addRoot`。它的症状不是「列表空」而是
@@ -723,9 +724,10 @@ activeProject = await realpath(project)   // 而不是 activeProject = project
 - 「本机绿 + CI 红」先做符号链接 TMPDIR 复现；能复现就等于定位完成。
 - 修复后**必须同时跑两种 TMPDIR**：符号链接（复现原失败）与常规（回归），只跑一种会漏。
 
-**回归**：`tests/mobile-gateway-ws.spec.ts`（62 用例，覆盖会话列表 / fork / question-cancel /
+**回归**：`tests/mobile-ws.spec.ts`（62 用例，覆盖会话列表 / fork / question-cancel /
 approval replay / subscribe / 各类 options / host snapshot / agent-team / subagents /
-todos / goal / session-stats / 分块上传 / file-resolve）。
+todos / goal / session-stats / 分块上传 / file-resolve）；`tests/frame-fixtures.spec.ts`
+（活体集比对着色 workspaces 一条，路径口径同上）。
 
 **CI 矩阵**（`.github/workflows/ci.yml`）：`core` 是 `ubuntu-latest × {22.19.0, 24}` +
 `windows-latest × 24` 三个组合，macOS 的全量轮拆到 `core-macos`（只在打 tag 与
@@ -1234,7 +1236,7 @@ an endpoint outside the allowlist before touching the catalog」、`:217` 参数
 `@deepseek-ai/dsh-typert-protocol` 的 `lib/types/types.d.ts:363-368`），peer 的 principal
 由宿主进程内代码在创建时固定（同文件 `:380`），没有 wire 字段能改。桥因此只建**一个**
 owner peer 贯穿全部代理调用（`src/host/ws-host-services.ts:70-71`，注释：「一个 owner peer
-贯穿全部代理调用，与 mobile-gateway 的单 peer 模型一致」）。
+贯穿全部代理调用」）。
 
 设备维度全部落在桥这一层：
 
@@ -1478,7 +1480,7 @@ ignores a cache entry older than the 24h window。
 **铁律**：凡「运行时才知道」的装配事实（可选服务、登记表、内核目录），构造期只允许
 存**取它的方法**，不允许存**取到的值**。
 
-**回归锚**：`tests/mobile-gateway-ws.spec.ts` › 「answers hello from the runtime resolver
+**回归锚**：`tests/mobile-ws.spec.ts` › 「answers hello from the runtime resolver
 instead of the construction snapshot」；真机验证见 `STATUS.md` 2026-11-19 条目。
 
 
@@ -1596,7 +1598,7 @@ CI runner 更慢，连第一拍都抓不到 ⇒ `overHighWater` 一直是 0 ⇒ 
 **回归锚**：`tests/websocket-broadcast-backpressure.spec.ts` ›
 never negotiates permessage-deflate on the broadcast channel（钉住广播通道不协商压缩）+
 closes a connection that stays over the high-water mark twice（背压真的触发）；
-`tests/mobile-gateway-ws.spec.ts` › negotiates permessage-deflate when the client offers it /
+`tests/mobile-ws.spec.ts` › negotiates permessage-deflate when the client offers it /
 stays uncompressed when the client turns compression off（钉住 `/ws/mobile` 仍按 issue #29 开压缩）。
 
 ### 授权根是解析过的路径：拿外部路径去比，两边都要先 realpath
@@ -2080,3 +2082,100 @@ markdown 渲染器的灰色破图方块（`![](D:/…)` 被当本地图片去加
 给这类用例装 `globalThis.document` 最小壳即可 —— vitest 没配 jsdom。
 
 
+### 测试依赖真实网卡地址
+
+**症状**：一条用例在本地一直是绿的，在 GitHub Actions 上一直是红的，报的还是业务错
+「按「全部地址」筛完没有可用地址：这台机器此刻没有这一类地址，换个范围再发一次。」——
+可这跟断言的业务（这里是「面板点出来的动作能认得出」）毫无关系。
+
+**根因**：那条用例把 `listenerHost` 写成了**具体 IP**（`192.168.1.126`），而候选地址是
+`candidateUrlsFor` 现算的：它枚举**本机真实网卡**（`config-text.ts` 的 `detectEndpoints`），
+再用 `allowsAddress` 过滤 —— `allowsAddress` 对具体地址是**精确匹配**（`host === bind`），
+只有恰好有这张网卡的机器才留得下候选。于是「这台机器的网卡地址」成了用例的前置条件：
+开发机（eno1 恰是 `192.168.1.126`）绿，runner（网卡是 `10.x`）红。
+
+**现在怎么办**：测试里要枚举网卡，就**把网卡钉死**——`vi.mock('node:os')` 掉
+`networkInterfaces`，返回一张假网卡（保留 `homedir` / `hostname` 等其余导出，别把别的
+消费者一起炸了）。真要验「绑在某个具体地址上」，就把监听地址也写成假网卡里的那个地址，
+让绑定语义仍然被验证，但与宿主无关。别把「本机恰好有这张网卡」当成用例的前置条件。
+
+**回归锚**：`tests/remote-command.spec.ts` › `via 参数进审计：面板点出来的动作能认得出（issue #7）`
+（该 spec 已 mock `node:os`；改动假网卡地址即可让断言按预期失败）。
+
+---
+
+### 测试占位文件名必须跟生产口径走
+
+**症状**：CI 上 `core (windows-latest, …)` 与 `profile-install (windows-latest, …)` 稳定红，
+ubuntu / macOS 全绿（本机 Linux 也全绿）。两类断言：
+
+```text
+expected 'C:\...\dsh-cloudflared-race-71aRom\cloudflared' to be 'C:\...\dsh-cloudflared-race-71aRom\cloudflared.exe'
+AssertionError: expected 502 to be 201
+ApiError: Failed to download or unpack cloudflared. Check the network and retry, or set CLOUDFLARED_MIRROR.
+```
+
+**根因**：生产侧落盘名是**按平台算**的 —— `cloudflaredBinaryName()`
+（`src/host/cloudflared.ts:203-206`）在 win32 上返回 `cloudflared.exe`，其余平台是裸
+`cloudflared`。而两处测试把名字**写死**了：
+
+- `tests/cloudflared-deb-race.spec.ts` 的 mock 解包产物写死 `path.join(binDir, 'cloudflared')`，
+  断言也写死同一个字面量 —— 期望值与实际值只差一个 `.exe`，永远不可能相等。
+- `tests/tunnel-create-config.spec.ts` 的占位二进制写死 `path.join(binDir, 'cloudflared')`，
+  而生产 `ensureCloudflared()` → `findExistingCloudflared()` 只查
+  `path.join(dataDir, cloudflaredBinaryName())` —— Windows 上占位文件**不被识别**，
+  于是真去下载 cloudflared，下载在 Windows 上必然失败（`dpkg-deb` 只在 Linux 有，
+  tar 兜底又只给 Linux 候选）→ 502 `TUNNEL_DOWNLOAD_FAILED` → 10 条用例连坐。
+
+**现在怎么办**：测试里凡是造「生产会去认的文件名」，一律**调生产那个函数**取名，不要重写一遍：
+
+```ts
+import { cloudflaredBinaryName } from '../src/host/cloudflared.ts'
+const binaryName = cloudflaredBinaryName()
+await writeFile(path.join(binDir, binaryName), '#!/bin/sh\nexit 0\n')
+```
+
+落盘名、断言期望值、目录清单断言三处都用同一个 `binaryName`。别用「Linux 上的名字」
+推 Windows 上的名字 —— 平台差异是这类文件名的常态。
+
+**回归锚**：`tests/cloudflared-deb-race.spec.ts` › `解包出来的二进制落盘名与平台一致`；
+`tests/tunnel-create-config.spec.ts` › `POST /manage/cloudflare/create`（占位二进制被生产认出来，
+不再走下载路径）。
+
+---
+
+### 源码文本机检不能依赖 LF 行尾
+
+**症状**：CI 上 `core (windows-latest, …)` 红，ubuntu / macOS 全绿（本机 Linux 也全绿）。
+失败断言是机检自己抛的：
+
+```text
+AssertionError: ws-protocol.ts 里找不到 ServerFrameKind: expected null not to be null
+```
+
+**根因**：机检要读**源码文本**再按正则抠出类型定义，正则里写着 `\n\n`：
+
+```ts
+new RegExp(`export type ${typeName} =([\\s\\S]*?)\\n\\n`)
+```
+
+Windows 上 git 按 `core.autocrlf` 检出成 **CRLF**，源码里没有 `\n\n`（只有 `\r\n\r\n`），
+正则匹配不上 → 机检报「找不到这个类型」。**仓库 `.gitattributes` 只写了 `* text=auto`**，
+没有对 `.ts` 强制 LF，所以行尾归一没人负责 —— 读源码文本的测试必须自己兜。
+
+注意区分两种读法：`indexOf('export type X =')` + `slice` 的写法**不依赖行尾**
+（`tests/mobile-frame-contract.spec.ts` 就是这么写的，所以它在 Windows 上一直是绿的），
+只有把 `\n\n` 当分隔符的写法才会踩这条。
+
+**现在怎么办**：读源码文本后**先归一行尾**再上正则：
+
+```ts
+const protocol = readFileSync(new URL('../src/host/ws-protocol.ts', import.meta.url), 'utf8')
+  .replace(/\r\n/g, '\n')
+```
+
+别指望 checkout 配置（`.gitattributes` / `core.autocrlf`）替你解决 —— 那是仓库级决定，
+改它会影响所有人的检出行为；测试自己归一才是局部、可控的做法。
+
+**回归锚**：`tests/frame-fixtures.spec.ts` › `服务端帧类型词表与 AsyncAPI 对得上`
+（把 `src/host/ws-protocol.ts` 整文件转成 CRLF 后该用例仍应通过）。

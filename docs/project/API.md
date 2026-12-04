@@ -220,6 +220,27 @@ REST 调用全部失败。管理面则靠**端口分离**做拓扑级隔离 —�
 客户端在拼 `wss://` connection 时由客户端侧完成升级。Quick Tunnel 地址**临时且会漂移**，
 重建即换新 —— 客户端应用最新的 `url`，不要缓存。
 
+## 设备工具权限（回环管理面）
+
+设备工具（`phone_*`）的**模块级授权**落在 `device_tool_permissions` 表：7 个模块
+（`calendar` / `reminders` / `location` / `photos` / `music` / `health` / `alarms`）各一个布尔。
+
+手机端只能**请求**授权（`device-tools-register` 帧带 `permissionChanges` 补丁），真正
+「谁被允许读哪些手机数据」的裁决权在桌面端 —— 没有这个端点，授权就只能靠手机自己说，
+用户在电脑上没有任何办法收回。
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| `POST` | `/manage/devices/{deviceId}/permissions` | 请求体 `{ "permissions": { "<模块>": true\|false } }`，**只接受这一个键**；值为「模块 → 布尔」的**补丁**（未列出的模块保持原值）。模块名必须是已知的 7 个之一，未知模块回 `400 BAD_REQUEST`；设备不存在回 `404 NOT_FOUND`。响应 `200 { permissions }`（合并后的完整映射）。**改动立即生效**：在途调用被取消、手机收到一帧 `device-tools-permissions` 权限同步 |
+
+```sh
+curl -X POST http://127.0.0.1:3090/manage/devices/DEVICE_ID/permissions \
+  -H 'Content-Type: application/json' \
+  -d '{"permissions":{"photos":false,"health":true}}'
+```
+
+审计：每次改动写一条 `device.tool-permissions`（含 `deviceId` 与补丁内容），**不落令牌**。
+
 ## 管理文件
 
 > WS 客户端优先用帧：浏览/写/改名/删除/回收站分别是 `file-list`、`file-write`、`file-rename`、
@@ -805,6 +826,7 @@ DSH 的 `assistant/chunk` 不直接泄漏为私有 wire。插件将文本和思�
 - `chat.tool.call`：`{callId, name, arguments, turn, step}` —— 工具开始执行（参数已定稿）。按 `callId` 去重，同 id 的后到帧覆盖 preparing/running 态。
 - `chat.tool.result`：`{turn, step, message, error?}` —— `message` 是持久化工具消息（`role:'tool'`、`toolCallId`、`isError`、`content[{type,text}]`）；`error.code` 是内核侧失败分类（`TOOL_OUTCOME_UNKNOWN` / `TOOL_NOT_STARTED` / `ASK_CANCELLED` 等，**不是桥的枚举**，客户端按已知值出「失败/已取消」态、未知值降级为失败）。exit code 不是协议字段：官方客户端从结果文本尾部的 `[exit code: N]` / `[killed by signal: X]` 标记解析。
 - `chat.message.delta` 的 `kind` 扩展：`tool-call`（参数流式生成中，官方 preparing 态，`callId`/`name`/`argumentsDelta` 宽容透传）与 `tool-call-end`（block-end 参数定稿边界）。**老客户端必须忽略未知 kind**，不得当文本渲染。
+- `chat.message.delta` 的 `binaryCopied` 标记（2026-12-03）：文本增量会**同时**走二进制块（`binary-framing-v1`，`BINARY_KIND_DELTA`）与文本事件两条路。凡已发过二进制副本的那条文本事件，`data` 里多一个 `binaryCopied: true`。客户端见到它就**丢弃这一份**（正文已经在二进制块里），否则同一段正文会渲染两遍（真机实测 `ok` → `okok`）。不认这个字段的老客户端照旧按 `text` 渲染，行为不变；只收文本的客户端也可以完全忽略二进制块。
 
 ### 哪条 `chat.message.committed` 才是「回答写完了」（`hasReplyContent`）
 
@@ -979,6 +1001,20 @@ WS 一侧同一套语义：`file-resolve` 只认**相对会话授权根**的 wir
 为什么这两位不按「没 Remote 就不发位」处理：它们各自包住**读/写两面**，写在缺 Remote 时本来就有
 结构化的 `unsupported` 应答（老内核），把读面也一起藏起来反而让客户端连「队列里有几条」都看不见。
 
+**2026-12-03 新增的位**（issue `IKZX7G` / `IL00L0`）：
+
+| 能力位 | 契约依据（AsyncAPI 帧） | 运行时降级 |
+| --- | --- | --- |
+| `workspace-changes-v1` | `workspace-changes-summary` / `workspace-changes-diff` | 依赖内核可选服务 `workspaceChanges`；缺席时**不发位**，两个帧回 `workspace-changes-unavailable` |
+| `tool-result-images-v1` | 事件帧的 `images` 字段（`tool/result` / `tool/ptc-dispatch` / `tool/code-dispatch`） | **固定发位** —— 图片引用是宿主会话附件的既有通道，没有「服务在不在」这回事 |
+| `device-tools-v1` | `device-tools-register` / `device-tools-status` / `device-tool-result` / `device-tool-cancelled`（请求侧）+ `device-tools-registered` / `device-tools-status` / `device-tool-invoke` / `device-tool-cancel` / `device-tools-permissions`（应答侧） | 依赖内核 `tools` 注册表与设备工具 broker；两者任一缺席**不发位** |
+| `schedule-management-v2` | `schedule-list`（宿主级分页）/ `schedule-edit` / `schedule-delete-inactive` | 与 `chat-schedules-v1` 同一条 schedule Remote：**位照发**，缺服务时回 `schedule/unavailable` |
+| `plugin-management-v1` | `plugin-catalog` / `plugin-inspect` / `plugin-install` / `plugin-install-status` / `plugin-install-cancel` / `plugin-remove` / `plugin-update` / `plugin-versions` / `plugin-registries` / `plugin-settings` / `plugin-settings-mutate` / `plugin-bundle-set-enabled` / `plugin-entry-set-enabled` / `plugin-version-exemptions` / `plugin-version-exemption-set` | **固定发位** —— 全部经 `kernel-allowlist.ts` 落到内核 `pluginManager/*`；端点不在内核目录时回结构化错误帧 |
+| `plugin-updates-v1` | `plugin-update-state`（进度推送）/ `plugin-update-result`（两层结果） | **固定发位**；进度只发给发起方 —— 别的连接收不到 |
+| `turn-outline-v1` | `turn-outline-updated` | **位照发** —— 宿主是否加载 `session-turn-outline` 单元由部署决定，客户端靠**有没有收到帧**判断有无内容，不靠能力位 |
+| `speech-input-v1` | 八个语音帧（`speech-catalog` … `speech-cancel`） | 与 `speech-transcription-v1`（REST 对等面）并存：**位照发**，内核没装语音包时 `speech-catalog` 回 `available:false` |
+| `image-binary-v1` | `image-upload-open` / `image-upload-finish` / `image-upload-cancel` / `image-download-open` / `image-download-read`（请求侧）+ `image-upload-opened` / `image-upload-chunk-accepted` / `image-upload-completed` / `image-upload-cancelled` / `image-download-opened` / `image-download-chunk`（应答侧） | **固定发位** —— 帧本身不需要内核能力；宿主不支持流式图片上传时 `image-upload-completed` 回 `fallback:'inline-base64'` |
+
 **2026-11-28 新增的位**（会话置顶；只有帧，没有 REST —— 新能力只进 `/ws/mobile`）：
 
 | 能力位 | 契约依据（AsyncAPI 帧） | 运行时降级 |
@@ -1044,9 +1080,104 @@ data 字段与实时路径**一致**（只多 `replayed`）；数据来自适配
 
 ## 移动端网关 WebSocket (/ws/mobile)
 
-v2.8 新增，**现在是桥的第一协议面**：新能力只在这里落帧（见上文「协议面状态与弃用表」）。独立于 `/api/v1/events`（单向广播，老协议，仅作断线兜底）的双向请求/响应通道，专供移动端客户端，协议形参考上游 `dsh-plugin-mobile-gateway`：连接即推 `hello`，客户端发 `{type: …}` 帧，服务端回 `{kind: …}` 响应帧，并可主动推送 `event` 帧（审批与提问卡片就是 `chat.approval.*` / `chat.userQuestions/*` 载荷，不是专用 kind）。
+v2.8 新增，**现在是桥的第一协议面**：新能力只在这里落帧（见上文「协议面状态与弃用表」）。独立于 `/api/v1/events`（单向广播，老协议，仅作断线兜底）的双向请求/响应通道，专供移动端客户端，协议形与移动端协议一致：连接即推 `hello`，客户端发 `{type: …}` 帧，服务端回 `{kind: …}` 响应帧，并可主动推送 `event` 帧（审批与提问卡片就是 `chat.approval.*` / `chat.userQuestions/*` 载荷，不是专用 kind）。
 
 **帧优先，REST 兜底**：移动端业务（发消息、查历史、选模型、回复审批/提问、执行命令、文件下载）优先走帧；REST `/api/v1` 是老协议，已冻结并逐步下线，只服务未升级的客户端与没有帧等价物的能力（例外表见「协议面状态与弃用表」§3）。两条通道共享同一套设备 token / loopback admin 鉴权与 scope/root/session 授权。
+
+### 分信道与二进制分帧（2026-12-03 起，能力位 `split-channels-v1` / `binary-framing-v1`）
+
+这两项是**纯增量**：客户端不声明时行为与引入前逐字相同。
+
+**分信道**：客户端在 upgrade 请求头里声明 `X-DSH-Channel: control | conversation`。
+服务端**精确匹配**——缺省、空值、不认识的值一律按 `legacy` 处理（不做大小写归一：
+认错道比当没分道更容易查出来）。三值的语义：
+
+| 通道 | 收什么 | 发什么 |
+| --- | --- | --- |
+| `legacy`（老客户端） | 全部请求 | 全部推送（行为与引入前一致） |
+| `control` | 控制面请求（除会话面四帧） | 交互与元数据推送 |
+| `conversation` | 会话面四帧（`message` / `history` / `subscribe` / `unsubscribe`）与 `ping` | 会话流事件（`chat.message.delta` / `chat.message.committed` / `chat.deliverables.presented` / `chat.turn.failed` / `chat.session.*`） |
+
+跨道请求回**错误帧**（不是关连接）：`{kind:'error', data:{code:'wrong-channel', requestType:'<帧名>', requestId?, message:'Request belongs to the other mobile channel'}}`。
+推送分流：会话流事件只发 `conversation` + `legacy`；交互类与投影快照（`queue-item-updated` / `goal-updated` / `turn-outline-updated`）只发 `control` + `legacy`。
+`hello` 帧多一个 `channel` 字段告诉客户端「你这条连接协商到了哪条道」。
+
+**二进制分帧**：文件字节可以走**二进制 WS 帧**（零膨胀），base64 文本帧**仍并存**（老客户端不受影响）。两条路径共用同一份传输状态、同一个 `uploadId`/`transferId`、同一份 SHA-256 校验与同一套 offset 连续性判据 —— 换一种取字节的方式不会得到两套语义。
+帧头 64 字节（`magic` = `DSHB`）：
+
+| 偏移 | 字段 | 说明 |
+| --- | --- | --- |
+| 0–4 | `magic` | 固定 `DSHB` |
+| 4 | `version` | 当前 `1` |
+| 5 | `kind` | `1` = 上传块，`2` = 下载块 |
+| 6 | `flags` | 只定义了 `EOF` 位；其余位非零即拒 |
+| 7 | `reserved` | 必须为 0 |
+| 8–16 | `sequence` | 大端 uint64，每连接单调，从 1 起 |
+| 16–20 | `index` | 大端 uint32（流式分片序号，当前按整块传，恒 0） |
+| 20–24 | `count` | 大端 uint32（分片总数，当前恒 0） |
+| 24–28 | `total` | 大端 uint32（逻辑消息总长） |
+| 28–32 | `size` | 大端 uint32（本片长度） |
+| 32–48 | `id` | 16 字节原始 UUID（`uploadId` / `transferId`） |
+| 48–56 | `offset` | 大端 uint64（本片起始偏移） |
+| 56–64 | `reserved` | 必须为 0 |
+| 64– | `payload` | 裸字节 |
+
+坏头一律被拒并回错误帧（不回显字节，避免把二进制噪声灌进日志）：`binary/too-short` / `bad-magic` / `bad-version` / `bad-flags` / `bad-reserved` / `size-mismatch` / `bad-id`。
+入站上传块另有归属校验：必须属本连接、`offset` 必须等于下一个期望字节、长度非空且不超过 `chunkBytes`、不得超过声明的总大小。
+
+**图片走二进制（kind=4，2026-12-03 起，能力位 `image-binary-v1`）**：图片**不是**文件，
+判据也不同 —— 文件属**授权根**（路径在根下），图片属**会话**（attachments，归属靠 `sessionId`）。
+所以图片另开一条面：自己的帧、自己的 scope（上传 `files.write` / 下载 `files.read`）、自己的 spool。
+
+| 方向 | 帧 | 说明 |
+| --- | --- | --- |
+| 上传 | `image-upload-open` → 二进制块（kind=4）→ `image-upload-finish` | 预检（`requestId`/`sessionId`/`name`/`mediaType`/`size`/`sha256`）+ 会话归属 + `files.write` + 声明上限 |
+| 上传回执 | `image-upload-opened` / `image-upload-chunk-accepted` / `image-upload-completed` / `image-upload-cancelled` | 元信息走文本帧、字节走二进制块（与文件那条同构） |
+| 下载 | `image-download-open` → `image-download-read` → 二进制块（kind=4） | 按会话 + `attachmentId` 取字节，按 `offset` 连续读 |
+| 下载回执 | `image-download-opened` / `image-download-chunk` | `image-download-chunk` 回元数据，二进制块是字节本体 |
+
+要点：
+
+- **零膨胀**：交到内核手上的是**字节流**（`AsyncIterable<Uint8Array>`），不是 base64 字符串。
+  base64 把 N 字节放大成 1.33N，再被 JSON 转义一次；1 MiB 的图会变成 1.33 MiB 的字符串。
+  桥跑在宿主进程里，涨爆的是宿主。
+- **换的是图片形态凭证**：内核的流式图片上传给回 `receiptId` + 图片 `attachmentId`
+  （文件那条给的是文件 `receiptId`，把文件凭证当图片塞进消息会丢图）。
+- **回落是显式的**：宿主不支持流式图片上传时，`image-upload-completed` 回
+  `fallback: 'inline-base64'` —— 由客户端决定改成内联 base64 发图，桥不替客户端改协议，
+  也不假装成功。
+- **完整性**：上传结束核对 SHA-256（与声明不一致即拒并清理 spool）；块必须 `offset` 连续、
+  属本连接；跨连接不能接手别人的上传。
+- **上限**：单张 8 MiB、每块 256 KiB、每连接并发 4 张。
+- **媒体类型**只认 `image/png` / `image/jpeg` / `image/gif` / `image/webp`，其余拒绝。
+
+**消息增量也走二进制（kind=3，2026-12-03 起）**：帧类型 `3` 表示消息增量，载荷**自包含**——
+
+```
+sessionId \0 kind \0 index \0 turn \0 step \0 正文
+```
+
+五个字段用 NUL 分隔，正文是剩余全部字节（正文里出现 NUL 不影响解析：正文按长度取，不按分隔符切）。
+一条二进制块 = 一条完整的 `chat.message.delta`，**不是**文本帧的补充片段。
+
+- **只转文本增量**：`data.kind === 'text'`。`reasoning` / `tool-call` 增量不转 —— 语义不同、体积收益小，
+  混进同一条二进制通道会让客户端多一套分支而换不到东西。
+- **两条路径并行**：文本帧照发（老客户端的唯一来源），二进制块同时发（新客户端用）。
+  **文本帧是权威**，二进制块只是副本；丢了块不影响正确性（下一块补上）。
+- **会话标识不进帧头**：帧头的 16 字节 `id` 是 UUID 形态，给文件传输用；会话标识不保证是 UUID
+  （可以是 `sess-1` 这类），放载荷前缀。
+- **不进反压队列**：二进制增量直接 `send(binary:true)`，不占 512 深度队列 ——
+  增量是可丢的副本，文本帧才是权威。
+
+**为什么值得做（实测）**：一帧 JSON 增量有约 167 B 固定开销（`kind`/信封/`sessionId`/`id`/`time`/
+`index`/`turn`/`step`），正文 8 字时膨胀 8.0×、40 字 2.4×、200 字 1.3×。200 帧的回复
+JSON 合计 58 400 B，裸字节 12 000 B（**省 79.5%**）。对比文件的 base64 膨胀只有 1.33× ——
+**消息流比文件更值得二进制**。
+
+**WS 压缩阈值同步下调（1024 → 256）**：桥的 `permessage-deflate` 此前 `threshold: 1024`，
+而一帧增量只有几百字节 ⇒ **每帧都不压缩**；又因 `noContextTakeover`，每帧独立压、拿不到跨帧字典。
+降到 256 让仍走文本路径的老客户端也能受益（单帧 deflate 约省 1.5–2×），且**协议与客户端零改动**。
+它替代不了二进制帧（改不掉 JSON 的固定开销），两者并存。
 
 ### 端点与鉴权
 
@@ -1133,6 +1264,12 @@ v2.8 新增，**现在是桥的第一协议面**：新能力只在这里落帧�
 | `default-model` / `save-default-model` | 读/保存默认模型 | `provider`, `model`, `reasoningEffort?` |
 | `models` / `providers` | 模型目录与供应商 | — |
 | `commands` / `command-options` / `command-select` | 命令目录与通用二级菜单 | `command-options`：`sessionId`、`command`（仅 `model`/`permission`）；`command-select`：再加 `optionId`（model 的 id 为 base64url 的 `[provider,model]`，opaque 原样回传；permission 为档位 value，提交走 `/permission <id>`） |
+| `workspace-changes-summary` | 拉会话某轮改动摘要（能力位 `workspace-changes-v1`，2026-12-03） | `requestId`（≤128）,`sessionId`（≤2048）,`seq`（非负安全整数）；应答 `workspace-changes-summary` 带 `{requestId,sessionId,seq,summary}`，`summary` 为 `{turn,total,added,deleted,files[]}`，**不含 cwd 与快照 ID**；`files` 保留原始数组下标供 diff 定位。要 `chat.read` 且会话可见；缺内核可选服务 `workspaceChanges` 回 `workspace-changes-unavailable`，无该轮摘要回 `workspace-changes-missing` |
+| `workspace-changes-diff` | 拉单个改动文件的行级差异（同上能力位） | 另带 `index`（摘要 `files` 数组下标，非负整数）；应答 `workspace-changes-diff` 带 `{requestId,sessionId,seq,index,diff}`，`diff` 为 `{kind:'text'\|'binary'\|'oversized',...}`，text 带 `hunks[]`（每行保留 `+`/`-`/空格前缀） |
+| `device-tools-register` | 手机登记能力模块（能力位 `device-tools-v1`，2026-12-03） | `version`(1),`requestId`（≤128）,`capabilityRevision`（≥1 的单调计数）,`platform?`('ios'\|'android'),`modules[]`（≤7 项，`{id,enabled,available,tools?}`；**不写 `tools` 表示该模块用旧版工具集**，写了则与服务端工具目录取交集，手机不能自造能力）,`permissionChanges?`（7 模块的布尔补丁；给未同时 enabled+available 的模块授权会被拒 `permission_save_failed`）。应答 `device-tools-registered` 带新的 `connectionLeaseId` 与生效权限 |
+| `device-tools-status` | 问本连接是否已登记 | `version`(1),`requestId`；应答 `device-tools-status` 带 `status` = `registered`\|`not-registered`，只有**登记 owner 连接**看得到模块与权限 |
+| `device-tool-result` | 回设备工具调用结果 | `version`(1),`invocationId`,`connectionLeaseId`,`status`='success'\|'error',`result?`,`error?`（`error.code` 须匹配 `^[a-z_]{1,64}$`）；租约不符（`stale_lease`）或超 128 KiB（`result_too_large`）会被拒 |
+| `device-tool-cancelled` | 回「本次调用已被手机取消」 | `version`(1),`invocationId`,`connectionLeaseId` |
 | `command-execute` | 执行斜杠命令 | `line`, `ui.kind` ('immediate'|'input'|'select'), `source` ('host'|'skill') |
 | `select-model` | 切换当前会话模型 | `sessionId`, `provider`, `model`, `reasoningEffort?` |
 | `permission-options` / `permission` | 权限档位 | `permission`：`sessionId`、`name`（走官方 `/permission <name>` 命令，不触发模型，回 `{set,commandId,result}`） |
@@ -1141,7 +1278,7 @@ v2.8 新增，**现在是桥的第一协议面**：新能力只在这里落帧�
 | `tasks` / `goal` | 任务列表/当前目标基线（只读会话投影） | `sessionId`；回 `asOfSeq` + `todos`/`goal`，未写入过为 `null` |
 | `goal-edit` / `goal-pause` / `goal-resume` / `goal-clear` | 当前目标写操作（compare-and-set） | `sessionId`, `ref:{id,revision}`，edit 另带 `objective?`/`maxGoalRounds?`；代理内核 goals Remote，老内核回 `unsupported` 走 REST |
 | `session-queues` | 读当前会话的排队队列（issue IKX1ZM） | `sessionId`；读会话投影 `inbox`（`next-turn`/`next-step` 两个槽位）并归一成 `queue: QueueEntry[]`，**不**走内核 `session/state`（冷会话那里 `queue` 是 `null`）。无会话返回 `SESSION_NOT_FOUND` |
-| `queue-update` | 改一条排队项（撤回/改插话/改文本） | `sessionId` + `inboxId`（或别名 `requestId`）+ `action:'remove'\|'steer'\|'edit'`，edit 必带非空 `text`；代理内核 `session/updateQueue`（`{request:{sessionId,itemId,action}}`），成功回 `queue-updated` 带重读的整份 `queue`；内核错误码原样透传（如 `QUEUE_TOO_LATE`/`TURN_ENDED`），老内核回 `unsupported` |
+| `queue-update` | 改一条排队项（撤回/改插话/改文本） | `sessionId` + `itemId`（别名 `inboxId`/`requestId`）+ `action:'remove'\|'steer'\|'edit'`，edit 必带非空 `text` 或 `textParts`（1–100 个 `text`/`quote` 部分，与 `text` 互斥，`quote` 以 `> ` 段落落到正文）；代理内核 `session/updateQueue`（`{request:{sessionId,itemId,action}}`），成功回 `queue-updated` 带重读的整份 `queue`；内核错误码原样透传（如 `QUEUE_TOO_LATE`/`TURN_ENDED`），老内核回 `unsupported` |
 | `goals-get` | 读当前目标**含 activation**（issue IKX1ZM） | `sessionId`（内核侧 `agentId`）；代理内核 `goals/get`，回 `{goal: GoalView\|null, activation:'armed'\|'disarmed'}`。`goal` 投影**故意不含** activation，所以这个能力只能走 Remote；老内核回 `unsupported` |
 | `plugin-catalog` / `plugin-inspect` / `plugin-install` / `plugin-settings` | 插件管理（paired 控制连接） | — |
 | `agent-presets` / `session-agent-preset` / `select-agent-preset` | Agent 预设 | `agent-presets` 列清单；`session-agent-preset`（`sessionId`+`agentPresetId`，锁定后不可改）与 `select-agent-preset`（`sessionId`+`agentPresetId`，为会话选一个预设）**均已实现**，二者应答都是 `kind:'sent'` + `data.type` 为同名帧（配对应看 `data.type`，别只看 kind） |
@@ -1159,15 +1296,46 @@ v2.8 新增，**现在是桥的第一协议面**：新能力只在这里落帧�
 | `agent-team` / `subagents` | 智能体团队/子会话目录（只读会话投影） | `sessionId`, `requestId?`（应答回显，见上）；回 `projectionState:'ready'|'unavailable'|'migration-required'` |
 | `subagent-history` | 子会话历史（能力位 `subagent-history-v1`，2026-11-28） | `leadSessionId`,`subagentId`,`beforeSeq?`,`maxMessages?`；先按投影验成员关系（非成员回 `SUBAGENT_NOT_FOUND`），再代理内核 `sessions.history`；回 `subagent-history {leadSessionId,subagentId,events,hasMore,…}`；需 `chat.read` |
 | `speech-catalog` / `speech-subscribe` / `speech-unsubscribe` / `speech-configure` / `speech-prepare` / `speech-cancel-preparation` / `speech-transcribe` / `speech-cancel` | 官方语音输入（纯代理内核 speech Remote） | `requestId?`（应答回显；`speech-state` 等推送帧自带的是订阅上下文里那个 id，不跟随本次请求），transcribe 带 `audioBase64`（16k PCM16 WAV，≤4 MiB）、`providerId?`、`language?` |
-| `schedule-catalog` / `schedule-list` / `schedule-history` / `schedule-update` / `schedule-delete` | 定时任务（代理内核 schedule Remote，DSH 0.2.2 记录面） | catalog 无会话；其余带 `sessionId`；update 带完整 `expected`+`change`（桥只取 `expected.updatedAt` 做 `expectedUpdatedAt` 乐观并发，`change` 即 `patch.timing`）；回程记录按旧形状呈现（`sessionId` 从内核 `target` 派生，`paused`/`ended` → `inactive`，新字段原样透传）；**scope：catalog/list/history 需 `chat.read`，update/delete 需 `chat.write`** |
+| `schedule-catalog` / `schedule-list` / `schedule-history` / `schedule-update` / `schedule-delete` | 定时任务（代理内核 schedule Remote，DSH 0.2.2 记录面） | catalog 无会话；其余带 `sessionId`； **`schedule-list` 支持宿主级分页**（能力位 `schedule-management-v2`）：给 `active?`（布尔）/ `limit?`（1–500，默认 100）/ `offset?`（≥0，默认 0）即走内核 `schedule/list` 的宿主级任务视图，回 `{items, shown, total, limit, offset}`；与 `sessionId` **互斥**（同给回 `BAD_REQUEST`）；只给 `sessionId` 是旧口径（会话维度，且只列 `status==='active'` 的任务）。`schedule-delete-inactive` 是全局清理，**必须带 `confirm:true`**，否则回 `BAD_REQUEST`；update 带完整 `expected`+`change`（桥只取 `expected.updatedAt` 做 `expectedUpdatedAt` 乐观并发，`change` 即 `patch.timing`）；回程记录按旧形状呈现（`sessionId` 从内核 `target` 派生，`paused`/`ended` → `inactive`，新字段原样透传）；**scope：catalog/list/history 需 `chat.read`，update/delete 需 `chat.write`** |
 | `kernel-call` | 通用内核调用（**仅 `dshrb-v1`**，issue #26 阶段 5；不按业务类目造新帧，端点名走内核描述符） | `callId`（客户端自铸，重试带同一个即按 `(principal,callId)` 幂等回放，24 h）、`endpoint`（内核原名 `namespace/method`，桥不维护第二份端点表）、`args?`（严格按描述符键集，多/漏键本地拒）。回一帧 `kernel-call-result`；授权失败在结果帧 `ok:false`（`METHOD_NOT_ALLOWED`，先于目录查询 ⇒ 不可拿错误码探端点存在性）、`kernel/endpoint-unknown`、`call/in-flight`、`call/cancelled`、端点自身错误。帧形状错回 `error BAD_REQUEST`；清单里没提供 `dshrb-v1` 的连接上不启用（老连接的能力面里没有这帧）；流式端点结果为 `{frames,truncated?}`（默认收 64 帧） |
 | `kernel-call-cancel` | 取消一次在飞行中的内核调用（**仅 `dshrb-v1`**） | `callId`；尽力而为 —— 已结算的调用结果帧照样会来，客户端按 `callId` 去重。匹配不到在飞行的调用回 `error code:'call/not-found'`；被取消的那次以结果帧 `ok:false` + `call/cancelled` 结算，且**不进幂等**（重试应真的重试） |
 | `plugin-detail` | 读某个插件包的详情（issue #26 阶段 7） | `{name, language?, options?}`；响应为同 kind 帧，`data` 为 `{ok:true, value}` 或 `{ok:false, error:{code,message}}`（+ `requestId` 回显）；需 `settings.*` scope |
 | `plugin-install-status` | 查一次安装的进度（`installId` 是 `plugin-install` 返回值里的 id，issue #26 阶段 7） | `{installId}`；响应为同 kind 帧，`data` 为 `{ok:true, value}` 或 `{ok:false, error:{code,message}}`（+ `requestId` 回显）；需 `settings.*` scope |
 | `plugin-remove` | 卸载已安装的插件包（issue #26 阶段 7） | `{name}`；响应为同 kind 帧，`data` 为 `{ok:true, value}` 或 `{ok:false, error:{code,message}}`（+ `requestId` 回显）；需 `settings.*` scope |
-| `plugin-update` | 更新已安装的插件包（可指定版本，issue #26 阶段 7） | `{name, version?, options?}`；响应为同 kind 帧，`data` 为 `{ok:true, value}` 或 `{ok:false, error:{code,message}}`（+ `requestId` 回显）；需 `settings.*` scope |
+| `plugin-update` | 更新已安装的插件包（可指定版本，issue #26 阶段 7） | `{name, version?, options?}`； **应答 kind 是 `plugin-update-result`**（不是同名）；帧的 `requestId` 会透传给内核 `updateBundle` 的 `options.requestId`，这样内核的 `plugin-manager/update-state` 事件才对得上号 —— 进度帧 `plugin-update-state {requestId, step}` **只发给发起这次更新的那条连接**，`step` ∈ `checking`/`removing`/`installing`/`restoring`；响应为同 kind 帧，`data` 为 `{ok:true, value}` 或 `{ok:false, error:{code,message}}`（+ `requestId` 回显）；需 `settings.*` scope。**两层结果与断线核实语义见下方「插件更新的两层结果与断线核实」** |
 | `plugin-versions` | 列某个插件包已发布的版本（issue #26 阶段 7） | `{name, options?}`；响应为同 kind 帧，`data` 为 `{ok:true, value}` 或 `{ok:false, error:{code,message}}`（+ `requestId` 回显）；需 `settings.*` scope |
 | `plugin-registries` | 列已配置的插件源（issue #26 阶段 7） | `{}`（无参）；响应为同 kind 帧，`data` 为 `{ok:true, value}` 或 `{ok:false, error:{code,message}}`（+ `requestId` 回显）；需 `settings.*` scope |
+| `plugin-install-cancel` | 取消一次插件安装（能力位 `plugin-management-v1`） | `{installId}`；落点 `pluginManager/cancelInstall`（内核 `requestId` 即手机的 `installId`）；回包带 `{status:'cancelled'\|'too-late'\|'not-running'}`；缺 `installId` 回 `BAD_REQUEST`；需 `settings.write` |
+| `plugin-bundle-set-enabled` | 开关一个插件包（能力位 `plugin-management-v1`） | `{name, enabled}`（`enabled` 必须是布尔）；落点 `pluginManager/setBundleEnabled`；需 `settings.write` |
+| `plugin-entry-set-enabled` | 开关一个插件条目（能力位 `plugin-management-v1`） | `{id, enabled}`（`enabled` 必须是布尔）；落点 `pluginManager/setPluginEnabled`；需 `settings.write` |
+| `plugin-settings-mutate` | 改插件设置命名空间（能力位 `plugin-management-v1`） | `{ns, expectedRevision, ops[]}`；`expectedRevision` 是**必填的非负安全整数**（CAS，缺省即拒）；`ops` 为 1–100 个 `{op:'set'\|'unset', path:[…], value?}`；落点是桥既有的命名空间写入路径（不另写一份校验）；缺命名空间写入服务回 `PLUGIN_SETTINGS_UNAVAILABLE`；需 `settings.write` |
+| `plugin-version-exemptions` | 列版本豁免（能力位 `plugin-management-v1`） | 无参；落点 `pluginManager/listVersionExemptions`；需 `settings.read` |
+
+### 插件更新的两层结果与断线核实
+
+`plugin-update` 的结果是**两层**的，别只读外层：
+
+- **外层** `PluginUpdateResult`：`{from, to, step}`，`step` ∈ `check` / `remove` / `install`；
+  另有可选的 `restore: ChangeResult` —— 只在**目标安装失败或被取消、而旧版本已经被移除**时出现，
+  表示「回滚旧版本」的结果。
+- **内层** `ChangeResult`：`{changed, application, stage, target, …}`，
+  `application` ∈ `applied` / `restart-required` / `overridden` / `failed` / `cancelled`。
+  `restart-required` 要提示用户重启 DSH 再重新查目录。
+
+`restore.application === 'failed'` 时 UI 必须**显式**显示「恢复失败」，并给出刷新、
+诊断信息与 Host 日志入口 —— 这不是「更新失败」的一种普通形态，它是**旧版本也没了**。
+
+**断线核实（客户端纪律，服务端没有专门帧）**：
+
+1. 连接中断后**重新请求 `plugin-catalog`**，以目录里的实际版本与错误状态核实结果。
+2. `plugin-install-status` 查的是**安装子任务**，**不代表整个更新与恢复过程完成**。
+3. 客户端必须保留「**结果待核实**」状态：断线**既不能**直接标成成功，**也不能**直接标成失败。
+4. **不要自动再发一次更新** —— 更新可能是幂等的，也可能不是，重发等于赌。
+5. 进度帧的 `restoring` 只表示**开始**恢复，最终以 `restore` 结果或重连后的实际目录为准。
+
+第 3、4 条是**客户端的义务**而不是桥的义务：桥这边已经把该发的都发了（两层结果 +
+进度 + 目录可重查），「断线后怎么办」是 App 侧的状态机。
+| `plugin-version-exemption-set` | 设一条版本豁免（能力位 `plugin-management-v1`） | `{packageVersion, runtimeVersion, enabled, acceptRisk?}`（`enabled` 必须是布尔）；落点 `pluginManager/setVersionExemption`；需 `settings.write` |
 | `schedule-create` | 创建定时任务（`request` 原样透传内核 `schedule/create`，issue #26 阶段 7） | `{request}`；响应为同 kind 帧，`data` 为 `{ok:true, value}` 或 `{ok:false, error:{code,message}}`（+ `requestId` 回显）；需 `chat.write` scope |
 | `schedule-edit` | 编辑定时任务（`request` 原样透传内核 `schedule/edit`，issue #26 阶段 7） | `{request}`；响应为同 kind 帧，`data` 为 `{ok:true, value}` 或 `{ok:false, error:{code,message}}`（+ `requestId` 回显）；需 `chat.write` scope |
 | `schedule-view` | 读单条定时任务（`request` 原样透传内核 `schedule/view`，issue #26 阶段 7） | `{request}`；响应为同 kind 帧，`data` 为 `{ok:true, value}` 或 `{ok:false, error:{code,message}}`（+ `requestId` 回显）；需 `chat.read` scope |
@@ -1215,12 +1383,19 @@ v2.8 新增，**现在是桥的第一协议面**：新能力只在这里落帧�
 | `session-cancelled` | 会话取消回执 |
 | `session-created` / `session-archived` / `session-pinned` / `session-unpinned` / `session-renamed` / `session-waited` / `fork` / `workspace-create` / `workspace-updated` / `workspace-deleted` | 会话与工作区生命周期（`session-created` 带 `{sessionId, rootId \| workspaceId, agentPreset?}`；`session-pinned`/`session-unpinned` 带 `{sessionId, pinnedSessionIds}`；`workspace-updated` 带 `{workspace}`，`workspace-deleted` 带 `{workspaceId}`） |
 | `error` | 错误（不回显绝对路径）；**带** `data.requestId` 与 `data.requestType`——前者钉到具体在途请求，后者说明是哪类请求。分发**前**的拒绝（`UNKNOWN_TYPE`/`INVALID_FRAME`/`MISSING_TYPE`）没有 `requestType`（没有处理器可署名）；`UNKNOWN_TYPE` 仍带 `requestId`（若请求给了） |
+| `device-tools-registered` | 登记回执（能力位 `device-tools-v1`）：带新 `connectionLeaseId`、`capabilityRevision`、`permissions` 与 `modules` |
+| `device-tools-status` | 登记状态应答：`{requestId,status,statusQuery,connectionLeaseId?,capabilityRevision?,permissions?,modules?}` |
+| `device-tool-invoke` | 请手机执行一项能力（能力位 `device-tools-v1`）：带 `invocationId`,`connectionLeaseId`,`sessionId`,`toolCallId`,`tool`,`arguments`,`timeoutMs`（120000）,`consentContext`。**写入类工具**在手机于结果回来前断开时降级为 `outcome_unknown`（可能已写入，不得盲目换 id 重试） |
+| `device-tool-cancel` | 中止一次在飞调用（超时/abort 时发） |
+| `device-tools-permissions` | 权限变更推送（撤销模块时先取消该模块在飞调用） |
+| `workspace-changes-summary` / `workspace-changes-diff` | 工作区变更摘要与差异应答（能力位 `workspace-changes-v1`），字段见上表 |
 | `event` | 内部事件透传（与 `/api/v1/events` 同源，受 scope/授权过滤）；推送帧，不带 `requestId` |
 | `tasks` / `goal` / `goal-edit` / `goal-pause` / `goal-resume` / `goal-clear` | 任务/目标投影（tasks/goal 读基线，goal-* 为写应答带新 `ref` 或 `cleared:true`）。`goal-clear` 另带 `clearedAt` 与内核返回的墓碑 `ref`（revision = 清除前 + 1）。目标变化现在有推送帧 `goal-updated`（见下），不再要求客户端轮询 |
 | `session-queues` / `queue-updated` | 队列读/写的同名应答：`{sessionId, queue: QueueEntry[]}`，`queue-updated` 另带 `accepted:true`。`QueueEntry = {inboxId, requestId, slot:'next-turn'\|'next-step', mode:'queue'\|'steer', text, resendable, sourceKind}`；`text` 是所有 text 块的 `\n` 拼接，`resendable` 表示「内容全是文本、可原样重发」 |
 | `goals-get` | 目标 activation 应答：`{sessionId, goal: GoalView\|null, activation:'armed'\|'disarmed'}`（`goal` 为内核视图，自带 activation；无目标时 `null` + `disarmed`） |
 | `queue-item-updated` | **主动推送**（整份快照，不带 `requestId`）：`{sessionId, queue}`。时机：一轮 turn 的开始/结束/失败、消息提交、`agent/inbox/spliced`、本地 `queue-update` 成功、以及新订阅时补一次首屏。未订阅的会话不推；内容与上次相同不重复推 |
 | `goal-updated` | **主动推送**（整份快照，不带 `requestId`）：`{sessionId, goal, activation, clearedAt?}`。时机：`goal/*` 事件（含 `goal/change`、`goal/activation-changed`）、`goal-*` 写成功、新订阅补首屏。`goal-clear` 之后内核日志追上前读到旧快照时，桥用墓碑（同 id 且 revision ≤ 墓碑）把它压成 `goal:null` 并带 `clearedAt`，客户端不会闪回 |
+| `turn-outline-updated` | **主动推送**（整份快照，不带 `requestId`）：`{sessionId, asOfSeq, turnOutline}`。`turnOutline` 是**整份替换值**（不是增量、不能 append），每项 `{turn, seq, prompt, response}`；`seq` 指向 `turn/start`。时机：与 `queue-item-updated`/`goal-updated` 同一套事件源。**宿主没加载 `session-turn-outline` 单元时不下发**（投影里没有这个键 = 客户端不要清空正文）—— 能力位 `turn-outline-v1` 照发，实际有无内容由数据决定 |
 | `session-stats` / `context-usage` | 会话统计与上下文占用投影响应 |
 | `question-response` | HITL 提问回执（`{action, accepted}`）；**主动推送走 `event` 帧**（`chat.userQuestions/*` 载荷），不是专用 kind |
 | `questions` | 待处理提问清单应答（只读，2026-11-27）：`{sessionId, items: UserQuestionView[]}`，与 REST 同形。应答帧照常回显 `data.requestId`；不发主动推送（变化仍走 `event` 帧） |
@@ -1233,6 +1408,8 @@ v2.8 新增，**现在是桥的第一协议面**：新能力只在这里落帧�
 | `schedule-create` / `schedule-edit` / `schedule-view` / `schedule-run` / `schedule-delete-inactive` | 阶段 7 直通帧的**同名应答**：`{request}` 原样交给内核 `schedule/create|edit|view|run|deleteInactive`，`data` 为 `{ok:true, value}` 或 `{ok:false, error:{code,message}}`（+ `requestId` 回显）。错误走结果帧而不是 `error` 帧：这五条是请求-应答，客户端按 kind 找回调 |
 | `job-list` / `job-output` / `job-kill` | 后台任务拉取帧的同名应答（2026-11-27）：`data` 分别为 `{sessionId,jobs}`、`{jobId,output,nextCursor,truncated}`、`{jobId,killed}`，照常回显 `data.requestId`。状态变化**不新增推送 kind**，走 `event` 帧的 `chat.job.updated` / `chat.job.finished`（只推给已订阅且 `chat.isSessionAuthorized` 通过的连接；未订阅会话不推、无回放） |
 | `plugin-catalog` / `plugin-detail` / `plugin-inspect` / `plugin-install` / `plugin-install-status` / `plugin-remove` / `plugin-update` / `plugin-versions` / `plugin-registries` / `plugin-settings` | 插件族**同名应答**（`plugin-settings` 的载荷是 `{name, enabled}`，落点是 `pluginManager/setBundleEnabled` —— **会触发该 bundle 的 reload**；`plugin-install` 可在 `options` 里带 `requestId`/`installId`，`plugin-install-status` 必须带 `installId`，缺参回 `BAD_REQUEST` error 帧）（`plugin-catalog`/`inspect`/`install`/`settings` 四条此前只回 `NOT_IMPLEMENTED`，阶段 7 起为真实现）：请求经 `kernel-allowlist.ts` 的 `KERNEL_FRAME_CALLS` 落到 `pluginManager/*`，与 `kernel-call` 帧共用同一个 `KernelCallService`（默认拒绝 + 同一套设备 scope 判据），`data` 同样是 `{ok, value\|error}` 信封 |
+| `plugin-catalog` / `plugin-detail` / `plugin-inspect` / `plugin-install` / `plugin-install-status` / `plugin-remove` / `plugin-update` / `plugin-versions` / `plugin-registries` / `plugin-settings` | 插件族**同名应答**（`plugin-settings` 的载荷是 `{name, enabled}`，落点是 `pluginManager/setBundleEnabled` —— **会触发该 bundle 的 reload**；`plugin-install` 可在 `options` 里带 `requestId`/`installId`，`plugin-install-status` 必须带 `installId`，缺参回 `BAD_REQUEST` error 帧）（`plugin-catalog`/`inspect`/`install`/`settings` 四条此前只回 `NOT_IMPLEMENTED`，阶段 7 起为真实现）：请求经 `kernel-allowlist.ts` 的 `KERNEL_FRAME_CALLS` 落到 `pluginManager/*`，与 `kernel-call` 帧共用同一个 `KernelCallService`（默认拒绝 + 同一套设备 scope 判据），`data` 同样是 `{ok, value\|error}` 信封 |
+| `plugin-inspection` / `plugin-install-result` / `plugin-update-result` | 插件族**三帧另有 kind**（能力位 `plugin-management-v1` / `plugin-updates-v1`）：这三帧的应答 kind 与请求名不同，客户端按 kind 找回调 —— 同名会让客户端认不出来。`plugin-update-result` 是**两层结果**（外层 `{from,to,step,result,restore?}`，内层 `result` 是内核的 `ChangeResult{changed,application,stage,target,…}`）；`restore` 只在目标安装失败/取消且旧版本已移除时出现，其 `application==='failed'` 要显式提示用户 |
 | `kernel-call-result` | 通用内核调用结果（**仅 `dshrb-v1`**）：`{callId, ok, value?, error?{code,message}}`。**不带 `data.requestId`**，按 `callId` 关联（见上面 exclusion 清单）；幂等命中的重试拿到的是上次结果的原样回放 |
 | `kernel-endpoints` | 能力目录快照（**仅 `dshrb-v1`**）：鉴权通过后即推一次，内容是「桥白名单 ∩ 内核目录」的 `{endpoint, scope, stream, wires, summary}[]` —— 不是内核全量端点（全量等于把攻击面列给客户端），客户端据此知道能调什么、需要什么 scope、`args` 该带哪些键（`wires` 取自内核描述符，客户端不必硬编码键名）。元素形状由后续阶段冻结，客户端需容忍未知字段与未知端点 |
 
@@ -1248,7 +1425,7 @@ v2.8 新增，**现在是桥的第一协议面**：新能力只在这里落帧�
 
 与 `/api/v1/events` 同一套参数（单帧上限 1 MiB，发送队列 512 帧，溢出优先丢可重建帧，连续错过 2 个心跳周期 terminate）；设备撤销或授权变更时 `close(4001,'Device revoked')`；`connection.resyncRequired` 通知客户端改走 REST 重取基线。
 
-> 注：`message` 帧图片/文件按 Base64 无 `data:` 前缀传输（同 mobile-gateway），单帧 1 MiB 上限，大附件先走 REST 上传拿回执，再在 WS 消息里用 `file` 部件引用。
+> 注：`message` 帧图片/文件按 Base64 无 `data:` 前缀传输（与移动端协议一致），单帧 1 MiB 上限，大附件先走 REST 上传拿回执，再在 WS 消息里用 `file` 部件引用。
 
 ### 内核可选服务与 REST 兜底
 

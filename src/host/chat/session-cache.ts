@@ -66,10 +66,15 @@ const modelEntries = new Map<string, Entry<SessionModelsView>>()
  *
  * `rootIds` 排序后 join：`Set` 的插入顺序会随授权操作变，不排序就会因为
  * 「同一个授权集合、两种顺序」各占一份缓存。`'all'`（回环管理员）单独一个标记。
+ *
+ * 「授权全部路径」那一位**必须进键**：它逐设备存在 `devices.allow_all_paths`
+ * 里，不体现在 `rootIds` 上。漏掉的话，同一台设备关掉授权位之后 3 秒内仍会命中
+ * 关掉之前那个桶 —— 看得见盘符外的东西。见 `PITFALLS.md` §缓存把授权判据一起吃掉。
  */
 function principalKey(principal: Principal): string {
   const roots = principal.rootIds === 'all' ? '*' : [...principal.rootIds].sort().join(',')
-  return `${principal.kind}:${principal.id}:${roots}`
+  const allPaths = principal.kind === 'device' && principal.allowAllPaths === true ? ':all-paths' : ''
+  return `${principal.kind}:${principal.id}:${roots}${allPaths}`
 }
 
 /** 桶数到顶时丢最老的（Map 保持插入顺序）。 */

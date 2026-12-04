@@ -20,7 +20,7 @@
   （不是「内核拒了所以也算安全」——桥自己必须先拒）；
   ② `workspaces` 应答的 `pinnedSessionIds` 只来自注册表/`workspace/follow` baseline，不回显任何请求参数；
   ③ 重复置顶/取消是 no-op，返回完整集合（幂等不改变授权结论）。
-  回归钉子：`tests/mobile-gateway-ws.spec.ts` › `pins and unpins a visible session over frames, idempotently`
+  回归钉子：`tests/mobile-ws.spec.ts` › `pins and unpins a visible session over frames, idempotently`
   （越权后 `kernelCalls` 仍为 4）与 `tests/chat-adapter.spec.ts` › `projects only authorized DSH workspaces and selectable Agent presets`
   （`pinSession(principal, 'session-hidden')` 抛 `SESSION_NOT_FOUND` 且内核桩未被调用）。
 - **定时任务帧的授权边界（2026-11-28 起）**：`/ws/mobile` 的十种 `schedule-*` 帧按读写分档 ——
@@ -32,7 +32,7 @@
   先于参数校验与 `schedule/unavailable`，否则单 scope 设备能靠错误码探出服务可用性；
   ② 只有 `chat.read` 的设备 read 四帧成功、写四帧（create/edit/run/delete）全拒；
   ③ 只有 `chat.write` 的设备 create 成功、catalog/history 拒；
-  ④ 只有 `files.*` 的设备 read/write 两类都拒。回归钉子：`tests/mobile-gateway-ws.spec.ts` ›
+  ④ 只有 `files.*` 的设备 read/write 两类都拒。回归钉子：`tests/mobile-ws.spec.ts` ›
   `lets a chat.read device read catalog/view but refuses every schedule write frame` /
   `lets a chat.write device create but refuses the schedule read frames` /
   `refuses both schedule read and write frames for a device without any chat scope`，
@@ -442,7 +442,7 @@ JSON 转义后同名（`{"a":1,"\u0061":2}`）——REST 侧还要求 body 是**
 1. **重复键帧被拒且不断链**：`/ws/mobile` 上发送含重复键（直名或转义同名）的帧
    ⇒ 收到 `error` 帧 `INVALID_FRAME`，同一连接随后仍能正常收发（拒帧 ≠ 断链）。
    → `tests/wire-json.spec.ts`（单元：直名 / 转义同名 / 嵌套 / 数组元素）
-   + `tests/mobile-gateway-ws.spec.ts`
+   + `tests/mobile-ws.spec.ts`
    "answers a duplicate-key frame with INVALID_FRAME and keeps the connection usable"
 2. **REST body 重复键 / 坏字节 ⇒ 400 JSON_INVALID**：合法载荷不受影响。
    → `tests/bff-rest.spec.ts` "rejects duplicate-key and invalid-UTF-8 bodies with 400 JSON_INVALID"
@@ -520,7 +520,7 @@ issue #26 把桥手抄的 31 条内核语义入口换成了「内核端点 + 描
 | 断言 | 测试 |
 |---|---|
 | 1 | `tests/kernel-allowlist.spec.ts` › raises one indistinguishable error for a real-but-unlisted endpoint and for a nonexistent one；`tests/kernel-call.spec.ts` › denies an endpoint outside the allowlist before touching the catalog / reports an allowlisted endpoint that the catalog does not know |
-| 2 | `tests/kernel-allowlist.spec.ts` › does not swallow a scope failure；`tests/kernel-call.spec.ts` › maps a missing device scope to 403-shaped failures / refuses a session outside the authorized roots without calling the kernel / filters search hits down to the sessions this device may read；`tests/mobile-gateway-ws.spec.ts` › closes an established connection once the device is revoked |
+| 2 | `tests/kernel-allowlist.spec.ts` › does not swallow a scope failure；`tests/kernel-call.spec.ts` › maps a missing device scope to 403-shaped failures / refuses a session outside the authorized roots without calling the kernel / filters search hits down to the sessions this device may read；`tests/mobile-ws.spec.ts` › closes an established connection once the device is revoked |
 | 3 | `tests/kernel-call.spec.ts` › never lets the call surface reach an interaction（owner peer 由 `ws-host-services.ts` 以 `interactions:'none'` 建立） |
 | 4 | `tests/kernel-deltas.spec.ts` › machine check（门面 ≤450 行；门面零端点名常量表） |
 | 5 | `tests/dsh-0.2-bridge.spec.ts` › claims an approval request… / cancels a bridged front-of-house question…；`tests/handoff-hardening.spec.ts` › reads the bytes of an existing handoff file…；`tests/ws-file-transfer.spec.ts` › hands the kernel a byte stream… / falls back to the base64 path… |
@@ -551,6 +551,148 @@ issue #26 把桥手抄的 31 条内核语义入口换成了「内核端点 + 描
   白名单执行，桥只做 scope 与参数校验，不做二次判定。
 - **能力面**：未协商 `dshrb-v1`（或宿主无该服务）时这十帧回 `NOT_IMPLEMENTED`，
   老客户端行为逐字不变。
+
+## 设备工具帧（issue IKZX7G，2026-12-03 起）：把手机的能力变成宿主可调的能力
+
+手机设备工具帧（`device-tools-register` / `device-tools-status` / `device-tool-result` /
+`device-tool-cancelled`）让**手机侧的连接器**变成宿主 Agent 可调的能力。这条面能读到
+日历、待办、位置、照片、曲库与健康摘要，也能写入闹钟、日程、待办与地图标记。约束如下：
+
+- **权限**：设备工具的模块权限存在设备表（`device_tool_permissions`，随设备撤销级联
+  清理），七个模块各自一个布尔，默认**全关**。授权只能由手机侧在 `device-tools-register`
+  的 `permissionChanges` 里做布尔补丁，且**只能给已同时 `enabled` 且 `available` 的模块**；
+  越权授权回 `permission_save_failed` 且不落库。撤销随时可做，撤销时先取消该模块在飞调用。
+- **能力面**：能力位 `device-tools-v1` 绑内核可选服务 `tools`（工具注册表）；宿主无该
+  服务时能力位被剔除，工具也不注册 —— 桥不会凭空造出手机能力。
+- **租约**：每次登记换新的 `connectionLeaseId`，回包必须同时匹配 `invocationId` 与租约；
+  旧租约的回包按 `stale_lease` 拒。`capabilityRevision` 必须单调递增，回退按
+  `stale_revision` 拒 —— 防止旧版连接器降级后仍主张旧能力。
+- **写操作不盲目重试**：写入类工具（13 个）一旦派发、结果未回而连接断开，结果降级为
+  `outcome_unknown`，含义是「可能已写入」。Agent 侧**不得换新 operationId 重试**
+  （会产生重复写入）。
+- **入参严格键集**：29 个工具的入参/出参都按严格键集校验（`device-tool-validation.ts`），
+  越界键直接 `invalid_request`；出参超 128 KiB 按 `result_too_large` 拒。
+- **不扩大宿主权限**：设备工具是**宿主调用手机**（出站），不是手机调用宿主；它不碰
+  授权根、不读文件、不调内核端点。`photos.select` 的存图只落会话 cwd 的交接子目录，
+  文件名是内容摘要，且走的是与助手图片同一套交接路由（免令牌只读路由的守门条件不变）。
+
+## 工作区变更投影（issue IKZX7G，2026-12-03 起）：只回摘要，不回宿主路径
+
+`workspace-changes-summary` / `workspace-changes-diff` 两帧读内核可选服务
+`workspaceChanges` 的会话改动投影：
+
+- **权限**：两帧都要 `chat.read` scope，且会话必须对该设备可见（否则回
+  `SESSION_NOT_FOUND`，不泄露会话存在性）。
+- **不回显宿主绝对路径**：摘要**不返回 cwd 与快照 ID**，差异里的路径是根内相对路径；
+  响应体不得出现宿主绝对路径（`tests/workspace-changes-frame.spec.ts` 有断言）。
+- **体积预算**：摘要 1 MiB、差异 4 MiB，超出回 `workspace-changes-response-too-large`；
+  差异查询 30 秒超时。差异按摘要 `files` 数组的**原始下标**定位，服务端不重排。
+
+## 插件管理补齐帧与更新进度（issue IL00L0，2026-12-03 起）
+
+**可证伪的断言**（每条都有测试认领）：
+
+- **写面必须有 settings.write**：六个新增插件帧里，`plugin-install-cancel` /
+  `plugin-bundle-set-enabled` / `plugin-entry-set-enabled` / `plugin-settings-mutate` /
+  `plugin-version-exemption-set` 需要 `settings.write`；`plugin-version-exemptions` 只需
+  `settings.read`。缺 scope 的设备拿到的**只有** `FORBIDDEN_SCOPE`，看不到端点是否存在、
+  参数对不对（授权先于业务分支）。
+- **布尔入参不做隐式转换**：`enabled` 必须是真正的布尔。`"false"` 这类字符串在进内核前
+  就被拒（`BAD_REQUEST`），否则会把「关掉」当成「打开」。
+- **设置写入必须带 CAS token**：`plugin-settings-mutate` 的 `expectedRevision` 是必填的
+  非负安全整数 —— 缺省即拒。并发两次改同一命名空间时，后到的那次因版本不符被拒，
+  不会静默覆盖前一次。
+- **系统错误不回显宿主路径**：设置写入失败时，响应体只给一句人话 + 稳定错误码，
+  **不得**出现宿主绝对路径或配置目录名（`tests/ws-plugin-settings.spec.ts` 有断言）。
+- **更新进度只发给发起方**：内核的 `plugin-manager/update-state` 事件只带 `requestId`；
+  桥按 requestId 查归属表，**只**把 `plugin-update-state` 发给发起这次更新的那条连接，
+  别的连接收不到（同一进程里的其他手机不该看到别人装插件的进度）。
+- **进度事件依赖 requestId 透传**：桥把帧的 `requestId` 透传给内核 `updateBundle` 的
+  `options.requestId` —— 内核**只在带这个 requestId 时**才 emit 进度事件。不透传的后果
+  是「更新永远没有进度」，静默失败，所以这是必检项。
+
+## 消息来源绑定与隐式 deviceId（issue IL00L0，2026-12-03 起）
+
+- **来源按会话聚合，不进全局槽**：手机发的消息在**会话**上留一条「来自哪台设备」的记录。
+  刻意不用 `globalThis` 的 Symbol 槽 —— 宿主进程可能同时装多份桥，全局槽会跨插件互相
+  看见对方的来源，进而把 A 手机的会话认成 B 手机的设备。
+- **多来源不猜**：一个会话里出现两个及以上来源设备时，手机工具**不选任何一个**，回
+  `request_source_ambiguous`。让模型拿错设备的工具结果去回答，比明说「说不清」更坏。
+- **显式 deviceId 仍然优先**：调用方给了 `deviceId` 就用它（这是有意覆盖）；没给才回落
+  到会话来源设备；两者都没有回 `device_not_bound`。
+- **来源可清除**：会话轮次结束或会话关闭时清掉来源记录，避免陈旧来源让后续轮次绑到
+  已经不在的设备上。
+
+## 设备工具权限的桌面端裁决（2026-12-03 起）
+
+设备工具（`phone_*`）读的是手机上的日历、位置、相册、音乐、健康数据。这些授权的
+**裁决权必须在桌面端** —— 手机端只能*请求*，不能自己给自己开。
+
+- **管理面是回环 + 四层拓扑判据**：`POST /manage/devices/{deviceId}/permissions` 走
+  `/manage/*` 的既有鉴权（隧道运行中拒 / 出现转发头拒 / `Host` 必须回环 / socket+Origin 回环）。
+  经 cloudflared、nginx、frp、SSH 端口转发进来的请求，即使 socket 仍是回环，也会被
+  转发头或非回环 `Host` 挡下（`tests/device-tool-permissions.spec.ts` 有这两条断言）。
+- **只认已知的 7 个模块**：`calendar` / `reminders` / `location` / `photos` / `music` /
+  `health` / `alarms`。写入未知模块回 `400` —— 往库里塞垃圾键，客户端以后会把它
+  当成「有个模块没授权」显示出来。
+- **坏请求不半写**：请求体形状错（不是 `{permissions:{…}}`、多带键、值不是对象）时
+  整条拒绝，**库里的映射保持原样**。
+- **改动即时生效**：落库后立刻通知设备工具 broker —— 取消该设备在途的调用，并给手机
+  推一帧 `device-tools-permissions`。不通知的后果是「用户已经在电脑上撤了权，手机上
+  的调用还在继续」。
+- **审计不落令牌**：每次改动写一条 `device.tool-permissions`（`deviceId` + 补丁内容），
+  不含任何令牌或凭据。
+
+## 分信道与二进制分帧（2026-12-03 起）
+
+### 分信道
+
+1. **通道由客户端在升级头里声明，服务端只做精确匹配**：缺省、空值、不认识的值一律 `legacy`，
+   绝不「猜」成 control/conversation（猜错道会让请求落到错误的授权面）。
+2. **跨道请求一律被拒**（错误帧 `wrong-channel`，不关连接）：control 通道不得发会话面四帧
+   （`message` / `history` / `subscribe` / `unsubscribe`），conversation 通道不得发控制面请求
+   （`ping` 例外）。断言：`tests/mobile-channel.spec.ts`。
+3. **推送按通道分流**：会话流事件只发 conversation + legacy；交互类与投影快照只发 control + legacy。
+   断言：同文件的三类分流用例。
+
+### 二进制分帧
+
+4. **坏头一律被拒**：魔数、版本、flags（只允许 `EOF` 位）、reserved（必须 0）、帧长与 `size` 一致、
+   `id` 必须是 16 字节 UUID —— 六项任一不合即回错误帧，**不回显字节**（避免二进制噪声进日志）。
+   断言：`tests/binary-framing.spec.ts` 的坏头用例。
+5. **入站上传块必须归属本连接**：`uploadId` 必须是这条连接在跑的传输（否则 `file-upload-not-found`），
+   `offset` 必须等于下一个期望字节（否则 `file-upload-offset`），长度非空且不超 `chunkBytes`，
+   且不得超过声明的总大小。断言：`tests/binary-framing.spec.ts` 与文件传输层的 offset 连续性用例。
+6. **二进制路径不改变授权判据**：文件字节走二进制帧，仍需 `files.read` / `files.write` scope、
+   仍受会话授权与根目录限制、仍做 SHA-256 校验 —— 二进制只是**取字节的方式**，不是新的权限面。
+
+### 消息增量的二进制副本（2026-12-03 起）
+
+7. **二进制增量不改变授权判据**：增量块在**事件授权通过之后**才生成（`ws-event-bridge.ts` 的
+   `fanOut` 先 filter 再 authorize，两者都过才产出二进制块）。未授权会话的增量不会因为
+   「多了一条二进制通道」而泄露。断言：`tests/delta-binary.spec.ts`。
+8. **只转文本增量**：`reasoning` / `tool-call` 类增量**不产生**二进制块 —— 思维链与工具调用
+   的可见性判据与正文不同，多一条通道就多一处可能漏判的地方。断言：同文件的非文本增量用例。
+9. **非增量事件不产生二进制块**：`chat.approval.requested` / `chat.message.committed` 等
+   只走文本帧。断言：同文件的非增量事件用例。
+10. **二进制块是副本，不是权威**：文本帧照发，块丢了不影响正确性；块直接 `send(binary:true)`，
+    不进反压队列，也不参与 512 深度队列的丢帧策略 —— 可丢的副本不占权威通道的额度。
+
+### 图片的二进制通道（2026-12-03 起）
+
+11. **图片的授权面与会话归属绑定，不靠路径**：图片走会话面（`sessionId` + `attachmentId`），
+    不接受授权根路径 —— 根路径那条（文件）判据不能套到图片上。断言：
+    `tests/ws-image-transfer.spec.ts` 的「会话不可见时拒绝，且不碰内核」。
+12. **上传与下载的 scope 分开**：上传要 `files.write`，下载要 `files.read`，
+    两者互不顶替（`files.read` 不能当上传许可）。断言：同文件的 scope 门两例。
+13. **完整性校验与跨连接隔离**：上传结束核对 SHA-256（不符即拒并清理 spool）；
+    块必须 `offset` 连续且属本连接 —— 另一条连接不能接手进行中的上传。
+    断言：同文件的校验与跨连接两例。
+14. **交到内核的是字节流，不是 base64**：避免 N 字节膨胀成 1.33N 的字符串再被 JSON 转义一次
+    （桥在宿主进程里，这个放大砸的是宿主）。断言：同文件的「交到内核手上的是字节流」用例。
+15. **回落是显式的，不假装成功**：宿主不支持流式图片上传时回
+    `fallback:'inline-base64'`，由客户端决定怎么改；桥不在服务端悄悄换协议。
+    断言：同文件的回落用例。
 
 ## 路径威胁
 
