@@ -186,7 +186,7 @@ host services 之上重建 0.1.x 的 `apiProxy` 面容，让 `chat-adapter` / `s
 | 文件与路径 | `file-service`、`path-policy`、`root-resolver`、`builtin-root`、`builtin-root-real`、`builtin-coexist`、`all-paths`（「授权全部路径」**逐设备授权位**：默认关=旧行为、只对授予的那台生效、合成根的 `..` 逃逸仍被拒、改动落审计） |
 | 图片交接 | `image-handoff`、`client-handoff` |
 | 事件与预算 | `history-budget`、`interaction-replay`、`session-snapshot`、`deliverables`、`wire-json` |
-| 运维脚本与配置 | `config-text`、`listener-config`、`plugin-inventory`、`cloudflared`、`host-service-probe`、`app-qr`、`i18n`、`styles` |
+| 运维脚本与配置 | `config-text`、`listener-config`、`plugin-inventory`、`cloudflared`、`host-service-probe`、`app-qr`、`i18n`、`styles`、`settings-section`（设置页那一节**只登记一次**：切语言不重注册，`label` 交 thunk —— 重注册会让整节出现两份，见 `PITFALLS.md` §重注册槽位换文案：整节重复） |
 | 发版与推送链路 | `release-tag-push`（跑真的 `scripts/push-all.sh`，远端用本地 bare 仓库冒充；钉住「tag 推送是发版脚本的义务」这条，issue #25） |
 | 数据迁移演练 | `migration-drill`、`purge-drill` |
 
