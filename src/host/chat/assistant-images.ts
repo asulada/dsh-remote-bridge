@@ -1,6 +1,19 @@
 /**
  * 助手消息里的图片：把文本标记换成客户端认识的图片块。
  *
+ * ## 本 fork 接线在哪（2026-12-05 定）
+ *
+ * **`expandAssistantImages` 在这是死导出，没有生产调用点。** 本 fork 的助手消息图片走
+ * 「媒体块投影」（`media-blocks.ts`，能力位 `media-blocks-v1`）：桥只把正文里的路径改成
+ * `{type:'media', mediaType, path, name}` 块，字节由客户端凭路径去 `/roots/{id}/content` 取，
+ * 一个字节都不进本模块。两条路对同一段正文都投影就会「一张图两遍」，所以只能活一条。
+ * 上游 `westanke/dsh-remote-bridge` 选的是相反的那条（`ADR-0011`：桥侧字节 + attachmentId），
+ * 这份文件就是随上游合并带进来的 —— 别照着它把投影改回 block 替换。
+ *
+ * 本模块真正在跑的部分是**手机照片那条**：`rememberAssistantImage`（`phone-photo-store.ts`
+ * 登记手机传来的图）→ `lookupSyntheticAttachment`（`content.ts` 的 `readAttachment` 命中回字节）
+ * → `GET /api/v1/attachments/{id}`。这条与助手图片的投影互不相干，别一起删。
+ *
  * ## 为什么需要这一层
  *
  * 手机端渲染图片只有两条路（`dsh-Chat` 的 `chat_image.dart`）：

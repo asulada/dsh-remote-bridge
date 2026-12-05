@@ -13,11 +13,15 @@
 - **已在本仓在册，不重复记账**：逐设备授权位记在 `v2.20.0-asulada.2` 一节；设置页只注册一次、
   设备行草稿态跟随服务端、订阅补推轮状态、授权根匹配取最长 + realpath 归一、`history-questions`
   帧与其能力位，记在 `v2.21.0-asulada.1` 一节。
-- **取舍已定：媒体块投影保留**。上游 `ADR-0011` 的结论是「图片走桥侧字节 + `attachmentId`，
-  不引入媒体块投影」；本仓 2026-11-27 起走 `chat/media-blocks.ts`，且 `media-blocks-v1` 已在
-  `v2.21.0-asulada.1` 发布出去 —— 能力位只增不撤。客户端 `dsh-Chat` 两种形状都消费
-  （`app/lib/bridge/content.dart` 同时认 `{type:'image', attachment}` 与 `{type:'media'}`），
-  所以保留本仓这条不构成协议冲突。取舍与证据记在 `docs/decisions/2026-12.md`。
+- **取舍已定（用户 2026-12-05 拍板）：助手图片维持媒体块投影**。上游 `ADR-0011` 的结论是
+  「图片走桥侧字节 + `attachmentId`，不引入媒体块投影」；本仓 2026-11-27 起走
+  `chat/media-blocks.ts`，且 `media-blocks-v1` 已在 `v2.21.0-asulada.1` 发布出去 —— 能力位
+  只增不撤。客户端 `dsh-Chat` 两种形状都消费（`app/lib/bridge/content.dart` 同时认
+  `{type:'image', attachment}` 与 `{type:'media'}`），所以保留本仓这条不构成协议冲突。
+  核对时顺带查清：`expandAssistantImages` 在本仓**从来没有调用点**（`assistant-images.ts` 是随
+  上游合并进树的），文件保留是因为同一文件里的 `rememberAssistantImage`/`lookupSyntheticAttachment`
+  在服务手机照片那条；文件头与 `STRUCTURE.md` 已注明「本 fork 只跑手机照片那条」。
+  取舍与证据记在 `docs/decisions/2026-12.md`。
 - **合并本身**：43 个冲突文件 —— 代码/测试取上游（上游收走的正是本仓对应的那批实现），文档手工
   并集；`src/host/chat/access.ts` 取上游版后补回 committed 帧的 `media` 展开，
   `sessions.ts` 十处作废调用补上 principal。重复定义是本轮最容易漏的坑（两侧都加了
