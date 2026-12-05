@@ -78,7 +78,7 @@ export interface DeviceView {
    * 跟着那台手机走（撤销设备时随行一起消失）。所以它没有独立的读改端点 —— 只能通过
    * `PATCH /manage/devices/{id}` 改，审计也记在被改的那台设备上。
    *
-   * **可选**只为兼容：2.19.0 之前的桥根本不下发这个字段，客户端必须把缺省当 `false`
+   * **可选**只为兼容：更早的桥根本不下发这个字段，客户端必须把缺省当 `false`
    * （不给等于不给）。本版起服务端总是带上它。
    */
   allowAllPaths?: boolean
@@ -224,7 +224,6 @@ export interface DevicePrincipal {
    * 改它必须走 `database.setDeviceAllowAllPaths()`，那条路会递增设备版本号，
    * 让已连着的 WS 在下一次广播前重建 principal（见 `server.ts` 的 `refreshPrincipal`）。
    *
-   * 曾经是 host 级开关（`settings.allow_all_paths`），2.20 起改为逐设备 ——
    * 一台手机不该因为另一台被放开而跟着看到整台机器。
    */
   allowAllPaths: boolean

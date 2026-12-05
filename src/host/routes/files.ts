@@ -4,10 +4,9 @@ import path from 'node:path'
 import { type Principal } from '../../shared/contracts.ts'
 import { type StoredRoot } from '../database.ts'
 import { ApiError } from '../errors.ts'
+import { allowAllPathsFor, rootsForPrincipal, syntheticRootFor } from '../all-paths.ts'
 import { imageHandoffView, saveHandoffSubdir } from '../image-handoff.ts'
 import { inspectResolvedPath, matchAuthorizedRootResolved } from '../root-resolver.ts'
-import { allowAllPathsFor, rootsForPrincipal, syntheticRootFor } from '../all-paths.ts'
-import { invalidateSessions } from '../chat/session-cache.ts'
 import { readJson, readBytes, sendJson, optionalInteger, etagMatches, parseRange, decodePathSegment, audit, type ApiRouteCtx, type RouteCtx } from './shared.ts'
 
 // rootsApi：/api/v1/roots, /api/v1/roots/resolve, /api/v1/trash（原 router.ts dispatch 块，issue #3 纯搬移）
@@ -67,11 +66,7 @@ export async function rootsApi(ctx: ApiRouteCtx): Promise<boolean> {
 
   if (method === 'GET' && pathname === '/api/v1/trash') {
     options.auth.requireScope(principal, 'files.read')
-    // 回收站按根过滤：这台设备被「授权全部路径」时不再过滤（合成根下删掉的东西也必须
-    // 能看见），否则「授权了全部路径却看不到回收站里的条目」会变成一个新的困惑点。
-    const rootIds = allowAllPathsFor(principal) || principal.rootIds === 'all'
-      ? undefined
-      : principal.rootIds
+    const rootIds = principal.rootIds === 'all' || allowAllPathsFor(principal) ? undefined : principal.rootIds
     sendJson(res, 200, { items: options.files.listTrash(rootIds) })
     return true
   }
@@ -237,9 +232,6 @@ export async function manageRoots(ctx: RouteCtx): Promise<boolean> {
       typeof body.label === 'string' ? body.label : undefined,
       { requestId },
     )
-    // 新根一登记，落到它里面的会话就可能进列表。缓存键只看 principal（`rootIds==='all'`
-    // 的管理员键不变），所以这里显式作废，不然设置面板加完根、手机上还看不见。
-    invalidateSessions()
     sendJson(res, 201, root)
     return true
   }
@@ -248,17 +240,10 @@ export async function manageRoots(ctx: RouteCtx): Promise<boolean> {
 
   if (method === 'DELETE' && rootRoute !== null) {
     options.database.removeRoot(decodePathSegment(rootRoute[1] as string))
-    invalidateSessions()
     res.writeHead(204)
     res.end()
     return true
   }
-
-  // 「授权全部路径」曾经是这里的 host 级开关（`GET/PUT /manage/all-paths`）。
-  // 2.20.0 起它变成**逐设备**的授权位，读写都并进 `PATCH /manage/devices/{id}`
-  // （见 `routes/devices.ts`）—— 一个"一键给所有手机放开"的端点不该继续存在，
-  // 它正是这次要消灭的东西。旧端点直接消失，不做弃用期：它只在回环管理面板里被用，
-  // 而那个面板与本仓库同版本发布。
   return false
 }
 
@@ -296,16 +281,20 @@ export async function manageFiles(ctx: RouteCtx): Promise<boolean> {
   return false
 }
 
-/** 校验 principal 对 rootId 的授权并返回 root（原 ApiRouter.requireRoot，issue #3 搬移）。 */
+/**
+ * 校验 principal 对 rootId 的授权并返回 root（原 ApiRouter.requireRoot，issue #3 搬移）。
+ *
+ * 两个来源：已登记的根（走 `auth.requireRoot` 的逐根授权判据），以及
+ * 「授权全部路径」打开时才会被引用的**合成盘符根**（`all-paths:D`，不落 roots 表，
+ * 见 `all-paths.ts`）。合成根没有登记行，所以对它只能判授权位本身。
+ */
 export function requireRoot(ctx: RouteCtx, principal: Principal, rootId: string): StoredRoot {
-    // 这台设备被「授权全部路径」时，设备根授权整份被忽略（见 `all-paths.ts` 的
-    // `rootsForPrincipal`）：已登记的根直接放行，合成根由授权位本身放行。关着时逐字相同。
-    if (allowAllPathsFor(principal)) {
-      const synthetic = syntheticRootFor(rootId)
-      if (synthetic !== undefined) return synthetic
-      const opened = ctx.options.database.getRoot(rootId)
-      if (opened === undefined) throw new ApiError(404, 'ROOT_NOT_FOUND', 'The authorized root does not exist.')
-      return opened
+    const synthetic = syntheticRootFor(rootId)
+    if (synthetic !== undefined) {
+      if (!allowAllPathsFor(principal)) {
+        throw new ApiError(403, 'ROOT_FORBIDDEN', 'This device is not authorized for the requested root.')
+      }
+      return synthetic
     }
     ctx.options.auth.requireRoot(principal, rootId)
     const root = ctx.options.database.getRoot(rootId)

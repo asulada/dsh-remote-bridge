@@ -42,11 +42,11 @@ afterEach(async () => {
 /** 一台只有上传权限的手机。 */
 const PHONE: Principal = {
   kind: 'device',
-  allowAllPaths: false,
   id: 'dev-1',
   name: 'phone',
   scopes: new Set(['chat.read', 'chat.write', 'files.write']),
   rootIds: new Set<string>(),
+allowAllPaths: false,
 }
 
 /** 桥交给内核的那一侧记下来的东西：流/base64 各一份，外加调用顺序。 */

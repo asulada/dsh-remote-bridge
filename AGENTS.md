@@ -21,7 +21,7 @@
 | 知道某模块导出什么、接口签名长什么样 | `docs/project/INTERFACES.md` |
 | 知道某个接口长什么样 | `docs/project/API.md` + `docs/api/openapi.yaml` + `docs/api/asyncapi.yaml` |
 | 加新能力 / 改协议面 | **先读 §1.1**：新能力只进 `/ws/mobile` 帧，REST 只减不增 |
-| 知道为什么这么设计 | `docs/project/ARCHITECTURE.md` → `docs/project/decisions/`（9 条 ADR） |
+| 知道为什么这么设计 | `docs/project/ARCHITECTURE.md` → `docs/project/decisions/`（11 条 ADR） |
 | 知道核心号算到上游哪个版本、按什么证据算 | `docs/project/UPSTREAM.md`（`upstream-verified:` 那行给 `bump-release.sh` 读） |
 | 改 wire schema | 先改 `API.md` + OpenAPI + AsyncAPI + Kotlin SDK + 测试，**再**改实现 |
 | 改代码前避坑 | `docs/project/PITFALLS.md`（名字 = 触发词 = 锚点） |
@@ -36,8 +36,8 @@
 
 - **定位**：把 DSH 内核的私有 remote 协议翻译成**两个对外协议面** —— `/ws/mobile` 的双向帧
   （**新能力的唯一落点**，WS 优先）与版本化 REST `/api/v1`（**老协议，逐步下线**，只服务已发布客户端）；
-  同时在 DSH WebUI 设置里提供「📱 手机设置」面板（**只做设置**：主列表 5 张卡 +
-  默认收起的「高级设置」组 3 张，见 `docs/project/STRUCTURE.md` 的 `client/cards/` 一节）。
+  同时在 DSH WebUI 设置里提供「📱 手机设置」面板（**只做设置**：主列表 4 张卡 +
+  默认收起的「高级设置」组 2 张，见 `docs/project/STRUCTURE.md` 的 `client/cards/` 一节）。
 - **上游**：近端上游是 `westanke/dsh-remote-bridge`（本仓 `asulada/dsh-remote-bridge` 是它的
   fork，核到哪个上游版本看 `docs/project/UPSTREAM.md` 的 `upstream-verified:` 行）；源头是
   `Hakunm/dsh-workspace` v1.0.0（AGPL-3.0），改名 `dsh-workspace` → `dsh-remote-bridge` 由此而来。
@@ -380,6 +380,14 @@ minor、`openapi.yaml` 里 `deprecated` 已存在至少一个 minor、`dsh-Chat`
 - `端点缺席 ≠ 服务缺席`
 - `幂等表：键不带端点、失败也落表、窗口只靠清理器`
 - `压缩让 bufferedAmount 失效：背压判据不能建在压缩过的字节上`
+- `宽根排在前面，会话全归它`
+- `授权根是解析过的路径：拿外部路径去比，两边都要先 realpath`
+- `订阅不补推轮状态`
+- `授权位塞进解析：先解析、后授权，缓存里留下空结论`
+- `整份会话列表：没有单飞就把宿主自己压死`
+- `历史事件是包装过的：只认扁平形状就一个图都长不出来`
+- `重注册槽位换文案：整节重复`
+- `草稿态只读一次 props：界面停在旧值`
 - `协议里的 row 不保证横排`
 - `command 效果在非会话入口不执行`
 - `内置根的登记只在 apply 期间读得到注册表`
@@ -397,6 +405,7 @@ minor、`openapi.yaml` 里 `deprecated` 已存在至少一个 minor、`dsh-Chat`
 - `测试依赖真实网卡地址`
 - `测试占位文件名必须跟生产口径走`
 - `源码文本机检不能依赖 LF 行尾`
+- `两侧加同一个必填字段：git 不报冲突，只有 tsc 报 TS1117`
 
 > 新坑位：名字加进上面清单 + 原文写进 `PITFALLS.md` 并补 `### 同名` 锚点。
 
@@ -424,5 +433,5 @@ minor、`openapi.yaml` 里 `deprecated` 已存在至少一个 minor、`dsh-Chat`
 与 `dsh-companion/AGENTS.md` 同批建立、按各自特色裁剪（该仓已停止更新，仅留作历史参照）。
 
 **本项目已有的好底子**（立宪时保留并显式化）：`pnpm check` 四道门、
-`docs:check` 含 ADR 索引校验、9 条 ADR、`RELEASE.md` 发版清单、`RETRO-question-card.md` 复盘，
+`docs:check` 含 ADR 索引校验、11 条 ADR、`RELEASE.md` 发版清单、`RETRO-question-card.md` 复盘，
 以及 2026-10-21 新增的 `STRUCTURE.md` / `INTERFACES.md` 双向锚点门禁。

@@ -432,7 +432,7 @@ export type PromptContentPartLike / FileUploadsLike / AttachmentStoreLike / Sess
 
 | 家族文件 | 方法 |
 | --- | --- |
-| `chat/access.ts` | `isSessionAuthorized` / `startEvents` + 私有 `requireSession` / `rememberVisibility` / `requireWorkspace` / `visibleWorkspaces` / `requireAuthorizedRoot` / `authorizedRoots` / `sessionRootId` / `commandAgent` |
+| `chat/access.ts` | `isSessionAuthorized` / `startEvents` + 私有 `requireSession` / `rememberVisibility` / `requireWorkspace` / `visibleWorkspaces`（Promise，根匹配走 `matchRootResolved`） / `requireAuthorizedRoot` / `authorizedRoots` / `sessionRootId` / `commandAgent` |
 | `chat/sessions.ts` | `listSessions` / `listWorkspaces` / `listWorkspaceState` / `createWorkspace` / `renameWorkspace` / `deleteWorkspace` / `createSessionInWorkspace` / `createSession` / `history` / `subagentHistory` / `cancel` / `renameSession` / `forkSession` / `archiveSession` / `pinSession` / `unpinSession` / `sessionWait` / `sessionProjections` |
 | `chat/content.ts` | `prompt` / `uploadAttachment` / `uploadAttachmentStream` / `readAttachment` / `readHandoffImage` |
 | `chat/hitl.ts` | `listPendingApprovals` / `replayPendingApprovals` / `replayPendingQuestions` / `decideApproval` / `listUserQuestions` / `answerUserQuestion` / `cancelUserQuestion` |
@@ -484,7 +484,7 @@ isSessionAuthorized(principal, sessionId)     startEvents(signal, emit)
 模块级导出（拆分后仍在 `src/host/chat-adapter.ts` 的导出面上，实体位置见括号）：
 `unwrapDsh`（拆 DSH RPC 壳并映射错误，`chat-contracts.ts`）、`normalizeDshEvent`（帧归一，`chat/access.ts`）、
 `turnFailureOf`（`chat/access.ts`）、`approvalReplayEvents` / `questionReplayEvents`（`chat/hitl.ts`）、
-`redactApprovalText`（`chat-contracts.ts`）、`isRecord` / `approvalRisk`（`chat-contracts.ts`）。
+`redactApprovalText`（`chat-contracts.ts`）、`isRecord` / `approvalRisk`（`chat-contracts.ts`）。
 `matchRoot` / `matchRootResolved` 已搬到 `root-resolver.ts`（本文件只再导出，签名与导入路径不变）。
 
 ### 4.6 `src/host/database.ts`
@@ -535,7 +535,9 @@ export class FileService {  // 构造 (database, emit)
 | `ErrorFrameGroup` / `errorFrameGroup` / `errorFrameRetryable` | `error-codes.ts` | error 帧错误码语义表（五组 + retryable；issue #IKXGYS） |
 | `stringifyWire` / `sanitizeLoneSurrogates` / `parseWireJson` / `WireParseResult` / `WIRE_JSON_INVALID` | `wire-json.ts` | 出网安全序列化 + 入站严格解析（重复键拒绝，issue #IKXGYR） |
 | `validateRelativePath` / `canonicalRoot` / `resolveAuthorizedPath` / `isPathInside` / `wireRelative` / `parentWirePath` | `path-policy.ts` | 路径策略 |
-| `matchAuthorizedRoot` / `matchAuthorizedRootResolved` / `inspectResolvedPath` | `root-resolver.ts` | 绝对路径 → 授权根 |
+| `matchAuthorizedRoot` / `matchAuthorizedRootResolved` / `inspectResolvedPath` | `root-resolver.ts` |
+| `allowAllPathsFor` / `rootsForPrincipal` / `rootsForResolution` / `isAllPathsRootId` / `syntheticRootFor` / `allPathsRoots` / `rootById` | `all-paths.ts` | 绝对路径 → 授权根（文件路径侧） |
+| `matchRoot` / `matchRootResolved` | `root-resolver.ts` | 绝对路径 → 授权根（会话侧：取最长匹配 + realpath 归一） |
 | `HISTORY_BYTE_BUDGET` / `HISTORY_EVENT_BYTE_BUDGET` / `HISTORY_KEEP_CHARS` / `HISTORY_COMPACT_KEEP_CHARS` / `clampHistoryEvents` / `selectWithinBudget` / `applyHistoryBudget` / `compactHistoryEvents` | `history-budget.ts` | 历史字节预算与 compact 摘要投影（`history-compact-v1`） |
 | `normalizeHandoffSubdir` / `readHandoffSubdir` / `saveHandoffSubdir` / `imageHandoffView` / `declaredMediaType` / `sniffMediaType` / `loopbackHost` / `pluginPageReferer` / `sameOrigin` / `createImageRouteHandler` / `IMAGE_ROUTE` / `HANDOFF_FILE_NAME` / `HANDOFF_MEDIA_TYPES` | `image-handoff.ts` | 识图路径与只读图片路由 |
 | `CloudflaredTunnelManager` / `ensureCloudflared` / `downloadUrlFor` / `archSuffix` / `cloudflaredBinaryName` / `writeFromDeb` / `writeFromTgz` / `extractQuickTunnelUrl` / `downloadHttps` / `isDebSource` | `cloudflared.ts` | 隧道管理（三平台归档：linux 裸二进制 / windows `.exe` / darwin `.tgz`；先复用本机/DSH 缓存/PATH 再下载，issue #1） |
@@ -868,6 +870,15 @@ export const PLUGIN_VERSION: string          // shared/version.ts，与 package.
 | `export function makeServerFrame` | `src/host/ws-protocol.ts` | function |
 | `export function validateRelativePath` | `src/host/path-policy.ts` | function |
 | `export function matchAuthorizedRoot` | `src/host/root-resolver.ts` | function |
+| `export function matchRoot` | `src/host/root-resolver.ts` | function（会话侧授权根匹配，取最长匹配） |
+| `export async function matchRootResolved` | `src/host/root-resolver.ts` | function（会话侧授权根匹配，realpath 归一 + 解析最深已存在祖先） |
+| `export function allowAllPathsFor` | `src/host/all-paths.ts` | function（「授权全部路径」唯一判据：设备看 principal 快照，admin 恒真） |
+| `export function isAllPathsRootId` | `src/host/all-paths.ts` | function |
+| `export function allPathsRoots` | `src/host/all-paths.ts` | function（合成盘符根，30s 缓存） |
+| `export function syntheticRootFor` | `src/host/all-paths.ts` | function |
+| `export function rootById` | `src/host/all-paths.ts` | function（已登记根优先，退合成根） |
+| `export function rootsForResolution` | `src/host/all-paths.ts` | function（**永远**含合成根，与授权位无关） |
+| `export function rootsForPrincipal` | `src/host/all-paths.ts` | function（可见根的唯一来源） |
 | `export function clampHistoryEvents` | `src/host/history-budget.ts` | function |
 | `export function compactHistoryEvents` | `src/host/history-budget.ts` | function |
 | `export function questionsFromEvents` | `src/host/history-questions.ts` | function（一页事件 → 提问清单，纯函数） |

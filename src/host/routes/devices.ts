@@ -29,6 +29,8 @@ export async function deviceSelf(ctx: ApiRouteCtx): Promise<boolean> {
         ...(stored?.platform === undefined ? {} : { platform: stored.platform }),
         ...(stored?.model === undefined ? {} : { model: stored.model }),
         ...(stored?.nameSource === undefined ? {} : { nameSource: stored.nameSource }),
+        // 这台设备是否被「授权全部路径」（逐设备授权位，见 all-paths.ts）。
+        allowAllPaths: stored?.allowAllPaths === true,
       })
     }
     return true
@@ -137,43 +139,42 @@ export async function manageDevicesAndAccess(ctx: RouteCtx): Promise<boolean> {
     if (body.name !== undefined && typeof body.name !== 'string') {
       throw new ApiError(400, 'BODY_INVALID', 'name must be a string.')
     }
-    // 同一个 PATCH 承载三件不同的事：改名、改授权、改「授权全部路径」。
+    // 同一个 PATCH 承载两件不同的事：改名与改授权。
     //
     // 为什么允许只给 `name`：设备表里那些配对时被塞了占位名（「Android 设备」）
     // 的行，此前**没有任何 API 能修** —— 只能直接改库。用户 2026-10-23 的原话
     // 是「已登记错的设备名没有任何 API 能修」。
     //
-    // 为什么允许只给 `allowAllPaths`（2.20.0）：它是**逐设备**的授权位，运维临时放开
-    // 一台手机时不该被迫先读出整套根授权再原样写回 —— 读改写之间的任何一次误操作
-    // 都会顺手改掉别的权限。
-    //
-    // 三者同时给时的顺序：**先校验全部入参，再改名，最后改权限**。改名是幂等的
+    // 两者同时给时的顺序：**先校验全部入参，再改名，最后改权限**。改名是幂等的
     // 装饰性操作，改权限是「谁的权限被扩大了」的敏感操作；万一后者失败，留下一个
     // 已改的名字无害，反过来则是「权限已变但界面报错」。
+    // 「授权全部路径」是第三种可改项：`allowAllPaths` 只给这一项也算一次完整请求
+    // （运维临时放开一台手机，不该被迫把整套根授权读出来再原样写回去）。
     if (body.allowAllPaths !== undefined && typeof body.allowAllPaths !== 'boolean') {
       throw new ApiError(400, 'BODY_INVALID', 'allowAllPaths must be a boolean.')
     }
-    const touchesPermissions = body.scopes !== undefined || body.rootIds !== undefined
-    const onlyRename = !touchesPermissions && body.allowAllPaths === undefined
-    if (onlyRename) {
-      if (body.name === undefined) {
-        throw new ApiError(400, 'BODY_INVALID', 'Either name, allowAllPaths or the scopes/rootIds pair is required.')
+    const allowAllPaths = body.allowAllPaths as boolean | undefined
+    const onlyAllowAllPaths = body.scopes === undefined && body.rootIds === undefined
+    if (onlyAllowAllPaths) {
+      if (body.name === undefined && allowAllPaths === undefined) {
+        throw new ApiError(400, 'BODY_INVALID', 'Either name, allowAllPaths, or the scopes/rootIds pair is required.')
+      }
+      if (typeof body.name === 'string') options.database.renameDevice(deviceId, body.name, { requestId })
+      if (allowAllPaths !== undefined) {
+        // 审计动作单独一条（`device.allow_all_paths`）：扩大可见范围是「谁的权限被
+        // 放开了」的主要事件，混进普通 `device.update` 里事后就翻不出来。
+        sendJson(res, 200, options.database.setDeviceAllowAllPaths(deviceId, allowAllPaths, { requestId }))
+        return true
       }
       sendJson(res, 200, options.database.renameDevice(deviceId, body.name as string, { requestId }))
       return true
     }
-    if (typeof body.name === 'string') options.database.renameDevice(deviceId, body.name, { requestId })
-    // 只改授权位：走专用入口，审计动作是 `device.allow_all_paths` 而不是 `device.update`
-    // —— 扩大可见范围是「谁的权限被放开了」的主要事件，混进普通权限更新里事后翻不出来。
-    if (!touchesPermissions) {
-      sendJson(res, 200, options.database.setDeviceAllowAllPaths(deviceId, body.allowAllPaths as boolean, { requestId }))
-      return true
-    }
     const scopes = validateScopes(body.scopes)
     const rootIds = validateStringArray(body.rootIds, 'rootIds')
+    if (typeof body.name === 'string') options.database.renameDevice(deviceId, body.name, { requestId })
     sendJson(res, 200, options.database.updateDevice(deviceId, scopes, rootIds, {
       requestId,
-      ...(body.allowAllPaths === undefined ? {} : { allowAllPaths: body.allowAllPaths }),
+      ...(allowAllPaths === undefined ? {} : { allowAllPaths }),
     }))
     return true
   }

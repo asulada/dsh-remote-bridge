@@ -196,7 +196,7 @@ export const sessionsMethods = {
       throw new ApiError(403, 'WORKSPACE_OUTSIDE_ROOT', 'The created DSH workspace is outside the authorized root.')
     }
     // 工作区进了列表，会话视图里的 `workspaceId` / `workspaceTitle` 也跟着变（见 listSessions）。
-    invalidateSessions()
+    invalidateSessions(principal)
     return {
       id: value.workspace.workspaceId,
       title: value.workspace.title,
@@ -219,14 +219,14 @@ export const sessionsMethods = {
     if (renamed === undefined) {
       throw new ApiError(403, 'WORKSPACE_OUTSIDE_ROOT', 'The renamed DSH workspace is outside the authorized roots.')
     }
-    invalidateSessions()
+    invalidateSessions(principal)
     return { ...renamed, rootId: workspace.rootId, path: workspace.path }
   },
 
   async deleteWorkspace(this: ChatAdapterInternals, principal: Principal, workspaceId: string): Promise<void> {
     await this.requireWorkspace(principal, workspaceId)
     unwrapDsh(await this.api.workspace.delete({ rpcId: randomUUID(), payload: { workspaceId } }))
-    invalidateSessions()
+    invalidateSessions(principal)
   },
 
   async createSessionInWorkspace(
@@ -247,7 +247,7 @@ export const sessionsMethods = {
       ...(options.agentPreset === undefined ? {} : { agentPreset: options.agentPreset }),
     }
     const value = unwrapDsh(await this.api.sessions.create({ rpcId: randomUUID(), payload }))
-    invalidateSessions()
+    invalidateSessions(principal)
     return { id: value.sessionId, ...(value.agentPreset === undefined ? {} : { agentPreset: value.agentPreset }) }
   },
 
@@ -268,7 +268,7 @@ export const sessionsMethods = {
       ...(options.agentPreset === undefined ? {} : { agentPreset: options.agentPreset }),
     }
     const value = unwrapDsh(await this.api.sessions.create({ rpcId: randomUUID(), payload }))
-    invalidateSessions()
+    invalidateSessions(principal)
     return { id: value.sessionId, ...(value.agentPreset === undefined ? {} : { agentPreset: value.agentPreset }) }
   },
 
@@ -442,7 +442,7 @@ export const sessionsMethods = {
       rpcId: randomUUID(),
       payload: { sessionId, title: normalized },
     }))
-    invalidateSessions()
+    invalidateSessions(principal)
     return value
   },
 
@@ -455,7 +455,7 @@ export const sessionsMethods = {
     if (!await this.isSessionAuthorized(principal, value.sessionId)) {
       throw new ApiError(403, 'SESSION_FORK_OUTSIDE_ROOT', 'The forked session is outside the authorized roots.')
     }
-    invalidateSessions()
+    invalidateSessions(principal)
     return value.sessionId
   },
 
@@ -466,7 +466,7 @@ export const sessionsMethods = {
       payload: { sessionId },
     })).archivedSessionIds
     // 归档改的正是「默认列表里还有没有它」，不立刻作废就会看到刚归档的会话还在原处。
-    invalidateSessions()
+    invalidateSessions(principal)
     return archivedSessionIds
   },
 
@@ -484,7 +484,7 @@ export const sessionsMethods = {
       rpcId: randomUUID(),
       payload: { sessionId },
     })).pinnedSessionIds
-    invalidateSessions()
+    invalidateSessions(principal)
     return pinnedSessionIds
   },
 
@@ -494,7 +494,7 @@ export const sessionsMethods = {
       rpcId: randomUUID(),
       payload: { sessionId },
     })).pinnedSessionIds
-    invalidateSessions()
+    invalidateSessions(principal)
     return pinnedSessionIds
   },
 

@@ -1,4 +1,4 @@
-﻿import { describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import type { DshChatAdapter } from '../src/host/chat-adapter.ts'
 import {
   QUESTIONS_MAX_PAGES,
@@ -28,7 +28,6 @@ import type { Principal } from '../src/shared/contracts.ts'
 
 const principal = {
   kind: 'device',
-  allowAllPaths: false,
   id: 'dev-1',
   scopes: new Set(['chat.read']),
   rootIds: new Set(['root-1']),
@@ -36,7 +35,6 @@ const principal = {
 
 const noReadPrincipal = {
   kind: 'device',
-  allowAllPaths: false,
   id: 'dev-1',
   scopes: new Set(['files.read']),
   rootIds: new Set(['root-1']),
@@ -277,7 +275,7 @@ describe('MobileBasicFrames.historyQuestions', () => {
     const handler = new MobileBasicFrames(chat, newFrames().send, noReadPrincipal, undefined)
     await expect(handler.historyQuestions(frame({ sessionId: 's1' }))).rejects.toMatchObject({
       status: 403,
-      code: 'SCOPE_REQUIRED',
+      code: 'FORBIDDEN_SCOPE',
     })
     expect(chat.calls).toHaveLength(0)
   })

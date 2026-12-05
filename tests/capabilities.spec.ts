@@ -103,8 +103,9 @@ const EVIDENCE: Record<string, { openapi?: string[]; asyncapi?: string[] }> = {
   // 提问目录窄口（2026-12-02）：依据是 AsyncAPI 里真有的帧名 `history-questions`
   // （客户端与应答两侧都在 MobileClientFrame / MobileServerFrame 的 enum 里）。
   'history-questions-v1': { asyncapi: ['history-questions'] },
-  // 媒体块（2026-11-27）：依据是 `chat.message.committed` 的 `media` 字段与
-  // `MediaBlock` schema，两者的 description 里都写了能力位名（同 history-compact-v1 的理由）。
+  // 媒体块（2026-11-27，本仓保留、上游 ADR-0011 未采用）：依据是
+  // `chat.message.committed` 的 `media` 字段与 `MediaBlock` schema，两者的 description
+  // 里都写了能力位名（同 history-compact-v1 的理由：data 没有 per-kind schema）。
   'media-blocks-v1': { asyncapi: ['media-blocks-v1'] },
   'interaction-replay-v1': {},
   // 后台任务：三条能力位分别指向自己的端点（list / output / kill 形态不同，

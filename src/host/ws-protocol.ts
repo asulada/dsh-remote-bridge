@@ -10,8 +10,8 @@
  * 服务端主帽头：{ id, kind, time, data } —— 方便与现有事件流复用基础设施。
  */
 
-import type { JobView } from './job-adapter.ts'
 import type { UserQuestion } from './history-questions.ts'
+import type { JobView } from './job-adapter.ts'
 import { parseWireJson } from './wire-json.ts'
 
 // ───────────────────────── 路径与子协议 ─────────────────────────
@@ -150,10 +150,10 @@ export type ClientFrameType =
   | 'workspaces'
   | 'sessions'
   | 'history'
-  | 'attachment'
   // 「只列每轮用户提问」的窄口（能力位 history-questions-v1，2026-12-02）：服务端翻页抽
   // `user/message` 再回一份扁平清单，客户端不必为了目录把整段历史（助手正文/工具载荷）拉下来。
   | 'history-questions'
+  | 'attachment'
   // 图片二进制通道（能力位 image-binary-v1，issue IL00L0）。图片属会话语境
   // （会话归属 + files.read），与「文件属授权根」是两条授权面，所以帧分开放。
   | 'image-upload-open'
@@ -308,8 +308,7 @@ export type ClientFrameType =
  */
 export const CLIENT_FRAME_TYPES: readonly ClientFrameType[] = [
   'ping', 'subscribe', 'unsubscribe', 'message',
-  'workspaces', 'sessions', 'history', 'attachment',
-  'history-questions',
+  'workspaces', 'sessions', 'history', 'history-questions', 'attachment',
   'image-upload-open', 'image-upload-finish', 'image-upload-cancel',
   'image-download-open', 'image-download-read',
   'file-download-open', 'file-download-read', 'file-download-cancel', 'file-resolve',
@@ -616,8 +615,8 @@ export interface HistoryFrame extends ClientFrame {
 /**
  * `history-questions` 客户端帧：只列每轮的**用户提问**（能力位 `history-questions-v1`）。
  *
- * 为什么不用 `history` 帧加个开关：客户端要的是**另一种东西**（一轮一行、没有事件体、没有
- * 助手正文与工具载荷），而不只是「同一份事件的另一个投影」。给 `history` 加参数会让
+ * 为什么不用 `history` 帧加个开关：客户端要的是**另一种东西**（一轮一行、没有事件体、
+ * 没有助手正文与工具载荷），而不只是「同一份事件的另一个投影」。给 `history` 加参数会让
  * 「拿这个帧就要按事件消费」的既有契约分叉成两种形状；独立帧的能力位也能单独探测
  * （老桥回 `UNKNOWN_TYPE`，客户端据此退回 `compact: true` 的逐页扫描）。
  *

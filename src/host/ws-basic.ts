@@ -6,7 +6,7 @@
  * 三刀之一 —— 这几个帧「不依赖域处理器」，却一直和鉴权 / 分发 / 发送队列挤在同一个类里。
  *
  * （`history-questions` 是 2026-12-02 加的第六个：只列每轮用户提问的窄口，抽取与分页
- * 规则在 history-questions.ts，本文件只做参数校验、授权与发帧。）
+ * 规则在 `history-questions.ts`，本文件只做参数校验、授权与发帧。）
  *
  * 线协议不变：帧名、载荷形状、错误码与拆分前逐字一致（`docs/api/asyncapi.yaml` 与 Kotlin
  * SDK 是跨仓契约）。拆出来的只是「谁持有这段逻辑」，不是「这段逻辑说什么」。
@@ -14,10 +14,7 @@
 import type { DeviceScope, Principal } from '../shared/contracts.ts'
 import type { DshChatAdapter } from './chat-adapter.ts'
 import { ApiError } from './errors.ts'
-import {
-  QUESTIONS_PAGE_SIZE,
-  scanUserQuestions,
-} from './history-questions.ts'
+import { QUESTIONS_PAGE_SIZE, scanUserQuestions } from './history-questions.ts'
 import { queueEntriesFromInbox } from './ws-queues.ts'
 import type { ClientFrame, HistoryQuestionsData, SendFrame } from './ws-protocol.ts'
 
@@ -98,9 +95,8 @@ export class MobileBasicFrames {
 
   async sessions(frame: ClientFrame): Promise<void> {
     const archived = (frame as Record<string, unknown>).archived === true
-    // `cached: true`：客户端在大厅里反复刷这帧（进会话、返回、切分组），而列表重建要问两次
-    // 内核 RPC 并对每条会话做 realpath。3 秒保鲜期内复用；所有写操作都会主动作废（见
-    // `chat/session-cache.ts`）。授权判据不在这里，`requireSession()` 不吃这份缓存。
+    // `cached`：抽屉可以连点、宿主预热也会打这条，3s 内的重复请求直接复用
+    // （1292 个会话整包 300 KB，见 session-cache.ts 的说明）。
     const sessions = await this.chat.listSessions(this.principal, { archived, cached: true })
     this.send({ kind: 'sessions', data: { sessions } })
   }
@@ -152,12 +148,13 @@ export class MobileBasicFrames {
    * 抽取与分页规则都在 {@link scanUserQuestions}（老客户端不认这一帧，会退回
    * `history` + `compact: true` 自己扫）。这里只做三件事：参数校验、授权、发帧。
    *
-   * 为什么带 `chat.read` 而 `history` 帧没带：`history` 是 0.x 时代的老帧，
-   * 当时只有「会话可见性」一种判据；后来加的读类帧（`subagent-history` / `job-list`）
-   * 都补了 scope。新帧跟新的先例 —— 不给一个**新增**的读面开「只凭会话可见性」的口子。
+   * 为什么带 `chat.read` 而 `history` 帧没带：`history` 是 0.x 时代的老帧，当时只有
+   * 「会话可见性」一种判据；后来加的读类帧（`subagent-history` / `job-list`）都补了 scope。
+   * 新帧跟新的先例 —— 不给一个**新增**的读面开「只凭会话可见性」的口子。
    */
   async historyQuestions(frame: ClientFrame): Promise<void> {
-    const sessionId = typeof frame.sessionId === 'string' ? frame.sessionId.trim() : ''
+    const requested = (frame as { sessionId?: unknown }).sessionId
+    const sessionId = typeof requested === 'string' ? requested.trim() : ''
     if (sessionId === '') {
       this.send({
         kind: 'error',
@@ -166,9 +163,10 @@ export class MobileBasicFrames {
       return
     }
     if (!this.principal.scopes.has('chat.read')) {
-      throw new ApiError(403, 'SCOPE_REQUIRED', 'The chat.read scope is required.')
+      throw new ApiError(403, 'FORBIDDEN_SCOPE', 'history-questions needs chat.read scope.')
     }
 
+    const raw = frame as { beforeSeq?: unknown; maxQuestions?: unknown; maxPages?: unknown }
     const result = await scanUserQuestions(
       async cursor => {
         const page = await this.chat.history(this.principal, sessionId, {
@@ -180,9 +178,9 @@ export class MobileBasicFrames {
         return { events: page.events, hasMore: page.hasMore }
       },
       {
-        ...(typeof frame.beforeSeq === 'number' ? { beforeSeq: frame.beforeSeq } : {}),
-        ...(typeof frame.maxQuestions === 'number' ? { maxQuestions: frame.maxQuestions } : {}),
-        ...(typeof frame.maxPages === 'number' ? { maxPages: frame.maxPages } : {}),
+        ...(typeof raw.beforeSeq === 'number' ? { beforeSeq: raw.beforeSeq } : {}),
+        ...(typeof raw.maxQuestions === 'number' ? { maxQuestions: raw.maxQuestions } : {}),
+        ...(typeof raw.maxPages === 'number' ? { maxPages: raw.maxPages } : {}),
       },
     )
 

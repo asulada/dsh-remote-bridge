@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { readFileSync } from 'node:fs'
 
 import { apply } from '../src/client/index.tsx'
 import { setWorkspaceLocale, translate } from '../src/client/i18n.tsx'
@@ -25,13 +26,24 @@ interface Registration {
   label?: () => string
 }
 
-/** 只实现 `apply()` 用到的那些面，够用即可。 */
+/**
+ * 只实现 `apply()` 用到的那些面，够用即可。
+ *
+ * 关键在 `registerCalls`：**宿主到底被叫了几次 `register()`**。
+ * 只数「当前还活着的条目」是不够的 —— 一个**尽职**的宿主会把旧条目清掉（数量不变），
+ * 一个**不尽职**的宿主会留下重复条目（数量变多）。真机症状来自后者，但我们无法验证
+ * 宿主的注销语义，所以唯一能钉住的不变量是更上游的那条：**切语言不许再叫一次
+ * `register()`**。这条与宿主实现无关。
+ */
 function fakeHost(): {
   ctx: Record<string, unknown>
   registrations: Registration[]
+  registerCalls: Registration[]
   slotRegistrations: () => Registration[]
+  slotRegisterCalls: () => Registration[]
 } {
   const registrations: Registration[] = []
+  const registerCalls: Registration[] = []
   const ctx = {
     // cordis effect：立刻执行，返回值当销毁函数（这里不需要销毁）。
     effect(register: () => (() => void) | void): () => void {
@@ -44,6 +56,7 @@ function fakeHost(): {
       },
       register(options: Registration, _component: unknown): () => void {
         registrations.push(options)
+        registerCalls.push(options)
         return () => {
           const at = registrations.indexOf(options)
           if (at >= 0) registrations.splice(at, 1)
@@ -56,7 +69,9 @@ function fakeHost(): {
   return {
     ctx,
     registrations,
+    registerCalls,
     slotRegistrations: () => registrations.filter(item => item.name === 'settings.section'),
+    slotRegisterCalls: () => registerCalls.filter(item => item.name === 'settings.section'),
   }
 }
 
@@ -105,8 +120,42 @@ describe('设置页里的「手机设置」一节', () => {
     expect(section!.label!()).toBe(translate('en', 'phoneSettings'))
 
     setWorkspaceLocale('zh-CN')
-    // 切了两次语言，登记数还是 1：旧实现（dispose + register）在这里会变成 3。
+    // 切了两次语言，宿主被叫 `register()` 的次数还是 1：旧实现（dispose + register）
+    // 在这里会变成 3 —— 尽职的宿主看不出差别，不尽职的宿主就留下两条同 id 记录。
+    expect(host.slotRegisterCalls()).toHaveLength(1)
     expect(host.slotRegistrations()).toHaveLength(1)
-    expect(host.registrations.filter(item => item.name === 'settings.section')).toHaveLength(1)
+  })
+})
+
+/**
+ * 设备行的草稿态必须**跟着服务端走**。
+ *
+ * 真机症状（2026-12-04）：勾选保存后再看还是未勾，要重启宿主才对上。
+ * `DeviceRow` 原来用 `useState(props.device.…)` —— 只在挂载那一次读 props，而组件的
+ * key 是 `device.id`，服务端换值不会重挂载 → 界面永远停在旧值。
+ *
+ * 这条用例读源码而不是渲染组件：vitest 没配 jsdom（渲染 React 组件要整套 DOM 壳），
+ * 而这里要钉的是**结构形状**：必须有一段「非编辑态跟随 props」的同步逻辑，且它必须
+ * **在编辑态跳过**（否则一轮轮询就能把用户正在改的勾选冲掉）。
+ */
+describe('设备行跟随服务端值', () => {
+  const source = readFileSync(new URL('../src/client/cards/devices.tsx', import.meta.url), 'utf8')
+
+  it('有一段 useEffect 在非编辑态把草稿态同步回服务端值', () => {
+    const effect = /useEffect\(\(\) => \{([\s\S]*?)\}, \[props\.device, editing\]\)/.exec(source)
+    expect(effect, 'devices.tsx 里找不到「跟随 props.device 同步草稿态」的 useEffect').not.toBeNull()
+    const body = effect![1]!
+    // 编辑态必须跳过：轮询会冲掉用户正在改的勾选。
+    expect(body).toMatch(/if \(editing\) return/)
+    // 三样草稿态都要跟回来：权限 scope、授权根、名字。
+    expect(body).toMatch(/setScopes\(props\.device\.scopes\)/)
+    expect(body).toMatch(/setRootIds\(props\.device\.rootIds\)/)
+    expect(body).toMatch(/setName\(props\.device\.name\)/)
+  })
+
+  it('草稿态的初值仍然来自 props（首屏不能是空的）', () => {
+    expect(source).toMatch(/useState<[^>]*>\(props\.device\.scopes\)/)
+    expect(source).toMatch(/useState<[^>]*>\(props\.device\.rootIds\)/)
+    expect(source).toMatch(/useState\(props\.device\.name\)/)
   })
 })

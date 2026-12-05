@@ -6,6 +6,7 @@ import type { Duplex } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 import { WebSocket, WebSocketServer } from 'ws'
 import type { DevicePrincipal, DeviceScope, Principal, WorkspaceEvent } from '../shared/contracts.ts'
+import { allowAllPathsFor } from './all-paths.ts'
 import type { AuthService } from './auth.ts'
 import { connectionReadyData, type CapabilityFlags } from './capabilities.ts'
 import type { DshChatAdapter } from './chat-adapter.ts'
@@ -1053,7 +1054,7 @@ export class RemoteApiServer implements RemoteControl {
     if (event.type.startsWith('file.') && !principal.scopes.has('files.read')) return false
     if (event.type.startsWith('chat.') && !principal.scopes.has('chat.read')) return false
     const rootId = typeof event.data.rootId === 'string' ? event.data.rootId : undefined
-    if (rootId !== undefined && principal.rootIds !== 'all' && !principal.rootIds.has(rootId)) return false
+    if (rootId !== undefined && principal.rootIds !== 'all' && !allowAllPathsFor(principal) && !principal.rootIds.has(rootId)) return false
     const sessionId = typeof event.data.sessionId === 'string' ? event.data.sessionId : undefined
     if (sessionId !== undefined) return this.options.chat.isSessionAuthorized(principal, sessionId)
     return rootId !== undefined || principal.kind === 'admin'

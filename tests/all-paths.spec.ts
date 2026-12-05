@@ -1,9 +1,8 @@
 /**
  * 「授权全部路径」（`src/host/all-paths.ts`）的回归用例。
  *
- * 2.20.0 起它从 **host 级开关** 改成 **逐设备授权位**（`devices.allow_all_paths`）。
- * 用户原话：「『授权全部路径』改到绑定指定手机，而不是给所有的设备」。所以这一份要钉住的
- * 不再只是「开/关」，而是三件互相独立的事：
+ * 它是**逐设备授权位**（`devices.allow_all_paths`）。用户要求「『授权全部路径』改到绑定
+ * 指定手机，而不是给所有的设备」。所以这一份要钉住的不是「开/关」，而是三件互相独立的事：
  *
  * 1. **默认关**：授权位没开的设备，行为与以前逐字相同（根外路径 404/403，根授权照旧）；
  * 2. **只对那一台生效**：同一个库里、同一个根外路径，开了授权位的设备能解析能读字节，
@@ -19,11 +18,9 @@
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
 import { Writable } from 'node:stream'
 import { afterEach, describe, expect, it } from 'vitest'
 import { TestCleanup } from './test-cleanup.ts'
-import { runMigrations } from '../src/host/db/migrations.ts'
 import {
   allPathsRoots,
   allowAllPathsFor,
@@ -291,37 +288,6 @@ describe('per-device all-paths authorization', () => {
     expect(await manageRoots(gone.ctx)).toBe(false)
     const gonePut = h.callWith(h.granted, '/manage/all-paths', 'PUT', { enabled: true })
     expect(await manageRoots(gonePut.ctx)).toBe(false)
-  })
-
-  it('migrates the legacy host-wide setting into per-device rows, then drops it', async () => {
-    const base = await mkdtemp(path.join(os.tmpdir(), 'daw-allpaths-migrate-'))
-    cleanup.dir(base)
-    const stateDir = path.join(base, 'state')
-    // 造一个「加列之前」的库：先跑一遍迁移拿到当前 schema，再撤掉那一列。
-    // 直接写老 schema 的 CREATE TABLE 太脆（列清单会漂），撤列才真正复现升级路径。
-    const raw = new DatabaseSync(path.join(await mkdir(stateDir, { recursive: true }).then(() => stateDir), 'workspace.sqlite'))
-    runMigrations(raw)
-    raw.exec("INSERT INTO devices(id,name,token_hash,scopes_json,created_at,revoked_at) VALUES('d-alive','Alive','h','[\"chat.read\"]',1,NULL)")
-    raw.exec("INSERT INTO devices(id,name,token_hash,scopes_json,created_at,revoked_at) VALUES('d-dead','Dead','h2','[\"chat.read\"]',1,2)")
-    raw.exec('ALTER TABLE devices DROP COLUMN allow_all_paths')
-    raw.exec("INSERT INTO settings(key,value) VALUES('allow_all_paths','true')")
-    raw.close()
-
-    // 正式入口打开这个库 → 迁移应该把旧开关落到**还活着**的设备上，并删掉旧键。
-    const reopened = cleanup.db(new WorkspaceDatabase(stateDir))
-    const devices = reopened.listDevices()
-    expect(devices.find(item => item.id === 'd-alive')?.allowAllPaths).toBe(true)
-    // 已撤销的行不置位：它本来也登不进来，置位只会让「撤销过的设备」看起来仍有权限。
-    expect(reopened.getActiveDevice('d-dead')).toBeUndefined()
-    // 旧键必须消失。留着它，下次启动会把「升级后新配对」的设备也一起放行。
-    expect(reopened.getSetting('allow_all_paths')).toBeUndefined()
-    reopened.close()
-
-    // 再开一次：已经是新 schema，旧键不会被重新应用（幂等）。
-    const third = cleanup.db(new WorkspaceDatabase(stateDir))
-    const fresh = third.exchangePairing(third.createPairing([], ['chat.read']).code, 'Fresh phone')
-    expect(fresh.device.allowAllPaths).toBe(false)
-    third.close()
   })
 
   it('reports the bit on the device view so the panel can render it', async () => {

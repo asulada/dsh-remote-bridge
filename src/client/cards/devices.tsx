@@ -84,11 +84,9 @@ function DeviceRow(props: { device: DeviceView }): JSX.Element {
   const [editing, setEditing] = useState(false)
   const [scopes, setScopes] = useState<DeviceScope[]>(props.device.scopes)
   const [rootIds, setRootIds] = useState<string[]>(props.device.rootIds)
-  const [name, setName] = useState(props.device.name)
-  // 「授权全部路径」是**这台**设备的授权位（2.20.0 起）。用 `=== true` 而不是直接取
-  // 布尔：旧桥不返回这个字段，`undefined` 必须落成「没开」，不能落成「未知」——
-  // 否则勾选框会显示成未勾但保存时把 undefined 传下去。
+  // 「授权全部路径」：缺省当 false（老桥不下发这个字段，不给等于不给）。
   const [allowAllPaths, setAllowAllPaths] = useState(props.device.allowAllPaths === true)
+  const [name, setName] = useState(props.device.name)
   // 草稿态只在**没在编辑**时跟着服务端走（2026-12-04）。
   //
   // 上面几行 `useState(props.device.…)` 只在挂载那一次读 props，之后面板再刷新（`API_DELAY_MS`
@@ -100,8 +98,8 @@ function DeviceRow(props: { device: DeviceView }): JSX.Element {
     if (editing) return
     setScopes(props.device.scopes)
     setRootIds(props.device.rootIds)
-    setName(props.device.name)
     setAllowAllPaths(props.device.allowAllPaths === true)
+    setName(props.device.name)
   }, [props.device, editing])
   const toggle = <T extends string>(list: T[], value: T): T[] => list.includes(value) ? list.filter(item => item !== value) : [...list, value]
   // 完整 uuid 是一行噪声：列表里只露「前8…后4」，hover/读屏仍可拿到全量（title/aria-label）。
@@ -117,11 +115,6 @@ function DeviceRow(props: { device: DeviceView }): JSX.Element {
   const saveAll = (): void => {
     const trimmed = name.trim()
     const rename = trimmed !== '' && trimmed !== props.device.name
-    // 放开「授权全部路径」要确认一次（收回不确认）：它把这台手机的可见范围从
-    // 「几个根」扩到「整台机器」。确认放在**保存**时而不是勾选时 —— 勾选只是草稿，
-    // 用户在同一个编辑区里还可能要改别的，弹两次窗只会训练用户闭眼点「确定」。
-    if (allowAllPaths && props.device.allowAllPaths !== true
-      && !window.confirm(t('allowAllPathsConfirmDevice', { name: props.device.name }))) return
     const renameCall = rename ? api.renameDevice(props.device.id, trimmed) : Promise.resolve()
     void renameCall
       .then(() => api.updateDevice(props.device.id, scopes, rootIds, allowAllPaths))
@@ -138,7 +131,7 @@ function DeviceRow(props: { device: DeviceView }): JSX.Element {
         {props.device.name}
         {props.device.revokedAt !== undefined && <span className="daw-pill">{t('revoked')}</span>}
         {autoNamed && <span className="daw-pill" title={t('deviceRenameHint')}>{t('deviceDetectedName')}</span>}
-        {props.device.allowAllPaths === true && <span className="daw-pill on">{t('allowAllPathsDeviceBadge')}</span>}
+        {props.device.allowAllPaths === true && <span className="daw-pill" title={t('deviceAllowAllPathsHint')}>{t('deviceAllowAllPathsOn')}</span>}
       </div>
       <div className="daw-list-meta">
         <span title={props.device.id}>{shortId}</span>
@@ -160,28 +153,26 @@ function DeviceRow(props: { device: DeviceView }): JSX.Element {
         </label>
         <div className="daw-scope-grid">{DEVICE_SCOPES.map(scope => <label className="daw-check" key={scope}><input type="checkbox" checked={scopes.includes(scope)} onChange={() => setScopes(current => toggle(current, scope))} />{scopeLabel(locale, scope)}</label>)}</div>
         <div className="daw-scope-grid">{roots.map(root => <label className="daw-check" key={root.id}><input type="checkbox" checked={rootIds.includes(root.id)} onChange={() => setRootIds(current => toggle(current, root.id))} />{root.label}</label>)}</div>
-        {/*
-          勾了它，上面那两组勾选就不再是「能不能看」的判据，而只是「默认落在哪儿、
-          根 id 更具体」—— 所以它必须排在这两组**之后**并配一句说明，否则用户会以为
-          根授权和它叠加生效。
-        */}
-        <label className="daw-check" style={{ marginTop: 4 }}>
-          <input type="checkbox" checked={allowAllPaths} onChange={() => setAllowAllPaths(value => !value)} />
-          {t('allowAllPathsDeviceLabel')}
+        <label className="daw-check" title={t('deviceAllowAllPathsHint')}>
+          <input
+            type="checkbox"
+            checked={allowAllPaths}
+            // 打开是一次「不再按根过滤」的放开：确认一次再勾，取消（收窄）不需要确认。
+            onChange={() => {
+              if (allowAllPaths) {
+                setAllowAllPaths(false)
+                return
+              }
+              if (confirm(t('deviceAllowAllPathsConfirm', { name: props.device.name }))) setAllowAllPaths(true)
+            }}
+          />
+          {t('deviceAllowAllPaths')}
         </label>
-        <div className="daw-list-meta">{t('allowAllPathsDeviceHint')}</div>
-        {allowAllPaths && <div className="daw-list-meta" style={{ color: 'var(--daw-danger)' }}>{t('allowAllPathsDeviceWarn')}</div>}
       </>}
     </div>
     {props.device.revokedAt === undefined && <div>
       {editing && <button className="daw-command primary" onClick={saveAll}>{t('save')}</button>}
-      <button className="daw-command" onClick={() => {
-        setName(props.device.name)
-        setScopes(props.device.scopes)
-        setRootIds(props.device.rootIds)
-        setAllowAllPaths(props.device.allowAllPaths === true)
-        setEditing(value => !value)
-      }}>{editing ? t('cancel') : t('permissions')}</button>
+      <button className="daw-command" onClick={() => { setName(props.device.name); setEditing(value => !value) }}>{editing ? t('cancel') : t('permissions')}</button>
       <button
         className="daw-icon danger"
         title={t('revokeDevice')}

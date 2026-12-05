@@ -2179,3 +2179,208 @@ const protocol = readFileSync(new URL('../src/host/ws-protocol.ts', import.meta.
 
 **回归锚**：`tests/frame-fixtures.spec.ts` › `服务端帧类型词表与 AsyncAPI 对得上`
 （把 `src/host/ws-protocol.ts` 整文件转成 CRLF 后该用例仍应通过）。
+
+---
+
+### 宽根排在前面，会话全归它
+
+**症状**：真机（Windows）上手机端会话抽屉只剩**一个**分组，组名是 `D:\`；
+而桌面端工作区列表里明明有 `bak-file`、`dsh-Chat`、`dsh-remote-bridge` 等十来个目录。
+用户看到的是「工作区都跑到 D 盘根上去了」，但桌面端显示正常 —— 差别在于**桌面端读的是
+`workspace.list`（内核给的原始列表），手机端读的是 `sessions.list`（桥按授权根过滤后的结果）**。
+
+**根因**：授权根匹配「第一个匹配就返回」，不比较谁更具体。授权根列表是用户自己添加的，
+顺序即添加顺序 —— 谁把 `D:\` 这种宽根加在前面，它就吃掉后面所有根。
+2026-12-02 现场：10 个工作区里 8 个被判给 `D:\`，只有两个恰好在窄根下的目录能正确归位。
+
+**另一半是两条路口径不一致**：文件路径侧 `matchAuthorizedRoot` 一直是**取最长**的，
+会话侧 `matchRoot` 却是第一个匹配 —— 同一个路径在文件下载与会话列表两个功能里给出不同 rootId，
+于是「下载得到、会话看不到」这类症状没法用单一解释搪塞过去。
+
+**现在怎么办**：会话侧的根匹配统一走 `root-resolver.ts` 的 `matchRoot`（取最长）；
+文件路径侧继续用 `matchAuthorizedRoot`。两条路从此同一个口径。
+
+**回归**：`tests/workspace-realpath.spec.ts` › `嵌套根取最长匹配`
+（宽根在前具体根胜出 / 只命中宽根时仍回宽根 / 长度相同时取先出现的那条）。
+
+---
+
+### 授权根是解析过的路径：拿外部路径去比，两边都要先 realpath
+
+**症状**：CI 上 macOS 与 windows 的 job 稳定红，失败数一模一样（`24 failed | 38 passed`），
+ubuntu 与本机全绿。首个失败断言是 `expected [] to include 'sess-1'` —— **列表整个是空的**。
+根因与「CI 矩阵上的跨平台路径规范化假失败」同源（那条讲的是夹具口径，这里讲产品代码口径）。
+
+**根因**：授权根入库时（`roots.addRoot` → `canonicalRoot`）做过 `realpath`，
+所以**根一定是解析过的路径**；而内核给的 `workspace.path` / `session.cwd` 是它当初用的那个字符串，
+**未必解析过**。拿「未解析的写法」比「已解析的根」，比不到一起 → 会话被判成不在任何根内 → 列表空。
+
+三个必踩的平台形状：
+
+| 形状 | 未解析写法 | 解析后 |
+| --- | --- | --- |
+| macOS `/tmp` | `/var/folders/xx/…/T/` | `/private/var/folders/xx/…/T/` |
+| Windows 8.3 短名 | `C:\Users\RUNNER~1\…` | `C:\Users\runneradmin\…` |
+| 任意符号链接目录 | `/link/project` | `/real/project` |
+
+**半截归一 = 还是错**：只对**根**做 realpath、只对**候选**做一次 realpath，
+在「候选指向尚未创建的文件」时仍然失配 —— 候选整体 realpath 必然 ENOENT，
+退回原串就等于拿未解析写法去比已解析的根，于是同一个文件「存在时可见、尚未创建时不可见」。
+正确口径是**解析最深的已存在祖先**，再把缺失的尾段拼回去。
+
+**现在怎么办**：会话侧一律走 `matchRootResolved`（`root-resolver.ts`）：
+
+1. `resolveExistingPrefix(candidate)` —— 逐级向上找第一个能 realpath 的祖先，把缺失尾段按原顺序拼回；
+2. 拿拼好的路径做**最长匹配**（见上一条坑位）。
+
+**铁律**：
+- **只归一一边是不够的**，两边必须同时归一；只归一候选、根不归一（或反之）都还会漏。
+- realpath **失败不等于不匹配** —— 先尝试祖先解析，实在解析不出再退回原串比较。
+
+**回归**：`tests/workspace-realpath.spec.ts` › `matchRootResolved`
+（别名路径匹配 / 根内子路径 / 路径不存在不抛错 / **末段尚不存在也要解析已存在祖先** / 根外路径不匹配）。
+
+---
+
+
+### 整份会话列表：没有单飞就把宿主自己压死
+
+`session/list` 在内核侧是 **O(会话数)** 的全量枚举（每个会话读一次 generation header、
+解压日志首帧；本机 1433 个会话 / 609 MB，热缓存 ~100 ms，冷盘更久）。桥里有十几处入口在
+问「这个会话可见吗」，`requireSession()` **几乎每个 API 调用都经过它** —— 只要那一处不走
+缓存、缓存又不做单飞，一次连点或一轮事件就把同一份列表打成十几路并发内核调用，宿主被自己
+的请求压到答不完。真机症状：`请求失败：The host did not answer sessions.list within 20000ms`
+（20 s 是 `dsh-0.2-bridge.ts` 给 `sessions.list` 的放宽上限，不是内核报的错）。
+
+三条一起才成立，缺一条就会复发：
+1. **单飞**：同键第二路复用第一路的 promise（`chat/session-cache.ts` 的 `inflight`）。
+2. **失败退上一份**：内核慢一拍不等于「没有答案」，10 分钟内的旧列表比整片报错更接近真相；
+   没有旧值时必须照旧抛错 —— **不许凭空返回空列表**，那会把「有会话」变成「没有会话」。
+3. **热路径必须带 `cached: true`**：`requireSession()` / `pushSessionStatus()` / 文件帧的
+   会话→根解析。`tests/session-cache.spec.ts` 读源码文本钉住这一条（删掉就会红）。
+
+治本在内核侧：给 `session/list` 加 header 摘要缓存并按 generation 记忆化（上游
+deepseek-harness discussion #7142 的结论：分页与缓存是两件事，只做一件各省一半）。
+
+### 授权位塞进解析：先解析、后授权，缓存里留下空结论
+
+`rootsForResolution()`（会话落在哪个根）**必须与授权位无关**：它的结论按会话 id 缓存给所有
+设备复用。曾经（host 级开关时代）解析跟着开关走，于是「先解析、后开开关」的会话带着
+`undefined` 的 rootId 留在缓存里，开了也看不见；反过来「开了又关」会把已缓存的结论钉死。
+
+**判据**：`rootsForResolution()` 永远含合成根、不读任何授权位；放不放行只由
+`allowAllPathsFor(principal)` 判（`rootsForPrincipal()`）。同一个洞还有一个性能面：
+合成根不落 `roots` 表，`sessionRootId` 若只用 `getRoot(cached) !== undefined` 判缓存有效，
+每次可见性判断都会重打一次内核 `sessions.list` —— 要把 `isAllPathsRootId(cached)` 一并认。
+
+### 订阅不补推轮状态
+
+**症状**：手机端发完消息，正文都出来了，「思考中」胶囊一直不消失；
+退出会话再进来就正常。桌面端看不到这个现象。
+
+**根因**：客户端判断「这一轮还在不在跑」只认三条**变化事件** ——
+`chat.turn.end`、`chat.turn.failed`、`chat.session.status(running:false)`。
+变化事件的问题在于**错过就没了**：手机在回答期间断线（隧道抖动、锁屏切后台、切会话再回来），
+恰好错过那几帧，之后无论等多久都不会再有 —— 正文早写完了，胶囊却一直挂着。
+
+`subscribe` 原本补推的是「待处理审批/提问」「队列与目标首屏快照」「job roster」，
+**独独没有「当前轮状态」**。于是重连后客户端仍然没有真相来源。
+
+**现在怎么办**：`handleSubscribe` 末尾补一次 `chat.session.status` 快照 ——
+查 `sessions.list`（归档与否都查），找得到就推 `{sessionId, running}`。
+
+**铁律**：
+- **查不到 / 不可见就什么都不推**。凭空推一条 `running:false` 会把真在跑的那一轮 UI 关掉，
+  比挂着更糟。宁可让胶囊继续挂着。
+- 凡是**状态类**信息，重连后必须有「快照」这条腿；只靠变化事件的协议面，
+  断线一次就可能永远停在旧状态。
+
+**回归**：`tests/mobile-ws.spec.ts` › `subscribe narrows the event stream to one session…`
+（订阅可见会话得到一条 `running:false`；订阅不可见会话一条都不推）。
+
+### 重注册槽位换文案：整节重复
+
+**症状**：设置页里「📱 手机设置」**整节出现两次**（同一份面板并排两份，设备卡、根目录卡各
+两套），全站语言切过一次之后才会出现。报错没有、控制台干净、`/manage/status` 返回的数据也
+只有一台设备一份根列表。
+
+**为什么**：那一节曾经订阅语言变化，在每次切换时 `dispose()` 再 `register()`，只为让宿主重读
+`label`。**注销成不成功由宿主决定**：旧条目没被摘掉时，`settings.section` 里就留下两条 id
+相同的记录，宿主按数组渲染 → 两份。重注册还带来第二个副作用：两份面板各自持有 `status`
+快照，其中一份永远停在切换那一刻，于是「面板上的勾选和数据库不一致」也会被误判成保存失败。
+
+**正确做法**：槽位**只登记一次**，`label` 交 thunk。DSH 客户端契约里 `label`/`title` 允许是
+函数，且**每次使用重读**（`tests/plugins-tab.spec.ts` 有一条断言专门钉这件事）。代价最多是
+「宿主若把 label 缓存成字符串，标题要等下次重渲染才换语言」——标题滞后远好过整节重复。
+
+**怎么验**：`tests/settings-section.spec.ts` 用假宿主数 `slots.register` 的**调用次数**：
+`apply()` 后恰好 1 次、切两次语言仍是 1 次（旧实现数到 3），同时断言 `label` 是函数且现取
+当前语言。给这类用例装 `globalThis.document` 最小壳即可 —— vitest 没配 jsdom。
+
+> 数「当前还活着的条目」是不够的：尽职的宿主会把旧条目清掉（数量不变），不尽职的宿主才会
+> 留下重复条目（数量变多）。我们验证不了宿主的注销语义，所以只能钉更上游的那条：
+> **切语言不许再叫一次 `register()`**。
+
+### 草稿态只读一次 props：界面停在旧值
+
+**症状**：设备卡里改了勾选、点了保存，服务端数据确实变了（`/manage/status` 看得到），
+**界面还是未勾**，要重启宿主才对上。真机上被当成「保存失败」报过一次。
+
+**为什么**：`DeviceRow` 用 `useState(props.device.…)` 起草稿态 —— 那只在**挂载那一次**读
+props。之后面板再刷新（定时轮询、或别的卡改了这台设备）都不会重读：组件的 key 是
+`device.id`，设备对象换新也不会重挂载。
+
+**正确做法**：草稿态在**非编辑态**跟随 props 同步；**编辑态必须跳过**，否则一轮轮询就能把
+用户正在改的勾选/名字冲掉。`saveAll()` 的顺序刚好成立：先 `refresh()` 拿新 props（此时
+`editing` 还是 true，被跳过），随后 `setEditing(false)` 触发同步。
+
+**怎么验**：`tests/settings-section.spec.ts` 的「设备行跟随服务端值」一节读源码钉住这段结构
+（vitest 没配 jsdom，渲染 React 组件要整套 DOM 壳）：必须有一段带
+`[props.device, editing]` 依赖的 `useEffect`，里面先 `if (editing) return`，
+再逐个 `setScopes(props.device.scopes)` / `setRootIds(props.device.rootIds)` /
+`setName(props.device.name)`。
+
+### 历史事件是包装过的：只认扁平形状就一个图都长不出来
+
+**症状**：助手正文里的图片在手机端显示不出来（markdown 渲染器把它当坏图），但正文里
+明明有 `[Image: source: …]` 或 `![](…)` 标记，桥的 `assistant-images.ts` 也在跑。
+
+**为什么**：历史里每条事件是**包装过的**：`{event:{type:'assistant/message', …}}`
+（REST `/chat/sessions/{id}/messages` 与 WS history 同构；dsh-Chat 的
+`history_page.dart` 就是按 `e['event']` 解的，还留了一句「容错：直接给事件体也收」）。
+WS 事件流那一路还多一层 `type:'event'`。而 `expandEvent` 早先只认**扁平**形状
+（`{type:'assistant/message', …}`）—— 判据 `event.type !== 'assistant/message'` 在
+包装形状上恒不成立，于是整条历史一条图片块都长不出来。
+同一处还有第二个洞：内核历史里 `content` 有时是**纯字符串**而不是块数组
+（`hasReplyContentOf` 就是为这个形状留的分支），那个分支同样只字不换。
+
+**正确做法**：「剥一层、投影、再包回去」—— 外层字段（`type`/`event`）原样保留，客户端
+继续按 `event.event` 解，所以这是纯加性的。包装判据是「内层是对象且它的 `type` 是
+字符串」，扁平形状没有 `event` 字段，自然走不到这条分支。字符串正文统一转成
+「一个 text 块 + 追加的图片块」，形状与数组分支一致。
+
+**怎么验**：`tests/assistant-images.spec.ts` 的「包装形状」与「纯字符串正文」两节 ——
+四种形状（扁平 / `{event:{…}}` / `{type:'event',event:{…}}` / 字符串正文）各一例，
+且「包装里没有可换的图时原样返回」钉住「不白改一遍形状」。回退验证：拿旧实现跑，
+三条用例必红。
+
+### 两侧加同一个必填字段：git 不报冲突，只有 tsc 报 TS1117
+
+**症状**：`git merge westanke/main` 干净收场（冲突文件都解完了），`tsc --noEmit` 却报一串
+`TS1117: An object literal cannot have multiple properties with the same name`，
+外加 `TS2323/TS2393` 的「重复实现」。运行时没崩，只是那几处字段被写了两遍、函数被定义了两遍。
+
+**根因**：两边**各自**给同一个类型加了同一个必填字段（本轮是 `DevicePrincipal.allowAllPaths`，
+上游从「逐设备授权位」那条提交加、本仓从自己那条等效提交加）。因为两边的插入位置上下文不完全
+相同，git 把它们当成两处独立的添加，**都合进了同一个文件**——既没有冲突标记，也不进
+`git status` 的 unmerged 列表。于是 `git checkout --theirs -- <path>` 静默无效（这条命令只对
+unmerged 路径生效），文件看着「已解决」其实还是两份。
+
+**正确做法**：① 合并后**必跑 `tsc`**，重复定义只在类型检查里现形，`vitest` 未必红；
+② 修法用 `git checkout westanke/main -- <path>`（或 `HEAD --`），不要用 `--theirs` 赌；
+③ 文档冲突解完、测试跑完，再回来看一遍 `git diff HEAD -- <path>` 的增删行数——
+两侧改动本应大致对称，出现「两边加起来才这么多」就该怀疑是两份叠加。
+
+**怎么验**：`tsc --noEmit` exit 0 是唯一判据；本轮的实锤是 `tests/chat-adapter.spec.ts` 里
+七处 `allowAllPaths` 字面量、`tests/ws-plugin-settings.spec.ts` 两处、`root-resolver.ts` 两对
+重复函数，以及 `src/host/chat/models-commands.ts` 的 `invalidateSessions()` 少参调用。

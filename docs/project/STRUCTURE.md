@@ -76,7 +76,7 @@ dsh-remote-bridge/
     image-handoff.ts            识图路径设置 + 只读图片路由
     cloudflared.ts              Cloudflare 隧道进程管理
     config-text.ts              DSH1: 配置文本编解码
-    path-policy.ts / root-resolver.ts / history-budget.ts / history-questions.ts / wire-json.ts / errors.ts / error-codes.ts
+    path-policy.ts / root-resolver.ts / all-paths.ts / history-budget.ts / history-questions.ts / wire-json.ts / errors.ts / error-codes.ts
     host-service-probe.ts       注入面探针（观测，不参与业务）
 ```
 
@@ -143,7 +143,8 @@ host services 之上重建 0.1.x 的 `apiProxy` 面容，让 `chat-adapter` / `s
 | `wire-json.ts` | 出网 JSON 安全序列化（孤立 UTF-16 代理项换 U+FFFD）；入站严格解析（重复键拒绝） |
 | `error-codes.ts` | mobile WS `error` 帧错误码语义表：五组分组 + `retryable` 判定（`sendFrame` 出口统一注入，未知码不写字段） |
 | `path-policy.ts` | 相对路径校验（拒绝绝对路径/盘符/UNC/`..`/Windows 保留名） |
-| `root-resolver.ts` | 绝对路径 → 「属于哪个授权根 + 相对路径」 |
+| `root-resolver.ts` | 绝对路径 → 「属于哪个授权根 + 相对路径」（文件路径侧 `matchAuthorizedRoot*`；会话侧 `matchRoot`/`matchRootResolved`，取最长匹配 + realpath 归一） |
+| `all-paths.ts` | 「授权全部路径」逐设备授权位 + 合成盘符根（`all-paths:D`，不落 roots 表）；`rootsForResolution` 与 `rootsForPrincipal` 分工见文件头 |
 | `history-budget.ts` | 历史响应的字节预算与从最旧端裁剪（防手机端 OOM） |
 | `history-questions.ts` | 「只列每轮用户提问」的抽取与分页扫描（`history-questions-v1` 帧）：判据与客户端正文目录逐字对齐，分页在桥内完成 |
 | `listener-config.ts` | 监听地址/端口归一化 |
@@ -153,13 +154,13 @@ host services 之上重建 0.1.x 的 `apiProxy` 面容，让 `chat-adapter` / `s
 | `host-service-probe.ts` | 注入面探针：记录哪些 host service 真的注入了（**只在 apply 期间采样**） |
 | `dsh-go-panel.ts` | dsh-Go 原生界面（v2.15.0）：只读「接入」面板 + 状态条，读 `server.status` / `CloudflaredTunnelManager.publicState` / `database.listDevices`；挂载点只有 `index.ts`，与设备协议面无交叉 |
 
-### 3.2 `src/client/` —— DSH WebUI 浏览器半边（9 个文件 + `cards/` 下的 11 个卡片文件）
+### 3.2 `src/client/` —— DSH WebUI 浏览器半边（8 个文件 + `cards/` 下的 9 个卡片文件）
 
 | 文件 | 职责 |
 | --- | --- |
 | `index.tsx` | 客户端插件入口：向 `settings.section` 等 slot 注册组件 |
-| `workspace.tsx` | 「📱 手机设置」面板**外壳**：分区常量（`ADMIN_TABS` 5 张 / `ADVANCED_TABS` 3 张）、共享状态（refresh / 隧道 / 通知）、`CardsProvider` 接线。每张卡的内容在 `cards/*.tsx` |
-| `cards/*.tsx` | 每张设置卡一个文件（11 个）。`context.ts` 是共享层，`shell.tsx` 是卡片外壳，`shared.tsx` 是跨卡小部件；其余 8 个各是一张卡 |
+| `workspace.tsx` | 「📱 手机设置」面板**外壳**：分区常量（`ADMIN_TABS` 4 张 / `ADVANCED_TABS` 2 张）、共享状态（refresh / 隧道 / 通知）、`CardsProvider` 接线。每张卡的内容在 `cards/*.tsx` |
+| `cards/*.tsx` | 每张设置卡一个文件（8 个 .tsx）。`context.ts` 是共享层，`shell.tsx` 是卡片外壳，`shared.tsx` 是跨卡小部件；其余 6 个各是一张卡（上游 2.22.0 删掉插件卡后是这个数） |
 | `plugins.tsx` | 插件清单的右侧栏形态：`SidebarRightTabDefinition` + guide 卡片（rc.3 起可 pin），body 复用 `/settings/plugins` |
 | `handoff.tsx` | 图片交接消息 → 真图片（只认用户消息里的行首标记，挂在 `conversation.chat.turnTail` 座位） |
 | `i18n.tsx` | 双语文案与语言 store（`zh-CN` / `en`），跨 slot 同步 |
@@ -229,7 +230,7 @@ host services 之上重建 0.1.x 的 `apiProxy` 面容，让 `chat-adapter` / `s
 
 | 文件 | 量级 | 改它会影响 |
 | --- | --- | --- |
-| `src/host/chat-adapter.ts` | ≈92 行（装配根） | 会话/历史/审批/提问/命令/附件全部 REST 行为 —— issue #26 阶段 9 拆成装配根 + `chat/` 五族（access 593 / sessions 627 / hitl 374 / content 204 / models-commands 184）+ `chat-contracts.ts`（571）+ `chat/session-cache.ts`（142）。**`sessions.ts` 627 已越过 600 预算**（2026-12-03 接缓存失效钩子 +27），按纪律登记在 `TECH-DEBT.md` |
+| `src/host/chat-adapter.ts` | ≈92 行（装配根） | 会话/历史/审批/提问/命令/附件全部 REST 行为 —— issue #26 阶段 9 拆成装配根 + `chat/` 五族（access 581 / sessions 599 / hitl 374 / content 204 / models-commands 163）+ `chat-contracts.ts`（597），六个模块都在 600 行预算内 |
 | `src/host/router.ts` | ≈345 行 | 分发组合根（healthz / 配对兑换 / `/manage` 门 + routes 循环）；改路由去 `src/host/routes/` 并同步 `routes/registry.ts`，鉴权与契约要求不变 |
 | `src/host/database.ts` | ≈410 行 | 持久层组合根：全部公开方法与跨表族事务都在这（2026-10-31 拆表族后）；改表结构去 `db/migrations.ts` 并跑 `migration-drill` |
 | `src/host/plugin-inventory.ts` | ≈640 行 | 插件清单与启停；profile 解析相关 |
@@ -307,16 +308,16 @@ host services 之上重建 0.1.x 的 `apiProxy` 面容，让 `chat-adapter` / `s
 | `src/host/bridge/proxy-options.ts` | file | CreateDsh02ApiProxyOptions（原工厂签名内联类型抽出的命名类型） |
 | `src/host/bridge/rpc.ts` | file | RPC 信封与超时纪律（call/ok/toRpcError/timeoutSignal，原样搬出） |
 | `src/host/chat-adapter.ts` | file | 会话 adapter 的**装配根**（issue #26 阶段 9，92 行）：class 字段 + 构造 + `interface DshChatAdapter` 合并声明 + `Object.assign` 装配五族方法 + re-export 旧导出面 |
-| `src/host/chat-contracts.ts` | file | 会话 adapter 的契约面（issue #26 阶段 9，571 行）：`DshApiProxy` 与全部视图类型/常量（原 13–482 行逐字搬入）+ `ChatAdapterInternals`（五族混入对象的 `this` 类型）+ `unwrapDsh`/`isRecord`/`approvalRisk`/`redactApprovalText`；`matchRoot`/`matchRootResolved` 实现在 `root-resolver.ts`，本文件只再导出 |
+| `src/host/chat-contracts.ts` | file | 会话 adapter 的契约面（issue #26 阶段 9，597 行）：`DshApiProxy` 与全部视图类型/常量（原 13–482 行逐字搬入）+ `ChatAdapterInternals`（五族混入对象的 `this` 类型）+ `unwrapDsh`/`isRecord`/`approvalRisk`/`redactApprovalText`；根匹配（`matchRoot`/`matchRootResolved`）的**实现**在 `root-resolver.ts`，这里只**再导出**（导入路径不变） |
 | `src/host/chat/` | dir | 会话 adapter 按端点族拆的混入模块（issue #26 阶段 9，2026-11-19 自 chat-adapter.ts 拆出）：方法体逐字搬入，`this` 统一 `ChatAdapterInternals` |
-| `src/host/chat/access.ts` | file | 可见性/授权根/事件接入（583 行）：`isSessionAuthorized`/`startEvents` + 私有 `requireSession`/`rememberVisibility`/`requireWorkspace`/`visibleWorkspaces`（async，比较前 realpath）/`requireAuthorizedRoot`/`authorizedRoots`/`sessionRootId`/`commandAgent` + `normalizeDshEvent`/`turnFailureOf`/`hasReplyContentOf` |
+| `src/host/chat/assistant-images.ts` | file | 助手消息里的图片（258 行）：把正文里的 `[Image: source: …]` / `![](…)` 换成客户端认识的 `{type:'image', attachment:{attachmentId}}` 块，字节登记在桥侧索引（内核不认识桥合成 ref）；`registerAssistantImage`/`lookupSyntheticAttachment`/`splitImageMarkers`/`expandAssistantImages`。**认包装形状**（`{event:{…}}` 与 WS 的 `{type:'event',event:{…}}`）与**纯字符串正文** |
+| `src/host/chat/session-cache.ts` | file | 会话列表 / 模型清单短 TTL 缓存（整改项 A/E）：`cachedSessions`(3s)/`cachedModels`(10s)/`invalidateSessions`/`invalidateModels`/`clearCaches`；键含排序后的 rootIds；同键单飞 + 失败退 10 分钟内的上一份（内核慢一拍时抽屉不整片报错） |
+| `src/host/chat/media-blocks.ts` | file | 助手正文的媒体引用投影（307 行，纯文本变换、不碰文件系统）：`MEDIA_BLOCK_MAX_PER_MESSAGE`/`MediaBlockView`/`mediaRefsInText`/`mediaTypeForName`/`baseNameOf`/`mediaBlocksOfText`/`mediaBlocksOfMessage`/`projectMediaIntoHistory`；历史与实时两条路共用（见 API.md「助手回复里的媒体」）。**本仓保留、上游 ADR-0011 未采用** |
+| `src/host/chat/access.ts` | file | 可见性/授权根/事件接入（581 行）：`isSessionAuthorized`/`startEvents` + 私有 `requireSession`/`rememberVisibility`/`requireWorkspace`/`visibleWorkspaces`（async，根匹配走 `matchRootResolved`）/`requireAuthorizedRoot`/`authorizedRoots`/`sessionRootId`/`commandAgent` + `normalizeDshEvent`/`turnFailureOf`/`hasReplyContentOf` |
 | `src/host/chat/content.ts` | file | 会话内容（204 行）：`prompt`/`uploadAttachment`/`uploadAttachmentStream`/`readAttachment`/`readHandoffImage` |
 | `src/host/chat/hitl.ts` | file | 审批与提问（374 行）：`listPendingApprovals`/`replayPendingApprovals`/`replayPendingQuestions`/`decideApproval`/`listUserQuestions`/`answerUserQuestion`/`cancelUserQuestion` + 私有 `captureApproval`/`hasPendingApproval` + `publicApproval`/`approvalKey`/`approvalReplayEvents`/`questionReplayEvents` 等纯函数 |
-| `src/host/chat/models-commands.ts` | file | 预设/模型/命令（184 行）：`listAgentPresets`/`listPermissionPresets`/`selectAgentPreset`/`models`/`selectModel`/`listCommands`/`executeCommand`；`models` 可选 `{ cached: true }` 走 `session-cache.ts` |
-| `src/host/chat/sessions.ts` | file | 会话与工作区读写（627 行，**超 600 预算，见 TECH-DEBT**）：`listSessions`/`listWorkspaces`/`createWorkspace`/`renameWorkspace`/`deleteWorkspace`/`createSessionInWorkspace`/`createSession`/`history`/`subagentHistory`/`cancel`/`renameSession`/`forkSession`/`archiveSession`/`pinSession`/`unpinSession`/`sessionWait`/`sessionProjections` + 私有 `reusableBlankId`/`blankSessionInWorkspace`/`blankSessionAtPath`；`listSessions` 可选 `{ cached: true }`，写方法统一调 `invalidateSessions()` |
-| `src/host/chat/media-blocks.ts` | file | 助手正文的媒体引用投影（308 行，纯文本变换、不碰文件系统）：`MEDIA_BLOCK_MAX_PER_MESSAGE`/`MediaBlockView`/`mediaRefsInText`/`mediaTypeForName`/`baseNameOf`/`mediaBlocksOfText`/`mediaBlocksOfMessage`/`projectMediaIntoHistory`；历史与实时两条路共用（见 API.md「助手回复里的媒体」） |
-| `src/host/chat/session-cache.ts` | file | 会话列表与模型清单的**进程内短 TTL 缓存**（142 行）：`SESSIONS_TTL_MS`(3000)/`MODELS_TTL_MS`(10000)/`MAX_PRINCIPALS`(64)/`cachedSessions`/`invalidateSessions`/`cachedModels`/`invalidateModels`；键含 principal（kind:id:roots）与 archived/会话，授权判据三条路径**不许**吃它 |
-| `src/host/chat/assistant-images.ts` | file | 助手消息里的图片（189 行）：把正文里的 `[Image: source: …]` / `![](…)` 换成客户端认识的 `{type:'image', attachment:{attachmentId}}` 块，字节登记在桥侧索引（内核不认识桥合成 ref）；`registerAssistantImage`/`lookupSyntheticAttachment`/`splitImageMarkers`/`expandAssistantImages` |
+| `src/host/chat/models-commands.ts` | file | 预设/模型/命令（163 行）：`listAgentPresets`/`listPermissionPresets`/`selectAgentPreset`/`models`/`selectModel`/`listCommands`/`executeCommand` |
+| `src/host/chat/sessions.ts` | file | 会话与工作区读写（599 行）：`listSessions`（可 `cached`）/`listWorkspaces`/`createWorkspace`/`renameWorkspace`/`deleteWorkspace`/`createSessionInWorkspace`/`createSession`/`history`/`subagentHistory`/`cancel`/`renameSession`/`forkSession`/`archiveSession`/`sessionWait`/`sessionProjections` + 私有 `reusableBlankId`/`blankSessionInWorkspace`/`blankSessionAtPath` |
 | `src/host/cloudflared.ts` | file | Cloudflare 隧道与二进制管理 |
 | `src/host/config-text.ts` | file | DSH1 配置文本编解码 |
 | `src/host/database.ts` | file | node:sqlite 持久层组合根（连接/PRAGMA/迁移装配/跨表族事务，公开方法委托到 db/*.ts） |
@@ -348,7 +349,8 @@ host services 之上重建 0.1.x 的 `apiProxy` 面容，让 `chat-adapter` / `s
 | `src/host/retention.ts` | file | audit/idempotency 表的保留期清理调度（策略层，SQL 在 db/audit.ts 与 db/idempotency.ts） |
 | `src/host/plugin-inventory.ts` | file | 插件清单与启停 |
 | `src/host/rate-limit.ts` | file | 固定窗口限流 |
-| `src/host/root-resolver.ts` | file | 绝对路径到授权根的解析（240 行）：`matchAuthorizedRoot`/`matchAuthorizedRootResolved`/`inspectResolvedPath`，以及会话侧的 `matchRoot`/`matchRootResolved`（realpath 归一，含「解析最深已存在祖先」） |
+| `src/host/root-resolver.ts` | file | 绝对路径到授权根的解析：文件路径侧 `matchAuthorizedRoot`/`matchAuthorizedRootResolved`/`inspectResolvedPath` + **会话侧** `matchRoot`（取最长匹配）/`matchRootResolved`（realpath 归一 + 解析最深已存在祖先） |
+| `src/host/all-paths.ts` | file | 「授权全部路径」逐设备授权位（`devices.allow_all_paths`）与它派生的**合成盘符根**：`allowAllPathsFor(principal)`（唯一判据，设备看 principal 快照、admin 恒真）/`isAllPathsRootId`/`allPathsRoots`（Windows 每盘一条、POSIX 一条，30s 缓存）/`syntheticRootFor`（`all-paths:D` 不落 roots 表）/`rootById`/`rootsForResolution`（**永远**含合成根、与授权位无关，「路径属于哪个根」是设备无关的事实，按会话 id 缓存）/`rootsForPrincipal`（可见根的唯一来源，授权位开着时整份忽略设备根授权） |
 | `src/host/router.ts` | file | 唯一路由分派点（组合根：healthz / 配对兑换 / `/manage` 门 + routes 循环） |
 | `src/host/routes/` | dir | 路由按 capability 拆的模块（2026-10-31 自 router.ts 拆出，issue #3） |
 | `src/host/routes/chat.ts` | file | chat 域路由块：workspaces/presets/sessions/幂等回放/会话动作/schedules/speech |
@@ -409,7 +411,7 @@ host services 之上重建 0.1.x 的 `apiProxy` 面容，让 `chat-adapter` / `s
 | `src/client/app-qr.ts` | file | 应用下载二维码（dsh-Chat × 双站，生成物，勿手改） |
 | `src/client/handoff.tsx` | file | 图片交接消息渲染 |
 | `src/client/i18n.tsx` | file | 双语文案与语言 store |
-| `src/client/index.tsx` | file | 客户端插件入口与 slot 注册 |
+| `src/client/index.tsx` | file | 客户端插件入口与 slot 注册（设置页那一节只登记一次，label 交 thunk） |
 | `src/client/plugins.tsx` | file | 插件清单的右侧栏 tab 形态 |
 | `src/client/styles.ts` | file | 面板 CSS |
 | `src/client/workspace.tsx` | file | 手机设置面板外壳：分区常量、共享状态持有（refresh/隧道/通知）、CardsProvider 接线 |
@@ -417,12 +419,11 @@ host services 之上重建 0.1.x 的 `apiProxy` 面容，让 `chat-adapter` / `s
 | `src/client/cards/context.ts` | file | CardsContext：卡片共享状态与动作（至少两卡要用的才进这里） |
 | `src/client/cards/shell.tsx` | file | 折叠卡片外壳 SettingsCard / AdvancedGroup / tabIcon / tabLabelKey / tabDescKey |
 | `src/client/cards/shared.tsx` | file | 跨卡复用的小部件与纯函数（CopyButton / formatBytes / messageOf / apiErrorKey 等） |
-| `src/client/cards/roots.tsx` | file | 根目录卡（高级设置组首位；没有它远程与隧道都被锁死；「授权全部路径」已挪到设备卡，这里只留一句指引） |
-| `src/client/cards/remote.tsx` | file | 远程访问卡（绑定 IP/端口、配对码、权限勾选、操作轮询 poll） |
+| `src/client/cards/roots.tsx` | file | 根目录卡（高级设置组首位；没有它远程与隧道都被锁死） |
+| `src/client/cards/remote.tsx` | file | 远程访问卡（配对码、权限勾选、操作轮询 poll）；绑定 IP/端口表单 2026-12-04 起不上屏，实际监听从 `status` 读 |
 | `src/client/cards/tunnel.tsx` | file | 外网隧道卡（Cloudflare 快速隧道的开关与进度） |
-| `src/client/cards/devices.tsx` | file | 设备卡（已配对手机、权限与吊销、DeviceRow；每台一行的「授权全部路径」勾选框就在这里） |
-| `src/client/cards/image.tsx` | file | 识图卡（图片落盘目录名，展开才拉取） |
-| `src/client/cards/plugins.tsx` | file | 插件卡（profile 插件清单、启停、检查更新） |
+| `src/client/cards/devices.tsx` | file | 设备卡（已配对手机、权限与吊销、DeviceRow；草稿态非编辑时跟随服务端值） |
+| `src/client/cards/image.tsx` | file | 识图卡（图片落盘目录名，展开才拉取）；只放可改的那一栏，出厂默认 `.dsh-images` 与兜底目录这两条只读栏 2026-12-04 起不上屏 |
 | `src/client/cards/app-download.tsx` | file | App 下载卡（dsh-Chat × 双站二维码与地址） |
 | `src/shared/` | dir | 双端共享契约与版本 |
 | `src/shared/contracts.ts` | file | 共享契约类型 |

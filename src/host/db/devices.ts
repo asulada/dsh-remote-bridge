@@ -18,8 +18,8 @@ export interface DeviceRow {
   platform: string | null
   model: string | null
   name_source: string | null
-  /** 迁移前的库没有这一列（列是 2.20.0 加的），读到的是 undefined。 */
-  allow_all_paths?: number | null
+  /** 迁移前的库没有这一列，读出来是 undefined。 */
+  allow_all_paths: number | null
 }
 
 export interface AuthenticatedDevice extends DeviceView {
@@ -74,8 +74,8 @@ export class DevicesTable {
       rootIds: rootRows.map(item => item.root_id),
       createdAt: row.created_at,
       ...(touchLastSeen ? { lastSeenAt: now } : row.last_seen_at === null ? {} : { lastSeenAt: row.last_seen_at }),
-      allowAllPaths: row.allow_all_paths === 1,
       ...identityFields(row),
+      allowAllPaths: row.allow_all_paths === 1,
     }
   }
 
@@ -176,8 +176,8 @@ export class DevicesTable {
       createdAt: row.created_at,
       ...(row.last_seen_at === null ? {} : { lastSeenAt: row.last_seen_at }),
       ...(row.revoked_at === null ? {} : { revokedAt: row.revoked_at }),
-      allowAllPaths: row.allow_all_paths === 1,
       ...identityFields(row),
+      allowAllPaths: row.allow_all_paths === 1,
     }))
   }
 
@@ -241,8 +241,6 @@ export class DevicesTable {
    * 但没有任何记录说是谁在什么时候改的」—— 那是不可审计的提权。
    *
    * @param options.requestId - 发起这次请求的 HTTP requestId（审计可追溯）。
-   * @param options.allowAllPaths - 给出时一并改「授权全部路径」；不给则**保持原值**
-   *   （它是权限里最敏感的一项，不能让一次「只调 scope」的调用顺手把它带回默认）。
    */
   updateDevice(
     id: string,
@@ -261,6 +259,8 @@ export class DevicesTable {
       if (changed.changes === 0) throw new ApiError(404, 'DEVICE_NOT_FOUND', 'The active device does not exist.')
       this.db.prepare('DELETE FROM device_roots WHERE device_id = ?').run(id)
       this.grantRoots(id, rootIds)
+      // 「授权全部路径」是权限里最敏感的一项：**不给就保持原值**，
+      // 不能让一次「只调 scope」的调用顺手把它带回默认。
       if (options.allowAllPaths !== undefined) this.writeAllowAllPaths(id, options.allowAllPaths)
       this.audit('admin', 'loopback-admin', 'device.update', undefined, undefined, {
         deviceId: id,

@@ -138,8 +138,8 @@ describe('权限与根的边界（SECURITY.md §外部文件操作）', () => {
   it('requireRoot rejects a root the device was not granted', () => {
     const auth = new AuthService({} as never)
     const device = {
-      kind: 'device' as const, allowAllPaths: false, id: 'd1', name: 'phone',
-      scopes: new Set(DEVICE_SCOPES), rootIds: new Set(['r1']),
+      kind: 'device' as const, id: 'd1', name: 'phone',
+      scopes: new Set(DEVICE_SCOPES), rootIds: new Set(['r1']), allowAllPaths: false,
     }
     expect(() => auth.requireRoot(device, 'r1')).not.toThrow()
     expect(() => auth.requireRoot(device, 'r2')).toThrowError(/not authorized/)

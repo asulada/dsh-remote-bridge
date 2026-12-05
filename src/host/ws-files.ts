@@ -30,10 +30,10 @@ import { resolve as resolvePath } from 'node:path'
 import type { Principal } from '../shared/contracts.ts'
 import type { StoredRoot, WorkspaceDatabase } from './database.ts'
 import type { ClientFrame, SendFrame } from './ws-protocol.ts'
+import { allowAllPathsFor, rootById, rootsForPrincipal } from './all-paths.ts'
 import { matchAuthorizedRootResolved } from './root-resolver.ts'
 import { ApiError } from './errors.ts'
 import { parentWirePath } from './path-policy.ts'
-import { allowAllPathsFor, rootsForPrincipal } from './all-paths.ts'
 
 /**
  * `file-write` 单帧 content 的体积上限默认值（20 MiB，与 `index.ts` 的
@@ -158,6 +158,7 @@ export class FilesHandler {
     rootIdHint: string | undefined,
     requestedPath: string,
   ): Promise<{ root: StoredRoot; relative: string }> {
+    const allRoots = this.database.listRoots()
     const roots = rootsForPrincipal(this.database, principal)
     const absolute = isHostAbsolutePath(requestedPath)
 
@@ -207,6 +208,7 @@ export class FilesHandler {
       if (relativeInput === '' || relativeInput.includes('..')) {
         throw new ApiError(400, 'PATH_INVALID', 'path must be a nonempty relative path inside a root.')
       }
+      const allRoots = this.database.listRoots()
       const roots = rootsForPrincipal(this.database, principal)
 
       // 安全模型：只能在某个授权根内创建目录（不接受宿主绝对路径，避免越权落到根外）。
@@ -350,7 +352,6 @@ export class FilesHandler {
       }
       limit = Math.min(frame.limit, MAX_TRASH_LIST_LIMIT)
     }
-    // 与 REST `/api/v1/trash` 同一判据：这台设备被授权全部路径时不过滤根。
     const rootIds = allowAllPathsFor(principal) ? undefined : new Set(principal.rootIds)
     const entries = this.files
       .listTrash(rootIds)
@@ -387,10 +388,10 @@ export class FilesHandler {
     if (record === undefined) {
       throw new ApiError(404, 'TRASH_NOT_FOUND', 'The trash item does not exist.')
     }
-    if (principal.rootIds !== 'all' && !principal.rootIds.has(record.rootId)) {
+    if (principal.rootIds !== 'all' && !allowAllPathsFor(principal) && !principal.rootIds.has(record.rootId)) {
       throw new ApiError(403, 'ROOT_FORBIDDEN', 'This device is not authorized for the requested root.')
     }
-    const root = this.database.getRoot(record.rootId)
+    const root = rootById(this.database, record.rootId)
     if (root === undefined) {
       throw new ApiError(404, 'ROOT_NOT_FOUND', 'The root no longer exists.')
     }
@@ -415,6 +416,7 @@ export class FilesHandler {
    * （与 directory-create/file-list 一致，不区分「不存在」与「未授权」）。
    */
   private selectRoot(principal: Principal, hint: unknown): StoredRoot {
+    const allRoots = this.database.listRoots()
     const roots = rootsForPrincipal(this.database, principal)
     if (typeof hint === 'string' && hint !== '') {
       const selected = roots.find(root => root.id === hint)

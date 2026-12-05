@@ -270,16 +270,28 @@ export class WorkspaceApi {
   }
 
   /**
-   * 改一台设备的权限：scope + 根授权 + 「授权全部路径」。
+   * 改一台设备的 scope / 根授权，`allowAllPaths` 给了就一并改。
    *
-   * `allowAllPaths` 是**必填**参数，不是可选项：它是逐设备的授权位，漏传就等于
-   * 「这次更新把它忘了」，而服务端在字段缺省时按「保持原值」处理 —— 界面上一勾一存
-   * 却没生效，是最难查的那类错。调用点只有一个（设备行），传它手里那份值即可。
+   * 「授权全部路径」必须**显式**才提交：不给等于保持原值（服务端同口径），
+   * 免得一次只调 scope 的调用顺手把最敏感的那一位带回默认。
    */
-  async updateDevice(deviceId: string, scopes: DeviceScope[], rootIds: string[], allowAllPaths: boolean): Promise<void> {
+  async updateDevice(
+    deviceId: string,
+    scopes: DeviceScope[],
+    rootIds: string[],
+    allowAllPaths?: boolean,
+  ): Promise<void> {
     await this.manageJson(`/devices/${encodeURIComponent(deviceId)}`, {
       method: 'PATCH',
-      body: JSON.stringify({ scopes, rootIds, allowAllPaths }),
+      body: JSON.stringify({ scopes, rootIds, ...(allowAllPaths === undefined ? {} : { allowAllPaths }) }),
+    })
+  }
+
+  /** 只改「授权全部路径」（服务端落审计 `device.allow_all_paths`）。 */
+  async setDeviceAllowAllPaths(deviceId: string, enabled: boolean): Promise<void> {
+    await this.manageJson(`/devices/${encodeURIComponent(deviceId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ allowAllPaths: enabled }),
     })
   }
 

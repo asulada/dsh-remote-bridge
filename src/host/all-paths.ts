@@ -13,12 +13,11 @@
  * —— 这是本仓第一条「一键取消白名单」的授权，所以它必须显式、可追溯（走 `audit`）、
  * 可立刻关回去，而且**只影响被点的那台手机**。
  *
- * ## 为什么从 host 级开关改成逐设备（2.20.0，用户 2026-12-03 定）
+ * ## 为什么是逐设备而不是一个全局开关
  *
- * 原来是一个全局布尔 `settings.allow_all_paths`：打开就等于**每一台**已配对的手机
- * 都能读写整台机器。家里那台早就不用的旧手机忘了撤权，就等于全家都放开了。
- * 逐设备之后，判据只读 `principal.allowAllPaths`（见 `contracts.ts` 的同名字段），
- * 迁移时把旧开关的状态逐个落到当时在册的设备上，行为在升级那一刻不变。
+ * 一个全局布尔打开就等于**每一台**已配对的手机都能读写整台机器。家里那台早就不用的
+ * 旧手机忘了撤权，就等于全家都放开了。所以判据只读 `principal.allowAllPaths`
+ * （见 `contracts.ts` 的同名字段），绑在设备行上、随设备撤销一起消失。
  *
  * ## 合成根是什么
  *
@@ -128,6 +127,12 @@ export function allPathsRoots(): StoredRoot[] {
 export function syntheticRootFor(rootId: string): StoredRoot | undefined {
   if (!isAllPathsRootId(rootId)) return undefined
   return allPathsRoots().find(root => root.id === rootId)
+}
+
+/** 按 id 找根：已登记的优先，找不到再看合成根。 */
+export function rootById(source: RootSource, rootId: string): StoredRoot | undefined {
+  const registered = source.listRoots().find(root => root.id === rootId)
+  return registered ?? syntheticRootFor(rootId)
 }
 
 /**

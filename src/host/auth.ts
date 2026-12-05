@@ -1,6 +1,7 @@
 import type { IncomingMessage } from 'node:http'
 import type { DevicePrincipal, DeviceScope, Principal } from '../shared/contracts.ts'
 import { ADMIN_PRINCIPAL } from '../shared/contracts.ts'
+import { allowAllPathsFor } from './all-paths.ts'
 import type { AuthenticatedDevice, WorkspaceDatabase } from './database.ts'
 import { describeDevice, parseDeviceIdentity } from './device-identity.ts'
 import { ApiError } from './errors.ts'
@@ -406,7 +407,8 @@ export class AuthService {
   }
 
   requireRoot(principal: Principal, rootId: string): void {
-    if (principal.rootIds !== 'all' && !principal.rootIds.has(rootId)) {
+    // 「授权全部路径」打开时不再按根过滤（`allowAllPathsFor` 也已覆盖 `rootIds === 'all'`）。
+    if (principal.rootIds !== 'all' && !allowAllPathsFor(principal) && !principal.rootIds.has(rootId)) {
       throw new ApiError(403, 'ROOT_FORBIDDEN', 'This device is not authorized for the requested root.')
     }
   }

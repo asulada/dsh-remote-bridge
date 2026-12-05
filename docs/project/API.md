@@ -284,30 +284,36 @@ curl "http://192.168.1.20:3090/api/v1/roots/resolve?path=%2Fmedia%2Fdata%2Fproje
 
 安全校验复用文件接口的同一套逻辑（逐段 `lstat`、拒绝路径中的符号链接），因此字符串前缀匹配的局限不会导致越权读取。拿到 `rootId` 与相对路径后，读取内容仍走上面的 `/roots/{rootId}/content`。
 
-### 「授权全部路径」授权位（v2.20.0 起，逐设备）
+### 「授权全部路径」（逐设备，2026-12-04）
 
-默认**关闭**。关闭时上表逐字生效，一台设备只看得到被授权的根。
+默认模型是白名单：用户登记授权根，设备再逐根授权，所有文件与会话面都在这份交集里过滤。
+**逐设备**的 `allowAllPaths` 位被打开时，那台设备不再按根过滤（换来的便利是 agent 在根外
+干活时手机也看得到那些会话与产物）。它是本仓第一条「一键取消白名单」的授权，所以三条纪律：
 
-这个授权位**按设备**给：`devices.allow_all_paths` 一列，每台手机各自一个开关。给它打开之后，**那一台**不再按根过滤 —— 所有会话、工作区可见，`/roots/resolve` 能解析任何绝对路径，`/roots` 会额外列出每个盘符根（Windows 的 `C:`/`D:`…、POSIX 的 `/`），可以直接以它们为 `rootId` 调 `/roots/{rootId}/entries|content`。其他设备一个字段都不变。
-
-改法只有回环管理面的一条 PATCH（设备视图里带 `allowAllPaths` 布尔值，面板据此渲染勾选框）：
+- **默认关**，只能由回环管理员在「📱 手机设置」的设备卡里逐台打开（保存前确认）；
+- **只影响被点的那台手机**：判据是认证那一刻取下的 `principal.allowAllPaths` 快照，
+  改它会让设备版本号递增，已连着的 WS 在下一帧前重建 principal；
+- **可追溯、可立刻关回去**：单独改这一位落审计 `device.allow_all_paths`；随 scope/根
+  一起改则进 `device.update` 的载荷。撤销设备时这一位随行一起消失。
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| `PATCH` | `/manage/devices/{id}` | 请求体可只带 `{ "allowAllPaths": true }`，也可与 `name`/`scopes`/`rootIds` 合并成一次请求。`allowAllPaths` 必须是布尔值，否则 `400 BODY_INVALID`。只带它时落审计 `device.allow_all_paths`；与权限一起改时随 `device.update` 落库 |
+| `PATCH` | `/manage/devices/{deviceId}` | 请求体可给 `{name?, scopes?, rootIds?, allowAllPaths?}`。只给 `allowAllPaths` 是合法请求（单独改授权位）；只给 `scopes`/`rootIds` 时**缺省的 `allowAllPaths` 保持原值**（不会被顺手带回默认）。响应是改后的 `DeviceView` |
 
-`device.allow_all_paths` 缺省 = **保持原值**（只改 scope 的请求不会顺手把它关掉）。只走回环管理面（与 `/manage/*` 同一套回环判据），**不是**设备契约：客户端不能自己打开它，只能看到自己那一台上已经打开的状态。
+打开后 `/api/v1/roots` 会多出**合成盘符根**（Windows 每个存在的盘一条、POSIX 一条），
+id 形如 `all-paths:D` / `all-paths:root`。它们**不落 roots 表**、不能删不能改，
+`/roots/{id}/entries|content` 与 `/roots/resolve` 对它们照常可用（越界与符号链接校验不变）。
+已登记的具体根仍然**优先**：最长匹配先命中具体根，客户端拿到的 `rootId` 因此更具体。
 
-> v2.20.0 之前它是 host 级开关，入口是 `GET/PUT /manage/all-paths`（`settings` 表的 `allow_all_paths`，打开 = 所有设备一起放开）。那两个方法**已删除，不留弃用期**：管理面不是设备契约，跟着面板一起改就够了。老库里那个键会在加列的那一次迁移里应用掉（为 `true` 时给当时未撤销的设备置位），然后删除。
+两处不会因为它放松：**scope 不变**（读仍要 `files.read`、写仍要 `files.write`，授权位只取消
+「哪些路径算你的」，不取消「你能做什么」），**最长匹配优先**（同上）。关回去立即恢复过滤，
+正在进行的请求按新判据处理，不需要重启。
 
-盘符根的 `rootId` 形如 `all-paths:D`（Windows）或 `all-paths:root`（POSIX），**不在** `/roots` 表里、也不占设备根授权位，由授权位本身授权。它们的 `realPath` 是盘符根，因此 `..` 逃逸、中间段符号链接这些校验照常生效，只是「根目录」变宽了。
+> v2.20.0 之前它是 host 级开关，入口是 `GET/PUT /manage/all-paths`（`settings` 表的
+> `allow_all_paths`，打开 = 所有设备一起放开）。那两个方法**已删除，不留弃用期**：管理面不是
+> 设备契约，跟着面板一起改就够了。老库里那个键会在加列的那一次迁移里应用掉（为 `true` 时给
+> 当时未撤销的设备置位），然后删除。
 
-两处不会因为它放松：
-
-- **scope 不变**。读文件仍要 `files.read`，写仍要 `files.write`；授权位只取消「哪些路径算你的」，不取消「你能做什么」。
-- **最长匹配优先**。同一个文件既在盘符根下、又在已登记的授权根下时，报已登记的那个（客户端拿到的 `rootId` 更具体、更好用）。
-
-关回去立即恢复过滤，正在进行的请求按新判据处理，不需要重启。
 
 ## 创建 DSH 会话
 
@@ -1249,7 +1255,7 @@ JSON 合计 58 400 B，裸字节 12 000 B（**省 79.5%**）。对比文件的 b
 | type | 说明 | 关键字段 |
 |---|---|---|
 | `ping` | 心跳 | — |
-| `subscribe` / `unsubscribe` | 事件流会话白名单过滤 | `subscribe`：非空 `sessionId`（可重复订阅多个会话）；缺省未订阅 = 接收所有已授权会话。订阅后只放行这些会话的事件，无 `sessionId` 的全局/文件帧仍放行；紧接着补推该会话待处理审批/提问（`replayed:true`）**与一次轮状态快照** `chat.session.status`（载荷 `{sessionId, running}`，2026-11-28 起；断线期间错过 `chat.turn.end` 的客户端靠它关掉「思考中」，查不到或不可见的会话则**不推**——宁可让客户端继续显示进行中，也不能凭空说已结束）。`unsubscribe` 恢复全量 |
+| `subscribe` / `unsubscribe` | 事件流会话白名单过滤 | `subscribe`：非空 `sessionId`（可重复订阅多个会话）；缺省未订阅 = 接收所有已授权会话。订阅后只放行这些会话的事件，无 `sessionId` 的全局/文件帧仍放行；紧接着补推该会话待处理审批/提问（`replayed:true`）**与一次轮状态快照** `chat.session.status`（载荷 `{sessionId, running}`，2026-12-04 起；断线期间错过 `chat.turn.end` 的客户端靠它关掉「思考中」，查不到或不可见的会话则**不推**——宁可让客户端继续显示进行中，也不能凭空说已结束）。`unsubscribe` 恢复全量 |
 | `message` | 发消息（sessionId 可选，省略自动创建新会话） | `sessionId?`, `mode:'queue'|'steer'`, `content` (PromptContentPart[]), `clientTimeZone?`, `workspaceId?`, `cwd?` |
 | `workspaces` | 列工作区 | 应答 `data` 为 `{workspaces, pinnedSessionIds}`：后者是注册表全局置顶集合（最近置顶在前，无置顶为 `[]`），老内核/无 getter 时也保证是数组 |
 | `sessions` | 列会话（按授权过滤） | `archived?` |

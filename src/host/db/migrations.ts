@@ -94,28 +94,13 @@ export function runMigrations(db: DatabaseSync): void {
   if (!hasDeviceColumn(db, 'name_source')) {
     db.exec('ALTER TABLE devices ADD COLUMN name_source TEXT')
   }
-  // `devices.allow_all_paths`：「授权全部路径」从 host 级开关改成**逐设备**授权位。
+  // `devices.allow_all_paths`：「授权全部路径」是**逐设备**的授权位（见 all-paths.ts）。
   //
-  // 起因（用户 2026-12-03）：「"授权全部路径"改到绑定指定手机，而不是给所有的设备」。
-  // 原来是一个 `settings.allow_all_paths` 的全局布尔，打开就等于**每一台**已配对手机
-  // 都能读写整台机器 —— 家里一台旧手机忘了撤权，就等于全家都放开了。
-  //
-  // 迁移口径（**不许静默扩大，也不许静默缩小**）：
-  // - 旧开关本来是 `true` 的机器：把当时**还活着**的设备逐个置 1，行为在升级那一刻不变；
-  //   已撤销的行不置位（它们本来也登不进来）。
-  // - 然后把 settings 里那一行删掉：不删的话，下次启动再执行到这里，任何**新**配对的设备
-  //   都会被「旧开关」重新放行 —— 那正是这次要消灭的东西。
-  // - 旧开关是 `false`/不存在：所有行留在默认 0，行为不变。
-  // 旧键的清理必须**跟着加列那一次**走，不能无条件删：条件删会连「加列之后才写进来的
-  // 旧键」一起吞掉（升级后旧版本回滚再升回来就是这个场景），字面上更"干净"，
-  // 实际是丢掉了唯一能还原的信息。加过列之后旧键就再也读不到了，留着它是惰性的。
+  // 一台手机被放开，不该让另一台也跟着看到整台机器；撤销设备时这一位随行消失。
+  // 默认 0（关）：这是本仓第一条「一键取消白名单」的授权，必须显式打开、可追溯、
+  // 可立刻关回去。
   if (!hasDeviceColumn(db, 'allow_all_paths')) {
     db.exec('ALTER TABLE devices ADD COLUMN allow_all_paths INTEGER NOT NULL DEFAULT 0')
-    const legacy = db.prepare("SELECT value FROM settings WHERE key = 'allow_all_paths'").get() as { value?: string } | undefined
-    if (legacy?.value === 'true') {
-      db.prepare('UPDATE devices SET allow_all_paths = 1 WHERE revoked_at IS NULL').run()
-    }
-    db.prepare("DELETE FROM settings WHERE key = 'allow_all_paths'").run()
   }
   // 去掉 `real_path` 上的 UNIQUE。
   //

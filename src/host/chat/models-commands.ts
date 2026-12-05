@@ -71,7 +71,9 @@ export const modelsCommandsMethods = {
       payload: { sessionId, agentPreset: requested },
     }))
     // 会话列表里带着 `agentPreset`，换了预设那张列表就旧了。
-    invalidateSessions()
+    // 上游 2.22.0 起 `invalidateSessions` 按 principal 作废（缓存键含 principal），
+    // 所以这里传当前调用者 —— 别人那几份与他无关，不该被顺手丢掉。
+    invalidateSessions(principal)
     return value.agentPreset
   },
 

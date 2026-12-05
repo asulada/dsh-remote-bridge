@@ -1,101 +1,102 @@
 /**
- * `sessions` / `models` 帧的短 TTL 缓存。
+ * 会话列表 / 模型清单的短 TTL 缓存。
  *
- * ## 它解决什么
+ * ## 为什么要有
  *
- * 手机端打开大厅、切换分组、从会话返回，都会重发一次 `sessions` 帧；而
- * `listSessions()` 每次要做三件重活：问内核 `sessions.list` + `workspace.list`、
- * 对**每一条**会话 `await matchRootResolved()`（每条一到两次 `realpath`），
- * 再按工作区拼视图。连着刷几下，几百毫秒就落在事件循环里。
+ * `sessions` 帧是**每次打开抽屉、每次宿主预热**都要整份下发的：1292 个会话、
+ * 每条 14 个字段，经 cloudflared 隧道时整包 300 KB 上下（调查报告
+ * `调查报告-桥侧效能与整改-20261201.md` 的实测）。同一台手机连着连点几次抽屉、
+ * 或一轮对话里反复取模型清单，桥就会一遍遍打同一对内核 RPC 并把同样的字节重新
+ * 序列化一遍。
  *
- * `models` 同理：一个会话的模型清单在一次浏览里会被问好几遍（进会话、切模型面板、
- * 回来再看），而它几乎不变。
+ * `models` 帧同理：`requireSession`（两次内核往返，已有 2s 可见性缓存）+ 一次
+ * `sessions.models`，在「切模型」的交互里会被连续调用三四次。
  *
- * ## 为什么用 TTL 而不是失效通知
+ * ## 为什么是 TTL 而不是事件驱动的精确失效
  *
- * 内核**没有**「会话列表变了」这类全局事件（事件是逐会话的），桥只能猜。TTL 是**有界**的
- * 猜：最坏情况下客户端看到 3 秒前的列表。真正的坑不在这里 —— 是「我刚改完，列表没变」，
- * 所以所有写操作（新建 / fork / 改名 / 归档 / 置顶 / 工作区改名删除 / 选模型 / 选预设）
- * 都**主动作废**，缓存只剩下「别人在别处改的东西最多晚 3 秒」这一种迟到。
+ * 桥不是会话状态的唯一写者：桌面端、别的设备、内核自己的回合收尾都可能改
+ * 「标题 / 运行态 / 归档」。要精确失效就得订阅所有来源，收益不抵复杂度；
+ * 3 秒 / 10 秒的窗口足够吸收「连续点同一个按钮」这类重复，又短到
+ * 用户察觉不到陈旧。本进程自己的写操作（建会话、改名、归档、置顶、切模型）
+ * 仍然走显式失效，所以「我刚建的会话立刻出现」这种强保证不变。
  *
- * ## 谁不许用它（重要）
+ * ## 键为什么带 rootIds
  *
- * 入口是**显式开关**：调用方必须传 `cached: true`，默认不吃缓存。以下几条路径一律不传：
- *
- * - `requireSession()` / `isSessionAuthorized()`（`access.ts`）：那是**授权判据**，
- *   不是列表。吃了 3 秒旧的可见性 = 让「刚被移出授权根」的会话多活 3 秒。
- * - `pushSessionStatus()`（`ws-handler.ts`）：订阅后补推要的是**此刻**的 `running`，
- *   迟到的快照会把正在跑的轮次判成「已结束」，手机上表现为回复被吞。
- * - `ws-file-transfer.ts` 的取字节前置判可见性：同上，属于授权。
- *
- * ## 键与上限
- *
- * 键 = `<kind>:<id>:<roots>`。`roots` 进键是必须的：可见会话集合由授权根决定，
- * 不带上它就会让「刚被加了一根」的设备读到另一份列表。`allow_all_paths` 开关不显式进键
- * （它一开，所有 principal 都拿到同一份 host 级根集合），由写入口直接作废（见
- * `routes/files.ts`）。桶数上限 {@link MAX_PRINCIPALS}，按插入顺序丢最老的 —— 这是
- * 「进程里连过一百台设备」时的兜底，不是常态。
+ * 可见会话集合由授权根决定；设备被追加/收回根之后，同一 principal id 的视图会变。
+ * 键里带上排序后的 rootIds，根一变立刻落到新桶，不需要额外失效。
  */
+
 import type { Principal } from '../../shared/contracts.ts'
+import { allowAllPathsFor } from '../all-paths.ts'
 import type { ChatSessionView, SessionModelsView } from '../chat-contracts.ts'
 
-/** 会话列表的保鲜期。比一次大厅刷新的节奏略长，又不至于让人察觉「没变」。 */
-export const SESSIONS_TTL_MS = 3_000
+/** 会话列表缓存窗口。比一次抽屉开合的间隔长，比「用户发现没刷新」短。 */
+const SESSIONS_TTL_MS = 3_000
 
-/** 模型清单的保鲜期。它由用户逐个选，变化比会话列表慢得多。 */
-export const MODELS_TTL_MS = 10_000
+/** 模型清单缓存窗口。切模型后要能立刻看到新值，所以比会话列表更保守。 */
+const MODELS_TTL_MS = 10_000
 
-/** 分片上限（每个 principal 一份）。超过就丢最老的。 */
-export const MAX_PRINCIPALS = 64
+/** 缓存桶上限：多租户/多根测试里防止无限增长。 */
+const MAX_PRINCIPALS = 64
+
+/**
+ * 失败时最多退多远的一份旧列表。
+ *
+ * 比 TTL 长得多是有意的：这里要救的是「内核这一拍没答」，不是「缓存过期」。
+ * 十分钟之后还在退旧值，说明内核真的长期起不来，那时让错误冒出去才是诚实的。
+ */
+const STALE_MAX_MS = 10 * 60_000
 
 interface Entry<T> {
-  expiresAt: number
+  at: number
   value: T
 }
 
-interface SessionBucket {
-  active?: Entry<ChatSessionView[]>
-  archived?: Entry<ChatSessionView[]>
-}
+const sessions = new Map<string, Map<boolean, Entry<ChatSessionView[]>>>()
+const models = new Map<string, Entry<SessionModelsView>>()
 
-const sessionBuckets = new Map<string, SessionBucket>()
-const modelEntries = new Map<string, Entry<SessionModelsView>>()
+/** 在飞的会话列表请求：同一个键只让一路进内核，其余复用它的 promise。 */
+const inflight = new Map<string, Promise<ChatSessionView[]>>()
 
-/**
- * principal 分片键。
- *
- * `rootIds` 排序后 join：`Set` 的插入顺序会随授权操作变，不排序就会因为
- * 「同一个授权集合、两种顺序」各占一份缓存。`'all'`（回环管理员）单独一个标记。
- *
- * 「授权全部路径」那一位**必须进键**：它逐设备存在 `devices.allow_all_paths`
- * 里，不体现在 `rootIds` 上。漏掉的话，同一台设备关掉授权位之后 3 秒内仍会命中
- * 关掉之前那个桶 —— 看得见盘符外的东西。见 `PITFALLS.md` §缓存把授权判据一起吃掉。
- */
 function principalKey(principal: Principal): string {
-  const roots = principal.rootIds === 'all' ? '*' : [...principal.rootIds].sort().join(',')
-  const allPaths = principal.kind === 'device' && principal.allowAllPaths === true ? ':all-paths' : ''
-  return `${principal.kind}:${principal.id}:${roots}${allPaths}`
+  // 「授权全部路径」必须进键：授权位一关，同一台设备的可见根集合立刻变了，
+  // 键里不带这一位就会在 TTL 窗口内继续返回「全部根」那份结果。
+  const all = principal.rootIds === 'all' || allowAllPathsFor(principal)
+  const roots = all ? '*' : [...principal.rootIds].sort().join(',')
+  return `${principal.kind}:${principal.id}:${roots}`
 }
 
-/** 桶数到顶时丢最老的（Map 保持插入顺序）。 */
-function trimBuckets<T>(map: Map<string, T>): void {
-  while (map.size >= MAX_PRINCIPALS) {
-    const oldest = map.keys().next()
-    if (oldest.done === true) return
-    map.delete(oldest.value)
+function trim(): void {
+  while (sessions.size > MAX_PRINCIPALS) {
+    const oldest = sessions.keys().next().value
+    if (oldest === undefined) break
+    sessions.delete(oldest)
+  }
+  while (models.size > MAX_PRINCIPALS) {
+    const oldest = models.keys().next().value
+    if (oldest === undefined) break
+    models.delete(oldest)
   }
 }
 
-function live<T>(entry: Entry<T> | undefined, now: number): T | undefined {
-  if (entry === undefined || entry.expiresAt <= now) return undefined
-  return entry.value
-}
-
 /**
- * 会话列表（按 `archived` 分桶）。
+ * 读会话列表缓存；未命中时执行 `load` 并落桶。
  *
- * 抛错**不落表**：内核 RPC 失败没有结果可缓存，把异常吞成一份空列表才是真事故
- * （手机上表现为「所有会话凭空消失」）。
+ * ## 并发同键只让一路进内核（单飞）
+ *
+ * `sessions.list` 在内核侧是 **O(会话数)** 的全量枚举（每个会话读一次 generation
+ * header、解析日志首帧，见 `dsh-session-query` 的 `listSessions`）。而桥里有十几处
+ * 入口会问「这个会话可见吗」，`requireSession()` 每次都要拿会话视图 —— 一旦没人
+ * 在飞，一次连点、一轮事件就把同一份列表打成十几路并发内核调用，把宿主压到自己
+ * 答不完（真机上表现为 `did not answer sessions.list within 20000ms`）。
+ * 同一个键的第二路请求直接复用第一路的 promise。
+ *
+ * ## 失败时退回上一份（stale）
+ *
+ * 内核超时不是「没有答案」，只是「这一拍没答」。此时把上一次成功的结果交给调用方，
+ * 比让抽屉整片报「请求失败」更接近真相 —— 列表本来就有 3 秒的陈旧窗口，多陈旧
+ * [STALE_MAX_MS] 在会话列表这种低频变更的数据上几乎不可察觉。没有上一份可退时
+ * 仍然抛错（不能凭空造一张空列表，那会让「有会话」变成「没有会话」）。
  */
 export async function cachedSessions(
   principal: Principal,
@@ -103,45 +104,65 @@ export async function cachedSessions(
   load: () => Promise<ChatSessionView[]>,
 ): Promise<ChatSessionView[]> {
   const key = principalKey(principal)
-  const bucket = sessionBuckets.get(key)
-  const hit = live(archived ? bucket?.archived : bucket?.active, Date.now())
-  if (hit !== undefined) return hit
-  const value = await load()
-  const entry: Entry<ChatSessionView[]> = { expiresAt: Date.now() + SESSIONS_TTL_MS, value }
-  if (bucket === undefined) {
-    trimBuckets(sessionBuckets)
-    sessionBuckets.set(key, archived ? { archived: entry } : { active: entry })
-  } else if (archived) {
-    bucket.archived = entry
-  } else {
-    bucket.active = entry
-  }
-  return value
+  const bucket = sessions.get(key)
+  const hit = bucket?.get(archived)
+  if (hit !== undefined && Date.now() - hit.at < SESSIONS_TTL_MS) return hit.value
+  const flightKey = `${key}\u0000${archived}`
+  const running = inflight.get(flightKey)
+  if (running !== undefined) return running
+  const flight = (async (): Promise<ChatSessionView[]> => {
+    try {
+      const value = await load()
+      const next = sessions.get(key) ?? new Map<boolean, Entry<ChatSessionView[]>>()
+      next.set(archived, { at: Date.now(), value })
+      sessions.set(key, next)
+      trim()
+      return value
+    } catch (error) {
+      const previous = sessions.get(key)?.get(archived)
+      if (previous !== undefined && Date.now() - previous.at <= STALE_MAX_MS) {
+        console.warn(
+          `[dsh-remote-bridge] sessions.list failed, serving a ${Math.round((Date.now() - previous.at) / 1000)}s old list: ${error instanceof Error ? error.message : String(error)}`,
+        )
+        return previous.value
+      }
+      throw error
+    } finally {
+      inflight.delete(flightKey)
+    }
+  })()
+  inflight.set(flightKey, flight)
+  return flight
 }
 
-/** 会话列表变了（新建 / fork / 改名 / 归档 / 置顶 / 工作区变动 / 开关切换）。 */
-export function invalidateSessions(): void {
-  // 整份清掉而不是只清某个 principal：写操作的可见性影响是**跨设备**的
-  // （一台手机改了名，另一台也该看到），只清自己那份就会变成两台设备各说各话。
-  sessionBuckets.clear()
-}
-
-/** 会话的模型清单（键里带 sessionId，不同会话各自一份）。 */
+/** 读模型清单缓存；未命中时执行 `load` 并落桶。 */
 export async function cachedModels(
   principal: Principal,
   sessionId: string,
   load: () => Promise<SessionModelsView>,
 ): Promise<SessionModelsView> {
   const key = `${principalKey(principal)}\u0000${sessionId}`
-  const hit = live(modelEntries.get(key), Date.now())
-  if (hit !== undefined) return hit
+  const hit = models.get(key)
+  if (hit !== undefined && Date.now() - hit.at < MODELS_TTL_MS) return hit.value
   const value = await load()
-  trimBuckets(modelEntries)
-  modelEntries.set(key, { expiresAt: Date.now() + MODELS_TTL_MS, value })
+  models.set(key, { at: Date.now(), value })
+  trim()
   return value
 }
 
-/** 这个会话的模型选择变了（`selectModel`）。 */
+/** 会话集合变了：丢掉这个 principal 的全部会话列表桶（两个归档态一起丢）。 */
+export function invalidateSessions(principal: Principal): void {
+  sessions.delete(principalKey(principal))
+}
+
+/** 模型选择变了：丢掉这个会话的模型清单。 */
 export function invalidateModels(principal: Principal, sessionId: string): void {
-  modelEntries.delete(`${principalKey(principal)}\u0000${sessionId}`)
+  models.delete(`${principalKey(principal)}\u0000${sessionId}`)
+}
+
+/** 测试与设备被吊销时全量清空。 */
+export function clearCaches(): void {
+  sessions.clear()
+  models.clear()
+  inflight.clear()
 }

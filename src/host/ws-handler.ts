@@ -955,15 +955,15 @@ export class MobileGatewayWsHandler {
     const current = state.principal
     const scopes = new Set(device.scopes)
     const rootIds = new Set(device.rootIds)
-    // 「授权全部路径」也必须进「变没变」的比较：漏掉它就会出现「管理员刚给这台手机
-    // 开了授权，手机却要重连才生效」—— 而这条判据的本意就是「降权/提权都不用重连」。
     const allowAllPaths = device.allowAllPaths === true
     const unchanged = device.name === current.name
-      && allowAllPaths === current.allowAllPaths
       && scopes.size === current.scopes.size
       && [...scopes].every(scope => current.scopes.has(scope))
       && rootIds.size === current.rootIds.size
       && [...rootIds].every(rootId => current.rootIds.has(rootId))
+      // 「授权全部路径」也在快照里：漏掉这一项的比较，改完授权位已连着的
+      // 那条 WS 会一直用旧快照，直到日志里出现「以为没变」。
+      && allowAllPaths === current.allowAllPaths
     if (!unchanged) {
       state.principal = {
         kind: 'device',
@@ -1249,9 +1249,11 @@ export class MobileGatewayWsHandler {
   private async pushSessionStatus(webSocket: WebSocket, principal: Principal, sessionId: string): Promise<void> {
     try {
       // 归档与否都查一次：正在跑又被归档的会话极少，但漏了它就又回到「永远思考中」。
+      // 两侧都走缓存：订阅是高频动作（每台手机每次进会话一次），而这里只是要
+      // 判断「这个会话还在不在」，不值得每次都去内核做一次全量枚举。
       const [active, archived] = await Promise.all([
-        this.chat.listSessions(principal, { archived: false }).catch(() => []),
-        this.chat.listSessions(principal, { archived: true }).catch(() => []),
+        this.chat.listSessions(principal, { archived: false, cached: true }).catch(() => []),
+        this.chat.listSessions(principal, { archived: true, cached: true }).catch(() => []),
       ])
       const found = [...active, ...archived].find(item => item.id === sessionId)
       if (found === undefined) return

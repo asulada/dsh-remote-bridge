@@ -11,7 +11,7 @@ import { ApiError } from '../errors.ts'
 import { randomUUID } from 'node:crypto'
 import type { Principal, WorkspaceEvent } from '../../shared/contracts.ts'
 import type { StoredRoot } from '../database.ts'
-import { allowAllPathsFor, isAllPathsRootId, rootsForPrincipal, rootsForResolution, syntheticRootFor } from '../all-paths.ts'
+import { allowAllPathsFor, isAllPathsRootId, rootById, rootsForPrincipal, rootsForResolution } from '../all-paths.ts'
 import { SESSION_VISIBILITY_CACHE_LIMIT, SESSION_VISIBILITY_TTL_MS, approvalRisk, isRecord, matchRootResolved, principalKey, unwrapDsh } from '../chat-contracts.ts'
 import type { ChatAdapterInternals, ChatSessionView, ChatWorkspaceView, DshWorkspaceSummary } from '../chat-contracts.ts'
 import { mediaBlocksOfMessage } from './media-blocks.ts'
@@ -46,11 +46,7 @@ export const accessMethods = {
     const now = Date.now()
     if (cached !== undefined && now - cached.visibleAt < SESSION_VISIBILITY_TTL_MS) return cached.visible
     const rootId = await this.sessionRootId(sessionId)
-    // 「授权全部路径」对**这台设备**打开时不再看设备根授权：会话只要存在（有根）就对它可见。
-    // 授权位关着时判据与以前逐字相同（`allowAllPathsFor` 已覆盖 rootIds === 'all'，
-    // 后面那句的 `!== 'all'` 只是让类型收窄到 Set，不是第二个判据）。
-    const allowed = rootId !== undefined
-      && (allowAllPathsFor(principal) || (principal.rootIds !== 'all' && principal.rootIds.has(rootId)))
+    const allowed = rootId !== undefined && (principal.rootIds === 'all' || allowAllPathsFor(principal) || principal.rootIds.has(rootId))
     this.rememberVisibility(key, allowed)
     return allowed
   },
@@ -105,9 +101,11 @@ export const accessMethods = {
     if (cached !== undefined && now - cached.visibleAt < SESSION_VISIBILITY_TTL_MS) {
       if (cached.visible) {
         // 命中「可见」还要给出会话视图本身（调用方要 `cwd` / `blank` 等字段）。
-        // 这里走一次 listSessions 是必要的 —— 但只有**真正需要视图**的调用方
-        // 走这条路；`isSessionAuthorized` 那条布尔路径完全不吃这个开销。
-        const session = (await this.listSessions(principal)).find(item => item.id === sessionId)
+        // 这里走一次 listSessions 是必要的 —— 但**必须走缓存**：这个函数是
+        // `requireSession()` 的主体，几乎每个 API 调用都会经过它，不缓存就等于
+        // 每个请求都在内核侧做一次 O(会话数) 的全量枚举（真机上曾把宿主压到
+        // `did not answer sessions.list within 20000ms`）。
+        const session = (await this.listSessions(principal, { cached: true })).find(item => item.id === sessionId)
         if (session !== undefined) return session
         // 缓存说可见、实际查不到（刚被删/归档）：让缓存失效，走下面完整路径重判。
         this.sessionVisibility.delete(key)
@@ -115,7 +113,7 @@ export const accessMethods = {
         throw new ApiError(404, 'SESSION_NOT_FOUND', 'The session is not visible to this device.')
       }
     }
-    const session = (await this.listSessions(principal)).find(item => item.id === sessionId)
+    const session = (await this.listSessions(principal, { cached: true })).find(item => item.id === sessionId)
     this.rememberVisibility(key, session !== undefined)
     if (session === undefined) throw new ApiError(404, 'SESSION_NOT_FOUND', 'The session is not visible to this device.')
     return session
@@ -147,18 +145,17 @@ export const accessMethods = {
   },
 
   /**
-   * 工作区列表的可见性投影。
+   * 把内核的工作区列表投影成「这个设备能看见哪些工作区」。
    *
-   * **比较前两侧都要 realpath。** 授权根入库时（`roots.addRoot`）解析过符号链接，存的是
-   * 真实路径；而内核给的 `workspace.path` 是它建工作区时用的那个字符串，未必解析过。
-   * 直接比字符串会在两类机器上整片失配：
-   * - macOS：`os.tmpdir()` 是 `/var/folders/…`，realpath 后是 `/private/var/folders/…`；
-   * - Windows：8.3 短名（`C:\Users\RUNNER~1\…`）realpath 后是长名。
-   * 症状是 `workspaces` 帧返回空数组 —— 2026-11-27 的 CI 在 macOS / Windows 上就这么红了
-   * （本机长名一致，所以只在 CI 现形）。
+   * 根匹配走 `matchRootResolved`（realpath 归一 + 取最长）：
+   * - **realpath 归一**：授权根入库时解析过符号链接，存的是真实路径；内核给的
+   *   `workspace.path` 未必解析过。macOS 的 `/var/folders/…` 与 Windows 的 8.3 短名
+   *   会让整片工作区凭空消失（2026-11-27 CI 在 macOS/Windows 各红一条）。
+   * - **取最长**：`D:\` 这种宽根排在具体根前面时，「第一个匹配就返回」会把所有工作区
+   *   判给宽根，手机端只剩一个分组（2026-12-02 真机）。
    *
-   * `realpath` 失败（工作区目录已删、盘已拔出）时退回原串：宁可让 `matchRoot` 判不可见，
-   * 也不要因为一次 stat 失败把整条列表打崩。
+   * `realpath` 失败（工作区目录已删、盘已拔出）时退回原串：宁可判不可见，
+   * 也不让一次 stat 失败把整条列表打崩。
    */
   async visibleWorkspaces(this: ChatAdapterInternals, principal: Principal, items: DshWorkspaceSummary[]): Promise<ChatWorkspaceView[]> {
     const roots = this.authorizedRoots(principal)
@@ -179,14 +176,12 @@ export const accessMethods = {
   },
 
   requireAuthorizedRoot(this: ChatAdapterInternals, principal: Principal, rootId: string): StoredRoot {
-    // 合成根（「授权全部路径」开着时的盘符根）不在 `roots` 表里，也不在设备的
-    // `device_roots` 里 —— 它由**这台设备**的授权位放行，所以先认它，再走表的判据。
-    const synthetic = allowAllPathsFor(principal) ? syntheticRootFor(rootId) : undefined
-    if (synthetic !== undefined) return synthetic
-    if (principal.rootIds !== 'all' && !principal.rootIds.has(rootId)) {
+    if (principal.rootIds !== 'all' && !allowAllPathsFor(principal) && !principal.rootIds.has(rootId)) {
       throw new ApiError(403, 'ROOT_FORBIDDEN', 'This device is not authorized for the requested root.')
     }
-    const root = this.database.getRoot(rootId)
+    // 合成盘符根（`all-paths:D`）不落 roots 表，`getRoot` 必然查不到 —— 那不是
+    // 「根不存在」，而是它本来的样子；对它的放行判据只有上面那道授权位。
+    const root = rootById(this.database, rootId)
     if (root === undefined) throw new ApiError(404, 'ROOT_NOT_FOUND', 'The authorized root does not exist.')
     return root
   },
@@ -198,9 +193,9 @@ export const accessMethods = {
   async sessionRootId(this: ChatAdapterInternals, sessionId: string): Promise<string | undefined> {
     const cached = this.sessionRootIds.get(sessionId)
     if (cached !== undefined) {
-      // 合成根（`all-paths:D`）不落 `roots` 表，`getRoot` 永远查不到 —— 只按表判会把它
-      // 当陈旧值清掉，于是「授权全部路径」开着时每一次可见性判断都要重新打一次内核
-      // `sessions.list`（这条在广播热路径上）。所以合成根 id 本身也算有效结论。
+      // 合成根（`all-paths:D`）不落 roots 表，`getRoot` 必然查不到 —— 那不是
+      // 「缓存过期」而是它本来的样子。不认这一点，热路径每次都要重打内核
+      // `sessions.list` 才能得到同一个答案。
       if (this.database.getRoot(cached) !== undefined || isAllPathsRootId(cached)) return cached
       this.sessionRootIds.delete(sessionId)
     }
@@ -210,10 +205,8 @@ export const accessMethods = {
       const value = unwrapDsh(await this.api.sessions.list({ rpcId: randomUUID(), payload: {} }))
       const session = value.items.find(item => item.sessionId === sessionId)
       if (session?.cwd === undefined) return undefined
-      // 这里用 host 级的根集合（而非按设备过滤的）：结果是**所有** principal 共用的缓存，
-      // 一旦按设备算，先连上的那台就会把答案钉死给所有人。合成根**永远**在这里出现
-      // （与授权位无关），于是根外的会话也有 rootId（`all-paths:D`），不再是「不存在」；
-      // 放不放行由 `isSessionAuthorized()` 按 principal 判。
+      // 解析用「全部根 + 合成根」：这条结论按会话 id 缓存、与 principal 无关，
+      // 若按设备算，先连上的那台手机就会把答案钉死给所有人（放不放行另判）。
       const match = await matchRootResolved(rootsForResolution(this.database), session.cwd)
       if (match === undefined) return undefined
       this.sessionRootIds.set(sessionId, match.root.id)

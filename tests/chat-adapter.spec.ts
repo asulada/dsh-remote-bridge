@@ -77,12 +77,12 @@ describe('DSH chat choices', () => {
     })
     const principal: DevicePrincipal = {
       kind: 'device',
-      allowAllPaths: false,
       id: 'phone',
       name: 'Phone',
       scopes: new Set(['chat.read', 'chat.write']),
       rootIds: new Set([root.id]),
-    }
+    allowAllPaths: false,
+}
 
     try {
       await expect(adapter.listWorkspaces(principal)).resolves.toEqual([expect.objectContaining({
@@ -225,12 +225,12 @@ describe('DSH chat choices', () => {
     } as never, database)
     const principal: DevicePrincipal = {
       kind: 'device',
-      allowAllPaths: false,
       id: 'phone',
       name: 'Phone',
       scopes: new Set(['chat.read']),
       rootIds: new Set([root.id]),
-    }
+    allowAllPaths: false,
+}
 
     const sessions = await adapter.listSessions(principal)
     expect(sessions).toHaveLength(1)
@@ -283,12 +283,12 @@ describe('DSH chat choices', () => {
     const adapter = new DshChatAdapter(api as never, database)
     const principal: DevicePrincipal = {
       kind: 'device',
-      allowAllPaths: false,
       id: 'phone',
       name: 'Phone',
       scopes: new Set(['chat.read']),
       rootIds: new Set([root.id]),
-    }
+    allowAllPaths: false,
+}
 
     // ① subagentCatalog[].id 背书
     await expect(adapter.subagentHistory(principal, 'lead-1', 'sub-catalog', {}))
@@ -341,12 +341,12 @@ describe('DSH chat choices', () => {
     const adapter = new DshChatAdapter(api as never, database)
     const principal: DevicePrincipal = {
       kind: 'device',
-      allowAllPaths: false,
       id: 'phone',
       name: 'Phone',
       scopes: new Set(['chat.read']),
       rootIds: new Set([root.id]),
-    }
+    allowAllPaths: false,
+}
 
     await expect(adapter.subagentHistory(principal, 'lead-1', 'sub-catalog', {}))
       .rejects.toMatchObject({ status: 404, code: 'SUBAGENT_NOT_FOUND' })
@@ -785,12 +785,12 @@ describe('DSH chat choices', () => {
     const adapter = new DshChatAdapter(approvalApi(await realpath(project), responses) as never, database)
     const principal: DevicePrincipal = {
       kind: 'device',
-      allowAllPaths: false,
       id: 'phone',
       name: 'Phone',
       scopes: new Set(['chat.read', 'chat.write']),
       rootIds: new Set([root.id]),
-    }
+    allowAllPaths: false,
+}
     const abort = new AbortController()
     try {
       adapter.startEvents(abort.signal, () => undefined)
@@ -888,12 +888,12 @@ describe('DSH chat choices', () => {
     } as never, database)
     const principal: DevicePrincipal = {
       kind: 'device',
-      allowAllPaths: false,
       id: 'phone',
       name: 'Phone',
       scopes: new Set(['chat.read', 'chat.write']),
       rootIds: new Set([root.id]),
-    }
+    allowAllPaths: false,
+}
     const abort = new AbortController()
     try {
       adapter.startEvents(abort.signal, () => undefined)
@@ -1182,12 +1182,12 @@ describe('blank session reuse', () => {
     const adapter = new DshChatAdapter(api as never, database)
     const principal: DevicePrincipal = {
       kind: 'device',
-      allowAllPaths: false,
       id: 'phone',
       name: 'Phone',
       scopes: new Set(['chat.read', 'chat.write']),
       rootIds: new Set([root.id]),
-    }
+    allowAllPaths: false,
+}
     return { adapter, principal, created }
   }
 

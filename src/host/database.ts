@@ -273,8 +273,6 @@ export class WorkspaceDatabase {
       // 设备集合变了 → 版本号 +1（广播缓存失效）。
       // 放在 COMMIT 之后：回滚时不该留下一个「以为变了」的版本号。
       this.devicesRevisionCounter += 1
-      // 新配对的设备永远从「不开」开始（列默认 0），这里显式写出来：视图与
-      // `listDevices()` 的形状必须一致，否则刚配对的行要等一次刷新才长出这个字段。
       const device: DeviceView = { id, name, scopes, rootIds, createdAt: now, nameSource, allowAllPaths: false }
       return { token, device }
     } catch (error) {
@@ -327,7 +325,7 @@ export class WorkspaceDatabase {
     return this.devices.setToolPermissions(id, patch, options)
   }
 
-  /** 改一台设备的 scope 与 root 授权（可一并改「授权全部路径」）。审计在事务内（FUNC-5）。 */
+  /** 改一台设备的 scope 与 root 授权。审计在事务内（FUNC-5）。 */
   updateDevice(
     id: string,
     scopes: DeviceScope[],

@@ -8,12 +8,12 @@
  */
 import { resolve as resolvePath } from 'node:path'
 import type { Principal } from '../shared/contracts.ts'
+import { allowAllPathsFor, rootsForPrincipal } from './all-paths.ts'
 import type { WorkspaceDatabase } from './database.ts'
 import type { DshChatAdapter } from './chat-adapter.ts'
 import { ApiError } from './errors.ts'
 import { matchAuthorizedRootResolved } from './root-resolver.ts'
 import type { ClientFrame, SessionWaitFrame, SendFrame } from './ws-protocol.ts'
-import { allowAllPathsFor, rootsForPrincipal } from './all-paths.ts'
 
 /** 会话生命周期处理器。 */
 export class SessionHandler {
@@ -77,7 +77,7 @@ export class SessionHandler {
           ...(agentPreset === undefined ? {} : { agentPreset }),
           ...(reuseBlank === undefined ? {} : { reuseBlank }),
         })
-        : await this.chat.createSession(principal, rootId ?? (allowAllPathsFor(principal) ? '' : [...principal.rootIds][0] ?? ''), cwd ?? '', {
+        : await this.chat.createSession(principal, rootId ?? (allowAllPathsFor(principal) ? '' : principal.rootIds === 'all' ? '' : [...principal.rootIds][0] ?? ''), cwd ?? '', {
           ...(agentPreset === undefined ? {} : { agentPreset }),
           ...(reuseBlank === undefined ? {} : { reuseBlank }),
         })
@@ -228,6 +228,7 @@ export class SessionHandler {
     }
     try {
       // 与 router.ts REST 路径一致：先在授权根内解析绝对路径（双侧 realpath 归一）。
+      const allRoots = this.database.listRoots()
       const roots = rootsForPrincipal(this.database, principal)
       const match = await matchAuthorizedRootResolved(resolvePath(requestedPath), roots)
       if (match === undefined) {

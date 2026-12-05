@@ -3,11 +3,12 @@ import { realpath } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
-import { matchRoot, matchRootResolved } from '../src/host/chat-contracts.ts'
+import { matchRoot, matchRootResolved } from '../src/host/root-resolver.ts'
+import { matchRoot as matchRootReexported } from '../src/host/chat-contracts.ts'
 import type { StoredRoot } from '../src/host/database.ts'
 
 /**
- * 授权根匹配的 realpath 归一（`matchRootResolved`）。
+ * 会话侧的授权根匹配（`matchRoot` / `matchRootResolved`）。
  *
  * 起因是 2026-11-27 CI 上 `workspaces` 帧返回空数组、fixture 对拍报「帧形状漂移」：
  * 授权根入库时（`roots.addRoot`）解析过符号链接，存的是**真实路径**；而内核给的
@@ -128,5 +129,11 @@ describe('嵌套根取最长匹配', () => {
     const second = { ...inner(narrow), id: 'root-second' }
     const match = await matchRootResolved([first, second], join(narrow, 'x'))
     expect(match?.root.id).toBe('root-first')
+  })
+})
+
+describe('chat-contracts 再导出', () => {
+  it('chat-contracts.ts 仍能引到同一组函数（导入路径不变）', () => {
+    expect(matchRootReexported).toBe(matchRoot)
   })
 })

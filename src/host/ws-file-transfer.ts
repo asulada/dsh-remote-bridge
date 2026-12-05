@@ -24,6 +24,7 @@ import { open as fsOpen, mkdir, rm, stat, type FileHandle } from 'node:fs/promis
 import { constants, createReadStream } from 'node:fs'
 import { basename, extname, join } from 'node:path'
 import type { Principal } from '../shared/contracts.ts'
+import { allowAllPathsFor, rootsForPrincipal } from './all-paths.ts'
 import type { StoredRoot, WorkspaceDatabase } from './database.ts'
 import type { ClientFrame, SendFrame } from './ws-protocol.ts'
 import {
@@ -36,7 +37,6 @@ import {
 } from './ws-protocol.ts'
 import { matchAuthorizedRootResolved } from './root-resolver.ts'
 import { isFileUploadStreamUnsupported } from './bridge/file-upload-stream.ts'
-import { rootsForPrincipal } from './all-paths.ts'
 import {
   BINARY_KIND_DOWNLOAD,
   BINARY_KIND_UPLOAD,
@@ -100,7 +100,10 @@ interface FinishedUpload {
 
 interface ChatAdapterLike {
   isSessionAuthorized(principal: Principal, sessionId: string): Promise<boolean>
-  listSessions(principal: Principal): Promise<Array<{ id: string; rootId: string }>>
+  listSessions(
+    principal: Principal,
+    options?: { archived?: boolean; cached?: boolean },
+  ): Promise<Array<{ id: string; rootId: string }>>
   uploadAttachment(
     principal: Principal,
     sessionId: string,
@@ -396,9 +399,10 @@ export class FileTransferHandler {
     if (!(await this.chat.isSessionAuthorized(principal, sessionId))) {
       throw Object.assign(new Error('session not found or outside authorized roots'), { code: 'session-not-found' })
     }
-    const session = (await this.chat.listSessions(principal)).find(item => item.id === sessionId)
+    const session = (await this.chat.listSessions(principal, { cached: true })).find(item => item.id === sessionId)
     const rootId = session?.rootId
     if (rootId === undefined) throw Object.assign(new Error('session has no authorized root'), { code: 'session-not-found' })
+    const allRoots = this.database.listRoots()
     const roots = rootsForPrincipal(this.database, principal)
     const root = roots.find(item => item.id === rootId)
     if (root === undefined) throw Object.assign(new Error('authorized root missing'), { code: 'file-transfer-not-found' })

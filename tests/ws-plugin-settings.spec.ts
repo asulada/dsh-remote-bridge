@@ -14,20 +14,20 @@ import type { ClientFrame, ServerFrame } from '../src/host/ws-protocol.ts'
 
 const DEVICE_WITH_WRITE: Principal = {
   kind: 'device',
-  allowAllPaths: false,
   id: 'dev-1',
   name: 'phone',
   scopes: new Set<DeviceScope>(['settings.read', 'settings.write']),
   rootIds: new Set<string>(),
+allowAllPaths: false,
 }
 
 const DEVICE_READ_ONLY: Principal = {
   kind: 'device',
-  allowAllPaths: false,
   id: 'dev-2',
   name: 'phone-readonly',
   scopes: new Set<DeviceScope>(['settings.read']),
   rootIds: new Set<string>(),
+allowAllPaths: false,
 }
 
 const ADMIN: Principal = {
