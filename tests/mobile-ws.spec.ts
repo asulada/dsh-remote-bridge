@@ -2386,6 +2386,9 @@ describe('mobile gateway WebSocket (/ws/mobile) — chunked file download & uplo
     expect(reply.mediaType).toBe('text/plain; charset=utf-8')
     expect(reply.size).toBe(payload.length)
     expect(typeof reply.modifiedAt).toBe('number')
+    // `file-resolved` 的 `modifiedAt` 是 wire 上的 integer：Dart 侧 `as int?` 撞 double 会直接抛
+    // `_TypeError: type 'double' is not a subtype of type 'int?'`，所以这里必须钉住「整数」。
+    expect(Number.isInteger(reply.modifiedAt)).toBe(true)
     socket.close()
   })
 

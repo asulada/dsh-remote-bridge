@@ -18,6 +18,24 @@
   内核同源，量的仍是计算样式）；`tsc --noEmit` 干净；vitest **1530 通过 / 8 跳过**；
   `docs:check` 四段绿。
 
+### 对外时间戳取整：`modifiedAt` 不再发小数（2026-12-06）
+
+用户报「`GET /roots/resolve` 回来的 `modifiedAt` 是 `1796516878223.6611`，客户端
+`j['modifiedAt'] as int?` 直接抛 `_TypeError: type 'double' is not a subtype of type 'int?'`」。
+根因是桥把 Node 的 `stat.mtimeMs` 原样外发 —— 它在 NTFS 上带小数，而 wire 上这条声明的是
+`integer`（`openapi.yaml` 的 `FileEntryView` 又写成 `type: number`，等于文档也默许违约）。
+
+- 新增 `src/host/stat-metadata.ts` 的 `modifiedAtOf(stat)`（`Math.floor`），五处出口全部改走它：
+  `root-resolver.ts` 的 `inspectResolvedPath`（文件/目录）、`file-service.ts` 的
+  `list` / `inspectContent` / `writeContent` / `createEntry`、`ws-file-transfer.ts` 的 `file-resolve`。
+  `etagFromStat` 里原有的 `Math.floor` 也并到同一处。
+- `openapi.yaml` 两处 schema 统一声明 `type: integer`。
+- 回归用例：`root-resolver.spec.ts` 用 `utimes(f, 1_700_000_000.5005, …)` 造出带小数的
+  `mtimeMs`（本机实测 `1700000000500.4993`），断言出口是取整值；`file-service.spec.ts` 与
+  `mobile-ws.spec.ts` 各钉住一条出口。坑位记在 `PITFALLS.md` §stat.mtimeMs 带小数。
+- 门验：`tsc --noEmit` 干净；`tsc`/`vitest` 相关的三个 spec **148 通过**；全量与会跑 `docs:check`
+  见下一提交的收尾结果。
+
 ## v2.22.0-asulada.1 · 同步上游 v2.22.0（2026-12-05）
 
 上游 `westanke/dsh-remote-bridge` 已到 `v2.22.0`（`264804b..ad4db52`，12 个提交），逐个核对后并入本仓：

@@ -2384,3 +2384,26 @@ unmerged 路径生效），文件看着「已解决」其实还是两份。
 **怎么验**：`tsc --noEmit` exit 0 是唯一判据；本轮的实锤是 `tests/chat-adapter.spec.ts` 里
 七处 `allowAllPaths` 字面量、`tests/ws-plugin-settings.spec.ts` 两处、`root-resolver.ts` 两对
 重复函数，以及 `src/host/chat/models-commands.ts` 的 `invalidateSessions()` 少参调用。
+
+### stat.mtimeMs 带小数：wire 声明 integer 就得发 integer
+
+**症状**：`GET /api/v1/roots/resolve` 与 `file-resolved` 帧里的 `modifiedAt` 是
+`1796516878223.6611` 这种带小数的毫秒。桥自己没事，客户端一撞就炸：Dart 侧
+`j['modifiedAt'] as int?` → `_TypeError: type 'double' is not a subtype of type 'int?' in type cast`。
+（`dsh-Chat` 后来改成 `_intOrNull` 兜 `num`，那是替桥圆谎，桥仍然违约。）
+
+**根因**：Node 的 `stat.mtimeMs` 是 `number` 而不是整数 —— NTFS 的 mtime 精度是 100ns，
+Linux 的 ext4 常常恰好落在整毫秒上，于是**同一份桥代码在开发机（Linux）绿、在用户机（Windows）红**。
+JSON 没有整数类型，`…223.6611` 序列化出去就是 double，任何按整数读的 SDK 都解不开。
+`openapi.yaml` 里这条又是 `type: number`（`FileEntryView`），等于文档也默许了违约。
+
+**正确做法**：所有对外出口统一走 `src/host/stat-metadata.ts` 的 `modifiedAtOf(stat)`
+（`Math.floor`，与 `etagFromStat` 同口径）。出口一共五处：`root-resolver.ts` 的
+`inspectResolvedPath`（文件/目录两条 return）、`file-service.ts` 的 `list` / `inspectContent` /
+`writeContent` / `createEntry`、`ws-file-transfer.ts` 的 `file-resolve`。
+`openapi.yaml` 两处 schema 都声明 `type: integer` —— 契约写成 integer，实现就不能拿 number 糊。
+
+**怎么验**：`tests/root-resolver.spec.ts` 的「sub-millisecond mtime」用例用
+`utimes(f, 1_700_000_000.5005, …)` 造出 `mtimeMs = 1700000000500.4993`（本机实测），
+断言出口是 `Math.floor` 的值且 `Number.isInteger` 成立；`tests/file-service.spec.ts` 与
+`tests/mobile-ws.spec.ts` 各自钉住一条出口。回退验证：把任一出口改回 `info.mtimeMs`，对应用例必红。

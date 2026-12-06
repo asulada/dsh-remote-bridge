@@ -108,6 +108,8 @@ describe('directory listing concurrency', () => {
     expect(byName.get('plain.txt')?.kind).toBe('file')
     expect(byName.get('plain.txt')?.size).toBe(5)
     expect(byName.get('plain.txt')?.modifiedAt).toBeGreaterThan(0)
+    // wire 上 `modifiedAt` 声明 integer：`stat.mtimeMs` 带小数（NTFS 上如此）时不许原样外发。
+    expect(Number.isInteger(byName.get('plain.txt')?.modifiedAt)).toBe(true)
     // 目录的 size 恒为 0（既有语义），不是「stat 拿不到所以是 0」。
     expect(byName.get('subdir')?.kind).toBe('directory')
     expect(byName.get('subdir')?.size).toBe(0)

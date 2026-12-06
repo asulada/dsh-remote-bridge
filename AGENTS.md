@@ -406,6 +406,7 @@ minor、`openapi.yaml` 里 `deprecated` 已存在至少一个 minor、`dsh-Chat`
 - `测试占位文件名必须跟生产口径走`
 - `源码文本机检不能依赖 LF 行尾`
 - `两侧加同一个必填字段：git 不报冲突，只有 tsc 报 TS1117`
+- `stat.mtimeMs 带小数：wire 声明 integer 就得发 integer`
 
 > 新坑位：名字加进上面清单 + 原文写进 `PITFALLS.md` 并补 `### 同名` 锚点。
 

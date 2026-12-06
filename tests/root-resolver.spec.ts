@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, symlink, utimes, writeFile } from 'node:fs/promises'
 import { TestCleanup } from './test-cleanup.ts'
 import os from 'node:os'
 import path from 'node:path'
@@ -90,6 +90,22 @@ describe('inspectResolvedPath', () => {
     const entry = await inspectResolvedPath({ id: 'r1', realPath: root } as never, 'src')
 
     expect(entry).toMatchObject({ kind: 'directory', size: null, contentType: null })
+  })
+
+  it('sends an integer modifiedAt even when the file system reports sub-millisecond mtime', async () => {
+    // NTFS 的 mtime 精度是 100ns，`stat.mtimeMs` 于是带小数（本机实测 …223.6611）。
+    // wire 上 `modifiedAt` 是 integer，原样外发会让 Dart 的 `as int?` 直接抛 _TypeError。
+    const root = await tempDir()
+    const file = path.join(root, 'fractional.txt')
+    await writeFile(file, 'x')
+    await utimes(file, 1_700_000_000.5005, 1_700_000_000.5005)
+
+    const fileEntry = await inspectResolvedPath({ id: 'r1', realPath: root } as never, 'fractional.txt')
+    const dirEntry = await inspectResolvedPath({ id: 'r1', realPath: root } as never, '')
+
+    expect(Number.isInteger(fileEntry.modifiedAt)).toBe(true)
+    expect(fileEntry.modifiedAt).toBe(Math.floor(1_700_000_000_500.5))
+    expect(Number.isInteger(dirEntry.modifiedAt)).toBe(true)
   })
 
   it('resolves the root itself as a directory', async () => {

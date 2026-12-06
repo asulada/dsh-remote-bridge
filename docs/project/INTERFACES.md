@@ -535,6 +535,7 @@ export class FileService {  // 构造 (database, emit)
 | `ErrorFrameGroup` / `errorFrameGroup` / `errorFrameRetryable` | `error-codes.ts` | error 帧错误码语义表（五组 + retryable；issue #IKXGYS） |
 | `stringifyWire` / `sanitizeLoneSurrogates` / `parseWireJson` / `WireParseResult` / `WIRE_JSON_INVALID` | `wire-json.ts` | 出网安全序列化 + 入站严格解析（重复键拒绝，issue #IKXGYR） |
 | `validateRelativePath` / `canonicalRoot` / `resolveAuthorizedPath` / `isPathInside` / `wireRelative` / `parentWirePath` | `path-policy.ts` | 路径策略 |
+| `modifiedAtOf` | `stat-metadata.ts` | 对外时间戳取整毫秒（`Math.floor(stat.mtimeMs)`）：`mtimeMs` 在 NTFS 上带小数，`modifiedAt` 在 wire 上是 integer |
 | `matchAuthorizedRoot` / `matchAuthorizedRootResolved` / `inspectResolvedPath` | `root-resolver.ts` |
 | `allowAllPathsFor` / `rootsForPrincipal` / `rootsForResolution` / `isAllPathsRootId` / `syntheticRootFor` / `allPathsRoots` / `rootById` | `all-paths.ts` | 绝对路径 → 授权根（文件路径侧） |
 | `matchRoot` / `matchRootResolved` | `root-resolver.ts` | 绝对路径 → 授权根（会话侧：取最长匹配 + realpath 归一） |
@@ -872,6 +873,7 @@ export const PLUGIN_VERSION: string          // shared/version.ts，与 package.
 | `export function matchAuthorizedRoot` | `src/host/root-resolver.ts` | function |
 | `export function matchRoot` | `src/host/root-resolver.ts` | function（会话侧授权根匹配，取最长匹配） |
 | `export async function matchRootResolved` | `src/host/root-resolver.ts` | function（会话侧授权根匹配，realpath 归一 + 解析最深已存在祖先） |
+| `export function modifiedAtOf` | `src/host/stat-metadata.ts` | function（对外时间戳取整毫秒：`mtimeMs` 带小数，`modifiedAt` 是 wire 上的 integer） |
 | `export function allowAllPathsFor` | `src/host/all-paths.ts` | function（「授权全部路径」唯一判据：设备看 principal 快照，admin 恒真） |
 | `export function isAllPathsRootId` | `src/host/all-paths.ts` | function |
 | `export function allPathsRoots` | `src/host/all-paths.ts` | function（合成盘符根，30s 缓存） |

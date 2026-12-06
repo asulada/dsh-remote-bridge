@@ -2008,7 +2008,7 @@ components:
         path: { $ref: '#/components/schemas/WirePath' }
         kind: { type: string, enum: [file, directory, symlink, other] }
         size: { type: integer, minimum: 0 }
-        modifiedAt: { type: number }
+        modifiedAt: { type: integer, description: '整数毫秒（已取整，见 src/host/stat-metadata.ts）' }
         writable: { type: boolean }
     DirectoryPage:
       type: object

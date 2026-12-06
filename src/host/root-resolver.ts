@@ -3,6 +3,7 @@ import path from 'node:path'
 import type { StoredRoot } from './database.ts'
 import { ApiError } from './errors.ts'
 import { resolveAuthorizedPath, wireRelative } from './path-policy.ts'
+import { modifiedAtOf } from './stat-metadata.ts'
 
 /**
  * 把「服务器上的绝对路径」解析成「它属于哪个授权根、相对路径是什么」。
@@ -234,7 +235,7 @@ export async function inspectResolvedPath(root: StoredRoot, wirePath: string): P
       path: wirePath,
       kind: 'directory',
       size: null,
-      modifiedAt: info.mtimeMs,
+      modifiedAt: modifiedAtOf(info),
       contentType: null,
     }
   }
@@ -249,7 +250,7 @@ export async function inspectResolvedPath(root: StoredRoot, wirePath: string): P
     path: wirePath,
     kind: 'file',
     size: info.size,
-    modifiedAt: info.mtimeMs,
+    modifiedAt: modifiedAtOf(info),
     contentType: contentTypeFor(wirePath),
   }
 }

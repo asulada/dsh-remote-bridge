@@ -143,6 +143,7 @@ host services 之上重建 0.1.x 的 `apiProxy` 面容，让 `chat-adapter` / `s
 | `wire-json.ts` | 出网 JSON 安全序列化（孤立 UTF-16 代理项换 U+FFFD）；入站严格解析（重复键拒绝） |
 | `error-codes.ts` | mobile WS `error` 帧错误码语义表：五组分组 + `retryable` 判定（`sendFrame` 出口统一注入，未知码不写字段） |
 | `path-policy.ts` | 相对路径校验（拒绝绝对路径/盘符/UNC/`..`/Windows 保留名） |
+| `stat-metadata.ts` | 对外时间戳的唯一出口：`modifiedAtOf(stat)` 取整毫秒（`stat.mtimeMs` 在 NTFS 上带小数，wire 上 `modifiedAt` 声明 integer） |
 | `root-resolver.ts` | 绝对路径 → 「属于哪个授权根 + 相对路径」（文件路径侧 `matchAuthorizedRoot*`；会话侧 `matchRoot`/`matchRootResolved`，取最长匹配 + realpath 归一） |
 | `all-paths.ts` | 「授权全部路径」逐设备授权位 + 合成盘符根（`all-paths:D`，不落 roots 表）；`rootsForResolution` 与 `rootsForPrincipal` 分工见文件头 |
 | `history-budget.ts` | 历史响应的字节预算与从最旧端裁剪（防手机端 OOM） |
@@ -344,6 +345,7 @@ host services 之上重建 0.1.x 的 `apiProxy` 面容，让 `chat-adapter` / `s
 | `src/host/listener-config.ts` | file | 监听地址/端口归一化 |
 | `src/host/metrics.ts` | file | 进程内薄指标收集器（计数 + 固定样本环分位数） |
 | `src/host/path-policy.ts` | file | 相对路径校验 |
+| `src/host/stat-metadata.ts` | file | 对外时间戳取整毫秒（`modifiedAtOf`）：`stat.mtimeMs` 带小数，wire 上 `modifiedAt` 是 integer，原样外发会让 Dart 的 `as int?` 抛 `_TypeError` |
 | `src/host/device-identity.ts` | file | 设备身份探测（结构化头优先，UA 兜底判平台） |
 | `src/host/provider-url-policy.ts` | file | 供应商 baseURL 地址策略（私网默认拒绝） |
 | `src/host/retention.ts` | file | audit/idempotency 表的保留期清理调度（策略层，SQL 在 db/audit.ts 与 db/idempotency.ts） |
