@@ -19,7 +19,7 @@ import { APP_QR_CODES } from '../src/client/app-qr.ts'
 /** 卡片头的文案（中文，取 actual i18n 值会绕远，这里直接用界面文案）。 */
 const CARD_LABELS: Record<string, { name: string; desc: string }> = {
   roots: { name: '根目录', desc: '授权手机访问这台机器上的哪些目录。' },
-  remote: { name: '远程访问', desc: '绑定 IP 与端口、开关远程访问。' },
+  remote: { name: '远程访问', desc: '绑定 IP 与端口、开关远程访问、生成配对码与配置文本。' },
   devices: { name: '设备', desc: '查看已配对的手机。' },
   image: { name: '识图', desc: '设置图片交给识图工具的落盘目录名。' },
   trash: { name: '回收站', desc: '经手机端删除的文件留在这里。' },
@@ -171,14 +171,17 @@ test('主列表卡片平铺，默认只展开一张', async ({ page }) => {
   await expect(page.locator('.daw-card-body')).toHaveCount(1)
 })
 
-test('「高级设置」组收纳 roots / image / plugins，功能照旧可达', async ({ page }) => {
+test('「高级设置」组收纳 roots / image，功能照旧可达', async ({ page }) => {
   // 这条守的是「取消显示 ≠ 取消功能」：分区从主列表拿掉，但必须仍能渲染出真正的卡片，
   // 而不是只剩一个类型定义。ADVANCED_TABS 一旦被清空或两处脱节，这里立刻红 ——
   // 否则「功能还在」只是文件里的一句注释。
   //
   // `roots` 排第一不是随手：没有授权根目录，启用远程访问与创建隧道都会被
   // `roots.length === 0` 锁死。组首放它，等于把「先授权」摆在最前。
-  expect(ADVANCED_TABS).toEqual(['roots', 'image', 'plugins'])
+  // 上游 v2.22.0（`6b1561f`）删掉了插件卡：插件列表回到宿主自己的入口，面板不再重复一份。
+  // 这里仍然写死具体顺序，而不是只断言「非空」—— 「组里还剩哪几张」是产品决定，
+  // 少了谁都得有人来这里改一行、并说清为什么。
+  expect(ADVANCED_TABS).toEqual(['roots', 'image'])
   for (const tab of ADVANCED_TABS) {
     expect(ADMIN_TABS).not.toContain(tab)
   }
@@ -230,20 +233,34 @@ test('App 下载卡片展开时二维码都渲染出来了', async ({ page }) =>
   expect(links).toEqual(APP_QR_CODES.map(code => code.url))
 })
 
-/** 远程卡展开时的 DOM：监听器三列表单是 UI-01 当年被挤爆的现场。 */
-const remoteBody = `<div class="daw-listener-form">
-      <label class="daw-field"><span>绑定 IP</span><input class="daw-input" value="0.0.0.0"></label>
-      <label class="daw-field"><span>端口</span><input class="daw-input" value="3090"></label>
-      <button class="daw-command" id="save-listener">保存</button>
+/**
+ * 375px 窄屏的现场：一行三列的表单 + 一列普通命令按钮。
+ *
+ * 形状照 `src/client/cards/roots.tsx:37`（`daw-form-row` + 两个 `daw-input` + 主操作按钮）
+ * 与 `src/client/cards/devices.tsx:38`（`daw-inline-command` + `daw-field` 标签 + 普通按钮）。
+ *
+ * 为什么换掉原来的 `.daw-listener-form`：上游 v2.22.0（`6b1561f`）删掉了远程卡里那份
+ * 绑定 IP/端口表单（改地址走插件配置），`.daw-listener-form` 连 CSS 规则一起没了 ——
+ * 拿一个生产里不存在的类当夹具，测的就不是产品，而是测试自己。
+ * 三列栅格仍留在 `roots` / `config-text` 那几处，所以这条窄屏契约该跟着它们走。
+ *
+ * 夹具挂在哪张卡上不影响结论：量的是样式表对 `.daw-form-row` 的规则。这里挂 `devices`
+ * （主列表里的卡）是因为 `roots` 已收进「高级设置」组，而 `panelHtmlWith` 只渲染主列表。
+ */
+const formRowBody = `<div class="daw-form-row">
+      <input class="daw-input" placeholder="绝对路径">
+      <input class="daw-input" placeholder="显示名">
+      <button class="daw-command primary" id="add-root-row">添加</button>
     </div>
-    <div class="daw-tunnel">
-      <button class="daw-command primary" id="tunnel-main">开启云隧道</button>
+    <div class="daw-inline-command">
+      <label class="daw-field"><span>清理天数</span><input class="daw-input" value="30"></label>
+      <button class="daw-command" id="prune-button">清理</button>
     </div>`
 
 test.describe('375px 窄屏契约（UI-01/UI-02 复诊）', () => {
   test('@mediaa 事故不再复发：窄屏媒体规则真实存在于样式表', async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 720 })
-    await page.setContent(panelHtmlWith('remote', remoteBody))
+    await page.setContent(panelHtmlWith('roots', formRowBody))
     const mediaCount = await page.evaluate(() => {
       for (const sheet of document.styleSheets) {
         try {
@@ -258,11 +275,11 @@ test.describe('375px 窄屏契约（UI-01/UI-02 复诊）', () => {
     expect(mediaCount).toBeGreaterThan(0)
   })
 
-  test('监听器表单在 375px 下塌成单列，保存按钮不再被挤成 37px', async ({ page }) => {
+  test('三列表单行在 375px 下塌成单列，主操作按钮不再被挤成 37px', async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 720 })
-    await page.setContent(panelHtmlWith('remote', remoteBody))
+    await page.setContent(panelHtmlWith('devices', formRowBody))
 
-    const box = await page.locator('#save-listener').boundingBox()
+    const box = await page.locator('#add-root-row').boundingBox()
     expect(box).not.toBeNull()
     // 事故现场：三列硬挤时按钮宽 37px。单列后至少应该有一个正常可点宽度。
     expect(box!.width).toBeGreaterThan(88)
@@ -270,9 +287,9 @@ test.describe('375px 窄屏契约（UI-01/UI-02 复诊）', () => {
 
   test('整页在 375px 下不横向溢出（box-sizing 漏网的 textarea 也不许）', async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 720 })
-    const overflowBody = `${remoteBody}
+    const overflowBody = `${formRowBody}
       <textarea class="daw-input" id="cfg" style="width:100%;padding:8px 9px"></textarea>`
-    await page.setContent(panelHtmlWith('remote', overflowBody))
+    await page.setContent(panelHtmlWith('devices', overflowBody))
 
     const metrics = await page.evaluate(() => ({
       scrollWidth: document.documentElement.scrollWidth,
@@ -289,13 +306,13 @@ test.describe('375px 窄屏契约（UI-01/UI-02 复诊）', () => {
   test('普通按钮跟随宿主深色令牌（UI-04），禁用按钮给 not-allowed（UI-05）', async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 720 })
     // 注入深色宿主令牌：旧版写死 #fff 的按钮此刻仍是白块；令牌化后应是 layer-3 深色。
-    await page.setContent(panelHtmlWith('remote', remoteBody, DARK_HOST_TOKENS))
-    const background = await page.locator('#save-listener').evaluate(el => getComputedStyle(el).backgroundColor)
+    await page.setContent(panelHtmlWith('devices', formRowBody, DARK_HOST_TOKENS))
+    const background = await page.locator('#prune-button').evaluate(el => getComputedStyle(el).backgroundColor)
     expect(background).toBe('rgb(32, 42, 51)')
     expect(background).not.toBe('rgb(255, 255, 255)')
 
-    await page.locator('#save-listener').evaluate(el => el.setAttribute('disabled', ''))
-    const disabledCursor = await page.locator('#save-listener').evaluate(el => getComputedStyle(el).cursor)
+    await page.locator('#prune-button').evaluate(el => el.setAttribute('disabled', ''))
+    const disabledCursor = await page.locator('#prune-button').evaluate(el => getComputedStyle(el).cursor)
     expect(disabledCursor).toBe('not-allowed')
   })
 })
