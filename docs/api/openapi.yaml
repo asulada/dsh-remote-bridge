@@ -121,7 +121,7 @@ paths:
                   token: { type: string }
                   device: { $ref: '#/components/schemas/Device' }
         '401': { $ref: '#/components/responses/Error' }
-        '429': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/RateLimited' }
   /devices/self:
     get:
       operationId: getCurrentDevice
@@ -1875,6 +1875,20 @@ components:
   responses:
     Error:
       description: Versioned API error.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+    RateLimited:
+      description: >-
+        Versioned API error `RATE_LIMITED`. The `Retry-After` header carries the same wait in
+        whole seconds (the `details.retryAfterMs` field stays the exact value). Every peer has two
+        fixed windows: a general one (120 requests / 60s, all methods) and a byte-read one
+        (600 requests / 60s) covering only `GET /roots/resolve`, `GET /roots/{rootId}/content`,
+        `GET /attachments/{id}` and `GET /image-handoff`.
+      headers:
+        Retry-After:
+          description: Wait in whole seconds before retrying (ceil of `details.retryAfterMs`).
+          schema: { type: integer, minimum: 1 }
       content:
         application/json:
           schema: { $ref: '#/components/schemas/ErrorEnvelope' }

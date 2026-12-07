@@ -36,6 +36,35 @@
 - 门验：`tsc --noEmit` 干净；`tsc`/`vitest` 相关的三个 spec **148 通过**；全量与会跑 `docs:check`
   见下一提交的收尾结果。
 
+### 字节读单开 600/60s 配额，429 带 `Retry-After`（2026-12-08）
+
+用户报「图片一直显示取图中」。根因不是取图逻辑：`/api/v1` 的每对端 × 来源地址只有一份
+120/60s 配额，而渲染一张图要两次鉴权请求（`/roots/resolve` + `/roots/{id}/content`），
+一屏 40 张 = 80 次，滚两屏就把配额吃光，之后连 `chat/sessions/{id}/messages` 也 429。
+客户端自己也认了这一点（`dsh-Chat` 的 `gateway_retry.dart` 注释写「撞上 429 是常态」）。
+
+- 新增**字节读桶 600/60s**，只放四条：`GET /roots/resolve`、`GET /roots/{id}/content`、
+  `GET /attachments/{id}`、`GET /image-handoff`（`auth.ts` 的 `isByteStreamRequest` +
+  `readLimiter`）。判据是「渲染一屏图片必经的请求链」，不是「只读」—— `roots` 列表、`messages`
+  这些只读端点一条都没放。
+- **fail-closed**：没命中走主桶，**同路径的非 `GET` 也走主桶**，`bucket` 缺省是主桶。所以这条
+  规则不可能放宽任何写操作，写错名字的后果只是「某条读路由用回 120/60s」。
+- **两侧阈值相等**（`local` / `tunnelled` 都 600），与主桶同一条理由：本机侧更宽就等于给了
+  「伪装成本机」的动机（不发转发头即可，零成本）。
+- `429` 现在带 `Retry-After` 头（整秒，`details.retryAfterMs` 向上取整）；body 里的毫秒值仍是权威。
+- 不做令牌桶、不做「304 免配额」、不做 `roots/resolve:batch` —— 前两个等读桶落地后再看，
+  第三个违反 §1.1（帧侧已有等价物）。
+- **否决**「给 `media` 块加可选 `attachmentId` 换上游那条 `immutable` 长缓存」：内容哈希寻址
+  要求登记时算 sha256，投影期要对每条历史消息的每个块算一遍（一次历史可达上百条 × 每条最多
+  8 块），是拿「省一次轻请求」换「重读一遍全部图片」。
+- 回归用例：`tests/rate-limit-read-bucket.spec.ts`（9 条）—— 白名单正反例（含「POST 同路径仍是
+  主桶」）、两桶互不连坐、两侧相等、缺省走主桶、`ApiRouter` 接线、真 HTTP 回读 `Retry-After`。
+- 门验：`tsc --noEmit` 干净；`vitest` **1544 通过 / 4 跳过**；`docs:check` 四段绿。
+- 配额占用：一屏 40 图 80/120（67%，两屏爆）→ 80/600（13%，七屏）。**根治不在桥侧**：
+  客户端把图片改走帧（`file-resolve` + `file-download-open`，帧在连接内流转、不经过配额）
+  并自建 `path+etag` 磁盘缓存，才能同时追上上游的流量优势。
+
+
 ## v2.22.0-asulada.1 · 同步上游 v2.22.0（2026-12-05）
 
 上游 `westanke/dsh-remote-bridge` 已到 `v2.22.0`（`264804b..ad4db52`，12 个提交），逐个核对后并入本仓：

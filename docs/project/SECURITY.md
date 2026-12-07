@@ -202,6 +202,32 @@ path/query 可能带凭据）。`discover` 的 `baseURL` 是临时覆盖、不�
 `tests/http-api.spec.ts`（兑换路径 + operation 带 `pairingUrls`）、
 `tests/remote-command.spec.ts`（空根照发码 + 补登记一次 + 已有根不重复登记）。
 
+### 请求配额的两条线（2026-12-08 起）
+
+`/api/v1` 的每「对端 × 来源地址」有两份固定窗口配额：主桶 **120/60s**（所有请求，含写），
+字节读桶 **600/60s**（只有四条：`GET /roots/resolve`、`GET /roots/{id}/content`、
+`GET /attachments/{id}`、`GET /image-handoff`）。
+
+可证伪断言，三条一起看：
+
+1. **白名单 fail-closed**：判据是 `GET` + 精确路径（`auth.ts` 的 `isByteStreamRequest`），
+   没命中走主桶；**同路径的非 `GET` 也走主桶** —— 所以这条规则不可能放宽任何写操作，
+   写错名字的后果只是「某条读路由用回 120/60s」。
+2. **两桶互不连坐**：读桶打满不会让主桶少一次额度，反之亦然（`readsByPeer` 是独立的
+   `FixedWindowLimiter` 实例）。
+3. **两侧阈值相等**（`local` 与 `tunnelled` 都 600）：与主桶同一条理由 —— 本机侧更宽
+   就等于给了「伪装成本机」的动机（不发转发头即可，零成本），更宽的那侧等于被取消。
+
+为什么需要第二条线：渲染一屏 40 张图要发 80 次请求，落在 120/60s 里等于滚一屏就把配额
+吃光，之后连 `chat/sessions/{id}/messages` 也 429。**这是可用性缺陷，不是「把阈值调大一点」**：
+只调大主桶等于把写操作的预算一起放开。
+
+`429` 现在带 `Retry-After` 头（整秒，由 `details.retryAfterMs` 取整）。
+
+**回归断言**：`tests/rate-limit-read-bucket.spec.ts`（白名单正反例含「POST 同路径仍是主桶」、
+两桶互不连坐、缺省走主桶、真 HTTP 回读 `Retry-After`）、
+`tests/rate-limit-peer-class.spec.ts`（分桶与阈值相等那是原有的口径）。
+
 ## 管理面的信任边界（2.5.1 起）
 
 管理面 `/manage/**` 与「回环管理员」身份（`X-Dsh-Workspace-Admin: 1`）的判据是**四层**，

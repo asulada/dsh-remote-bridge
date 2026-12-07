@@ -794,13 +794,41 @@ curl http://127.0.0.1:3090/api/v1/debug/host-services \
 | auth（授权缺） | `false` | `AUTH_REQUIRED`、`FORBIDDEN_SCOPE`、`SCOPE_REQUIRED`、`ACCOUNT_SIGNED_OUT`、`TUNNEL_MODE_ADMIN_DISABLED` | 走重新配对/授权流程，重试无意义 |
 | state（状态已定） | `false` | `NOT_FOUND`、`ROUTE_NOT_FOUND`、`SESSION_NOT_FOUND`、`CONFLICT`、`PAYLOAD_TOO_LARGE`、`SHA256_MISMATCH` | 结果确定，重试只会拿到同一个答案（`SHA256_MISMATCH` 说明文件在预期之外变了：重读内容、核对新摘要再写；帧 `details.currentSha256` 带当前摘要） |
 | transport（传输层限制） | `true` | `FRAME_TOO_LARGE` | 入站单帧超过 `hello.maxFrameBytes`：先收到本 error 帧，随后 close `1009`；按 `details.limitBytes` 压缩/拆分后重连重发，仍超限才需要调大 `maxPayloadBytes` |
-| upstream（上游暂时性故障） | `true` | `UPSTREAM_UNAVAILABLE`、`SCHEDULE_FAILED`、`TIMEOUT`、`RATE_LIMITED` | 可原样重试；`RATE_LIMITED` 的 `details.retryAfterMs` 给了退避时长 |
+| upstream（上游暂时性故障） | `true` | `UPSTREAM_UNAVAILABLE`、`SCHEDULE_FAILED`、`TIMEOUT`、`RATE_LIMITED` | 可原样重试；`RATE_LIMITED` 的 `details.retryAfterMs` 给了退避时长（REST 的 429 另带 `Retry-After` 头，见下节） |
 | internal（桥内部错） | `true` | `INTERNAL_ERROR` | 可原样重试，但同一请求反复失败就该上报 |
 
 `FRAME_TOO_LARGE` 是**连接级**错误：超限帧未被解码，无法回显原帧的 `requestId`，客户端应按连接级错误处理。
 
 分组只在文档与本表中成文，**不上帧**；帧上只有 `retryable`。加新错误码时同批登记
 `src/host/error-codes.ts`、本表与 asyncapi 的 `MobileError`。
+
+### 请求配额（2026-12-08 起：字节读单开一条线）
+
+`/api/v1` 上每个「对端分类 × 来源地址」有两份固定窗口配额，**互不连坐**：
+
+| 线 | 配额 | 覆盖 | 实现在哪 |
+| --- | --- | --- | --- |
+| 主桶 | 120 次 / 60s | 除下表四条以外的**所有**请求（含全部写操作） | `AuthService.requestsByPeer` |
+| 读桶 | 600 次 / 60s | `GET /roots/resolve`、`GET /roots/{rootId}/content`、`GET /attachments/{id}`、`GET /image-handoff` | `AuthService.readsByPeer` + `isByteStreamRequest` |
+
+**为什么单开**：渲染一屏 40 张图，客户端要发 80 次请求（一张图两步：`roots/resolve` 拿
+rootId/size/etag，再 `roots/{id}/content` 取字节，见下面「助手回复里的媒体」一节）。
+落在 120/60s 里等于滚一屏就把配额吃光，之后连 `chat/sessions/{id}/messages` 也 429 ——
+用户看到的是「图片一直显示取图中」，根因却是配额被字节读挤占。
+
+白名单是**穷举且 fail-closed** 的：判据不是「只读」（`roots` 列表、`messages`、`entries`
+这些只读端点一条都不放），而是「渲染一屏图片必经的那条请求链」；没命中一律走主桶，
+同一条路径的非 `GET` 也走主桶 —— 所以写操作永远不会因为这条规则被放宽。只放
+`resolve` 不放 `content` 不够：一屏仍有 40 次 `resolve` 落在 120/60s 里（33%），滚三屏照样 429。
+
+两侧阈值相等（`local` 与 `tunnelled` 都是 600/60s），口径与主桶一致：本机侧更宽就等于给了
+「伪装成本机」的动机（伪装零成本、无收益）。
+
+**429 带 `Retry-After` 头**（整秒，由 `details.retryAfterMs` 向上取整）。客户端仍可以
+body 里的毫秒值为准（头只有秒精度），但不必再自己猜退避时长。
+
+> 回归断言：`tests/rate-limit-read-bucket.spec.ts`（白名单正反例、两桶互不连坐、
+> 缺省走主桶、`Retry-After` 真 HTTP 回读）。
 
 ### 管理面拒绝码（v2.5.1 起，`403`）
 
