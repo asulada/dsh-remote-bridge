@@ -1,4 +1,4 @@
-import {mkdtemp,} from 'node:fs/promises'
+import { mkdtemp, writeFile } from 'node:fs/promises'
 import { TestCleanup } from './test-cleanup.ts'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -38,7 +38,7 @@ describe('attachment REST contract', () => {
     const files = new FileService(database, () => undefined)
     const seen: { sessionId: string; attachmentId: string }[] = []
     const chat = {
-      readAttachment: async (_principal: unknown, sessionId: string, attachmentId: string) => {
+      openAttachment: async (_principal: unknown, sessionId: string, attachmentId: string) => {
         seen.push({ sessionId, attachmentId })
         return { bytes: new Uint8Array([1, 2, 3]), mediaType: 'image/png' }
       },
@@ -66,6 +66,42 @@ describe('attachment REST contract', () => {
     }
   })
 
+  it('streams from the resolved path instead of buffering the whole file', async () => {
+    // 2026-12-08：合成附件原先走 `readFile` 整份进内存（一屏 40 张并发 = 40 份缓冲，
+    // 手机看到的是「图片一直显示取图中」）。适配器现在给「位置」，路由 `createReadStream` 流出去。
+    // 这条用例把「给的确实是文件里那份字节」钉住 —— 只改 Content-Length 不断言的实现能骗过状态码。
+    const base = await mkdtemp(path.join(os.tmpdir(), 'daw-attachment-api-'))
+    cleanup.dir(base)
+    const database = cleanup.db(new WorkspaceDatabase(path.join(base, 'state')))
+    const auth = new AuthService(database)
+    const files = new FileService(database, () => undefined)
+    const imagePath = path.join(base, 'shot.png')
+    const imageBytes = Uint8Array.from({ length: 4096 }, (_, index) => index % 251)
+    await writeFile(imagePath, imageBytes)
+    const chat = {
+      openAttachment: async () => ({ path: imagePath, size: imageBytes.byteLength, mediaType: 'image/png' }),
+    }
+    const router = new ApiRouter({
+      database, auth, files, chat: chat as never, settings: {} as never, remote: {} as never, maxUploadBytes: 1024,
+    })
+    const server = createServer((req, res) => { void router.handle(req, res) })
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+    const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1`
+    const headers = { Origin: 'http://127.0.0.1:3080', 'X-Dsh-Workspace-Admin': '1' }
+
+    try {
+      const response = await fetch(`${baseUrl}/attachments/sha256%3Aabc?sessionId=session-1`, { headers })
+      expect(response.status).toBe(200)
+      expect(response.headers.get('content-length')).toBe('4096')
+      // 内容哈希寻址的附件永不变更，长缓存是它的正确语义 —— 流式化不能顺手把这个头弄丢。
+      expect(response.headers.get('cache-control')).toBe('private, max-age=31536000, immutable')
+      expect(new Uint8Array(await response.arrayBuffer())).toEqual(imageBytes)
+    } finally {
+      server.close()
+      database.close()
+    }
+  })
+
   it('rejects a request without sessionId instead of letting the kernel guess', async () => {
     // sessionId 是必需的：内核要靠它读会话事件、定位那张图的真实 ref。
     // 缺它时早一点报 400，比让内核抛一个语焉不详的错误好查。
@@ -75,7 +111,7 @@ describe('attachment REST contract', () => {
     const auth = new AuthService(database)
     const files = new FileService(database, () => undefined)
     const chat = {
-      readAttachment: async () => ({ bytes: new Uint8Array([9]), mediaType: 'image/png' }),
+      openAttachment: async () => ({ bytes: new Uint8Array([9]), mediaType: 'image/png' }),
     }
     const router = new ApiRouter({
       database, auth, files, chat: chat as never, settings: {} as never, remote: {} as never, maxUploadBytes: 1024,

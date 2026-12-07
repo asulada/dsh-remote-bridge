@@ -64,6 +64,32 @@
   客户端把图片改走帧（`file-resolve` + `file-download-open`，帧在连接内流转、不经过配额）
   并自建 `path+etag` 磁盘缓存，才能同时追上上游的流量优势。
 
+### 三条字节路改流式：图片不再整张进宿主内存（2026-12-08）
+
+配额放宽之后剩下的那半截问题：**一张图在宿主里被整份读进内存**。`readFile` 一条路就是
+一份 Buffer 常驻，一屏 40 张并发 = 40 份，32 MiB 的截图乘 40 就是 1.2 GiB —— 进程被推向
+OOM，客户端看到的还是「取图中」。上游把这条也交给内核（`attachmentId` 字节 + `immutable`），
+本 fork 走的是「媒体块 + 路径」，字节由桥自己从磁盘取，所以这道闸在本仓。
+
+- `GET /api/v1/attachments/{id}` 与 `GET /api/v1/image-handoff` 改 `createReadStream +
+  pipeline`：`Content-Length` 与体积闸门都在解析期由 `stat` 判完，流的路上不再判任何东西。
+  流到一半出错**只 `res.destroy()`**，绝不往已发出的头后面补 JSON 错误体。
+- 适配器多一层 **`open*`**：`openAttachment` / `openHandoffImage` 回 `AttachmentSource`
+  （`{ path, size, mediaType }` 或 `{ bytes, mediaType }`），旧的 `readAttachment` /
+  `readHandoffImage` 变成薄包装（WS 帧那条要的就是字节）。**授权判据没搬**：位置由适配器
+  自己给，路由不复制一份 `requireSession` —— 一严一松就是漏洞。
+- 交接图的位置解析按**构造函数注入**（`DshChatAdapter` 第 4 参 `handoffImagePath`），
+  不在 `api.sessions` 上加代理方法：那会把绝对路径暴露到帧的通用调用面，还要动
+  `kernel-allowlist` 的 35 条与它的下限断言。
+- 登记期嗅探（`assistant-images.ts`）只读前 12 字节，哈希改 `createHash` + `createReadStream`
+  流式算：原先 `readFile` 把整张落地图搬进 Buffer。
+- **不改** `image-handoff.ts` 的免令牌路由：它要 `sha256(全字节) === 文件名` 才放行，
+  整份字节就是判据本身。
+- 回归用例：`attachment-api.spec.ts` 增加「给路径就流出去」一条（4096 字节逐字比对 +
+  `Content-Length` + `immutable` 头），只改长度不断言的实现骗不过它。
+- 门验：`tsc --noEmit` 干净；`vitest` **1545 通过 / 4 跳过**；`docs:check` 四段绿
+  （INTERFACES 195 锚点双向一致）。
+
 
 ## v2.22.0-asulada.1 · 同步上游 v2.22.0（2026-12-05）
 

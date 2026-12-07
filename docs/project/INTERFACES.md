@@ -410,6 +410,7 @@ export class ApiRouter {
 export interface Dsh02HostServices        // 全部宿主服务的结构类型集合
 export function createDsh02ApiProxy(ctx: Dsh02HostServices, options): DshApiProxy
 export async function readHandoffImageFile(ctx, roots, fallbackDir, subdir, sessionId, name)
+export async function resolveHandoffImageFile(ctx, roots, fallbackDir, subdir, sessionId, name)  // 只解析白名单/体积，不读字节
 export function normalizePermissionCatalog(raw: unknown)
 export const FALLBACK_PERMISSION_CATALOG
 export function projectionsOf(...) / export async function readSessionProjections(...)
@@ -434,7 +435,7 @@ export type PromptContentPartLike / FileUploadsLike / AttachmentStoreLike / Sess
 | --- | --- |
 | `chat/access.ts` | `isSessionAuthorized` / `startEvents` + 私有 `requireSession` / `rememberVisibility` / `requireWorkspace` / `visibleWorkspaces`（Promise，根匹配走 `matchRootResolved`） / `requireAuthorizedRoot` / `authorizedRoots` / `sessionRootId` / `commandAgent` |
 | `chat/sessions.ts` | `listSessions` / `listWorkspaces` / `listWorkspaceState` / `createWorkspace` / `renameWorkspace` / `deleteWorkspace` / `createSessionInWorkspace` / `createSession` / `history` / `subagentHistory` / `cancel` / `renameSession` / `forkSession` / `archiveSession` / `pinSession` / `unpinSession` / `sessionWait` / `sessionProjections` |
-| `chat/content.ts` | `prompt` / `uploadAttachment` / `uploadAttachmentStream` / `readAttachment` / `readHandoffImage` |
+| `chat/content.ts` | `prompt` / `uploadAttachment` / `uploadAttachmentStream` / `readAttachment` / `readHandoffImage` / `openAttachment` / `openHandoffImage` |
 | `chat/hitl.ts` | `listPendingApprovals` / `replayPendingApprovals` / `replayPendingQuestions` / `decideApproval` / `listUserQuestions` / `answerUserQuestion` / `cancelUserQuestion` |
 | `chat/models-commands.ts` | `listAgentPresets` / `listPermissionPresets` / `selectAgentPreset` / `models` / `selectModel` / `listCommands` / `executeCommand` |
 
@@ -470,6 +471,7 @@ history(principal, sessionId, { beforeSeq, maxMessages })
 prompt(principal, sessionId, parts, mode)     uploadAttachment(principal, sessionId, bytes, name)
 uploadAttachmentStream(principal, sessionId, bytes, name)  // 流式；宿主不支持时抛 FILE_UPLOAD_STREAM_UNSUPPORTED（issue #23）
 readAttachment(principal, sessionId, attachmentId)   readHandoffImage(principal, sessionId, name)
+openAttachment(principal, sessionId, attachmentId)   openHandoffImage(principal, sessionId, name)  // 回「位置」或字节，REST 字节路由流式用
 cancel(principal, sessionId)                  renameSession(principal, sessionId, title)
 forkSession(principal, sessionId, atSeq?)     archiveSession(principal, sessionId)
 pinSession(principal, sessionId)              unpinSession(principal, sessionId)  // 均先过 requireSession
@@ -640,10 +642,13 @@ export const PLUGIN_VERSION: string          // shared/version.ts，与 package.
 | `export interface Dsh02HostServices` | `src/host/dsh-0.2-bridge.ts` | interface |
 | `export function createDsh02ApiProxy` | `src/host/dsh-0.2-bridge.ts` | function |
 | `export async function readHandoffImageFile` | `src/host/dsh-0.2-bridge.ts` | function |
+| `export async function resolveHandoffImageFile` | `src/host/dsh-0.2-bridge.ts` | function |
 | `export function normalizePermissionCatalog` | `src/host/dsh-0.2-bridge.ts` | function |
 | `export interface DshApiProxy` | `src/host/chat-contracts.ts` | interface |
 | `export class DshChatAdapter` | `src/host/chat-adapter.ts` | class（装配根） |
 | `export interface ChatAdapterInternals` | `src/host/chat-contracts.ts` | interface（五族混入对象的 `this`） |
+| `export type AttachmentSource` | `src/host/chat/content.ts` | type（字节或位置，二选一） |
+| `export type HandoffImagePath` | `src/host/chat-contracts.ts` | type（交接图的位置解析，构造函数注入） |
 | `export function unwrapDsh` | `src/host/chat-contracts.ts` | function |
 | `export async function matchRootResolved` | `src/host/root-resolver.ts` | function（`matchRoot` 的 realpath 归一版：解析最深的已存在祖先再比，CI 的 macOS `/private/var` 与 Windows 短名靠它对齐；`chat-contracts.ts` 只做再导出） |
 | `export function matchRoot` | `src/host/root-resolver.ts` | function（会话侧「路径落在哪个根内」，返回 `StoredRoot` + 相对路径；**取最长匹配**，与 `matchAuthorizedRoot` 同口径。2026-12-02 前是「第一个匹配即返回」，宽根排在前面时会把整盘会话都判给宽根） |

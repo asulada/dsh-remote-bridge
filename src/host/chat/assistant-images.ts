@@ -39,8 +39,10 @@
  */
 
 import { createHash } from 'node:crypto'
-import { readFile, stat } from 'node:fs/promises'
+import { createReadStream } from 'node:fs'
+import { open, stat } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
+import { pipeline } from 'node:stream/promises'
 import { sniffMediaType } from '../image-handoff.ts'
 
 /** `[Image: source: <绝对路径>]`：与客户端 `content.dart` 的占位正则同构。 */
@@ -109,18 +111,35 @@ export async function registerAssistantImage(
     return cached
   }
 
-  let bytes: Buffer
+  // 只读前 12 字节做嗅探，再**流式**算哈希：原先 `readFile` 会把整张图搬进一个 Buffer，
+  // 一批历史消息里几十张落地图同时登记就是几十份常驻（MAX_BYTES 是 32 MiB，一张就够呛）。
+  // 体积闸门在上面的 `stat` 就判过了，这里只负责「认出类型」和「算出 id」。
+  const header = Buffer.alloc(12)
+  let headerBytes = 0
   try {
-    bytes = await readFile(path)
+    const handle = await open(path, 'r')
+    try {
+      headerBytes = (await handle.read(header, 0, header.length, 0)).bytesRead
+    } finally {
+      await handle.close()
+    }
   } catch {
     return undefined
   }
-  if (bytes.byteLength === 0 || bytes.byteLength > MAX_BYTES) return undefined
-  const mediaType = sniffMediaType(bytes.subarray(0, 12))
+  if (headerBytes === 0) return undefined
+  const mediaType = sniffMediaType(header.subarray(0, headerBytes))
   if (mediaType === undefined) return undefined
 
-  const attachmentId = `sha256:${createHash('sha256').update(bytes).digest('hex')}`
-  remember({ path, mediaType, bytes: bytes.byteLength, sessions: new Set([sessionId]) }, attachmentId)
+  let digest: string
+  try {
+    const hash = createHash('sha256')
+    await pipeline(createReadStream(path), hash)
+    digest = hash.digest('hex')
+  } catch {
+    return undefined
+  }
+  const attachmentId = `sha256:${digest}`
+  remember({ path, mediaType, bytes: info.size, sessions: new Set([sessionId]) }, attachmentId)
   byPath.set(cacheKey, attachmentId)
   return attachmentId
 }

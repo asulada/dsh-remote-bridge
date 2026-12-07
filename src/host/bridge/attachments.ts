@@ -137,24 +137,28 @@ export type HandoffRoot = { id: string; realPath: string }
 export const HANDOFF_NAME = HANDOFF_FILE_NAME
 
 /**
- * 读出一张交接图片的字节（供手机端把它**显示**出来）。
+ * 解析出一张交接图片的**位置**（供手机端把它**显示**出来）。
  *
  * 只接受裸文件名，目录永远由「会话工作目录 + <识图路径>」（或兜底目录）推出，
  * 客户端给绝对路径也不认 —— 否则这条读文件的口子会变成任意文件读取。
  * 工作目录与 [writeHandoffFile] 用的是同一套解析，保证「写在哪、从哪读」；
  * `<识图路径>` 也来自同一个地方（设置里的当前值），改设置后写读同步跟着走。
  *
+ * **为什么回路径而不是字节**（2026-12-08）：REST 的两条读路由拿它直接
+ * `createReadStream().pipe(res)`，整张图不进宿主内存。体积闸门仍是 `stat` 出来的
+ * `size`，超限一个字节都不读 —— 闸门在解析期就判完了，与是读还是流无关。
+ *
  * **导出**是给同源只读图片路由（`image-handoff.ts`）用的：那条路由不校验设备 token，
  * 所以它更需要「目录不由客户端给」这条约束 —— 直接复用这里，而不是另写一套解析。
  */
-export async function readHandoffImageFile(
+export async function resolveHandoffImageFile(
   host: Dsh02HostServices,
   roots: readonly HandoffRoot[],
   fallbackDir: string,
   subdir: string,
   sessionId: string,
   name: string,
-): Promise<{ bytes: Uint8Array; mediaType: string }> {
+): Promise<{ path: string; size: number; mediaType: string }> {
   const fileName = name.split(/[/\\]/).pop() ?? name
   const match = HANDOFF_NAME.exec(fileName)
   if (match === null) throw new Error('BAD_HANDOFF_NAME')
@@ -190,7 +194,26 @@ export async function readHandoffImageFile(
   if (target === undefined) throw new Error('HANDOFF_IMAGE_NOT_FOUND')
   if (size === 0) throw new Error('HANDOFF_IMAGE_EMPTY')
   if (size > MAX_HANDOFF_BYTES) throw new Error('HANDOFF_IMAGE_TOO_LARGE')
-  return { bytes: new Uint8Array(await readFile(target)), mediaType }
+  return { path: target, size, mediaType }
+}
+
+/**
+ * 读出一张交接图片的字节（WS 帧那条用：帧本身就是字节，非读进内存不可）。
+ *
+ * REST 的两条读路由不走这里 —— 它们用 [resolveHandoffImageFile] 拿路径后直接流式发送，
+ * 一张 32 MiB 的图不再每请求占一份缓冲。语义（名字白名单、体积闸门、目录解析）
+ * 两边是同一条，只是最后一公里不同。
+ */
+export async function readHandoffImageFile(
+  host: Dsh02HostServices,
+  roots: readonly HandoffRoot[],
+  fallbackDir: string,
+  subdir: string,
+  sessionId: string,
+  name: string,
+): Promise<{ bytes: Uint8Array; mediaType: string }> {
+  const { path, mediaType } = await resolveHandoffImageFile(host, roots, fallbackDir, subdir, sessionId, name)
+  return { bytes: new Uint8Array(await readFile(path)), mediaType }
 }
 
 
