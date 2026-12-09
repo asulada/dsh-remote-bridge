@@ -105,7 +105,8 @@ export const BRIDGE_CAPABILITIES: readonly string[] = [
   // 为什么必须是独立一位：老桥没有这一帧，会回 UNKNOWN_TYPE；客户端要靠这个位区分
   // 「服务端能直接给目录」与「只能拿 compact 历史自己逐页扫」——两者的等待时间差一个量级。
   'history-questions-v1', // AsyncAPI 帧 history-questions（见 history-questions.ts）
-  // 助手正文里的媒体引用投影（2026-11-27）：历史 content 里追加 `{type:'media'}` 块、
+  // 助手正文里的媒体引用投影（2026-11-27；上游 ADR-0012 同向，2026-12-09 合并时只留这一位）：
+  // 历史 content 里追加 `{type:'media', mediaType, path, name}` 块（图片/视频/音频/svg）、
   // 实时 `chat.message.committed` 带 `media` 数组。为什么必须是独立一位：老桥只透传内核
   // 原文，助手说的 `![](D:/…/x.png)` 到客户端就是一行文字；客户端要靠这个位区分
   // 「服务端没投影」与「这条消息里真的没有媒体」。

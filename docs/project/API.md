@@ -95,6 +95,11 @@ curl -X POST http://192.168.1.20:3090/api/v1/pairings/exchange \
 
 响应中的 `token` 只出现一次。后续请求使用 `Authorization: Bearer <token>`。
 
+会合服务的「同账号自动配对」走另一条免鉴权、共用同一个限流桶的路径
+（`POST /api/v1/devices/auto-pair`，请求体 `{"key": "<state.json 的 autoPairKey>", "deviceName": "..."}`）：
+密钥只出现在**私有**会合仓库的 `state.json` 里，仓库权限即信任边界，校验通过直接签发设备令牌，
+不需要一次性配对码；公开仓库从不写这个字段。失败 `401 PAIRING_INVALID`。
+
 ## 生成配置文本
 
 回环管理接口 `POST /manage/config/text` 直接产出一行可粘贴的 `DSH1:` 文本，
@@ -174,6 +179,32 @@ curl -X POST http://127.0.0.1:3090/manage/config/text \
 | `POST` | `/manage/cloudflare/create` | 查/建 `cloudflared` 可执行文件并启动 **Quick Tunnel**（转发到**隧道专用数据端口**，见下节；不是主监听端口 `3090`），响应 `201` 返回与 `status` 同构的状态。**请求体可选** `{ "configText": true }`（v2.5.2）：在隧道**起来之前**的这一次调用里等随机域名并顺带生成 `DSH1:` 令牌配置，响应在状态之外多带 `configText`（结构同 `POST /manage/config/text` 的 201），`url` 也回填为等到的地址；12s 内没等到地址则不带 `configText`、`url:null`，客户端可轮询 `status` 后补一步。`endpointLabel` 可改隧道那条候选的标签（缺省「云隧道」）。v2.16.0 起搭车生成的 `configText.endpoints` 是**多路候选**（隧道在前 + 本机 LAN/虚拟网） |
 | `POST` | `/manage/cloudflare/stop` | 停止当前隧道，返回 `200` 与状态。**唯一豁免判据 0 的写操作**（v2.5.2）：本机面板在隧道运行时仍可停机；经边缘（带转发/`cf-*` 头）仍 403 |
 | `GET` | `/manage/cloudflare/activity` | 创建期间的阶段进度（用户侧用它轮询画进度条）：`{ stage, labelKey, labelParams?, percent }`（v2.5.2 起文案为可本地化的 `labelKey`，不再下发拼好的中文）；`create` 结束即清空 |
+
+## 会合服务（Gitee 地址上报）
+
+把「当前可达地址」加密后写到 Gitee 公开仓库的一个文件里，App 凭二维码里的仓库坐标 + 房间密钥读取，
+隧道重启换了域名也不用手动重配。**会合点只存密文**：设备名、地址、配对码都在 AES-256-GCM 信封里，
+房间密钥不随文件发布。全部端点只在注入了会合服务时存在，否则 `404`。走回环管理面。
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| `GET` | `/manage/rendezvous/status` | `{ available, passwordLogin, oauthLogin, enabled, scope, login, repo, privateRepo, roomKey, seq, lastPublishedAt, lastError, filePath, rawUrl, code, codeExpiresAt, codeExpired }`。`oauthLogin:false` 表示本机没配 Gitee OAuth 应用（`gitee.clientId` / `gitee.clientSecret`，或环境变量 `DSH_GITEE_CLIENT_ID` / `DSH_GITEE_CLIENT_SECRET`），「登录 Gitee」不可用、只能走私人令牌；`passwordLogin` 与之同义，为兼容保留。`code` 是 `DSH1:` 配置码（仓库坐标 + 房间密钥 + 过期时间 + 账号），`null` 表示还没登录 |
+| `GET` | `/manage/rendezvous/oauth/start` | 302 跳 Gitee 授权页。可选查询参数 `repo`（仓库名）、`private=1`（建私有仓）。一次性 `state` 10 分钟有效；回调固定为 `http://127.0.0.1:<当前端口>/manage/rendezvous/oauth/callback`，**必须在 Gitee OAuth 应用里登记一致** |
+| `GET` | `/manage/rendezvous/oauth/callback` | Gitee 回调：校验 `state` → `authorization_code` 换令牌 → 自动建仓/生成配置码，返回一个可关闭的 HTML 页。失败返回 400 HTML，`OAUTH_STATE_INVALID` 等 code 在页面文案里（不落令牌） |
+| `POST` | `/manage/rendezvous/login` | 请求体 `{ "username", "password", "repoName"?, "privateRepo"? }`；用 OAuth2 密码模式换令牌（**密码不落盘**，只存 access/refresh token），自动建仓。失败 `401 RENDEZVOUS_LOGIN_FAILED` |
+| `POST` | `/manage/rendezvous/token` | 请求体 `{ "token": "<Gitee 私人令牌>", "repoName"?, "privateRepo"? }`；不需要 OAuth 应用，令牌只存本机。失败 `401 RENDEZVOUS_LOGIN_FAILED` |
+| `POST` | `/manage/rendezvous/logout` | 清掉本机令牌；房间密钥与仓库保留 |
+| `POST` | `/manage/rendezvous/enable` | `{ "enabled": boolean, "scope"?: "lan"\|"wan"\|"tun"\|"all" }`；开启时立即发布一次；之后只在隧道地址变化、桥启动与手动发布时刷新（地址不重启就不变，没有定时心跳） |
+| `POST` | `/manage/rendezvous/code` | 重新生成配置码（续期 24 小时）。房间密钥不轮换，已导入的设备不受影响 |
+| `POST` | `/manage/rendezvous/publish` | 立即发布；可选 `{ "pairingCode": "<10 位 hex>", "expiresAt": "<ISO 时间>" }` 把一次性配对码一起加密带上。失败 `503 RENDEZVOUS_PUBLISH_FAILED`，`NOT_LOGGED_IN` / `NO_ADDRESS` 等 code 在错误文案里 |
+
+公开文件的形状：`{ v: 1, seq: <单调递增>, blob: { v, alg: "A256GCM", iv, ct }, sig }`；`sig` 是桥 Ed25519 身份对 `dsh-rdv-sig-v1|<seq>|<iv>|<ct>` 的签名，客户端首配时把配置码里的 `pub` 固定下来，之后每次地址更新都验签——密钥只保密，签名才保证「换地址的确实是那台桥」。文件按桥固定为 `devices/<deviceId 哈希前 12 位>.json`，同一 Gitee 账号下的多台桥各写各的，互不覆盖。
+`seq` 的 AAD 绑定在信封里，App 只接受更大的 `seq`（防回滚/重放）。
+
+**私有仓库的同账号捷径**：`privateRepo=true` 时，桥在同一个仓库根额外写 `state.json`
+（明文 `{ v, seq, deviceId, deviceName, addresses, bridge, updatedAt }`）—— 仓库是私有的，
+Gitee 权限本身就是访问控制，同账号客户端（手机登录同一个 Gitee 账号）直接读 `contents/state.json`
+就能拿到地址，不需要配置码/二维码/房间密钥。公开仓库**不写**这份，避免把局域网与 IPv6 地址暴露给所有人。
 
 `create` 会先下载缺省的 `cloudflared`（官方 GitHub Release，版本 `CLOUDFLARED_VERSION`；
 可用环境变量 `CLOUDFLARED_MIRROR` 指定下载镜像），随后
@@ -561,6 +592,29 @@ GET /api/v1/attachments/{attachmentId}?sessionId=<sessionId>
 
 `GET /chat/sessions/{sessionId}/messages` 返回会话历史（`events` + `hasMore`，可选 `projections`），
 要求 `chat.read` 与对应 session 授权；`beforeSeq` 往回翻、`maxMessages` 限制条数。
+
+### 助手消息里的媒体块（`media-blocks-v1`，2026-12-09 起）
+
+`assistant/message` 的 `content` 数组里可能出现 `{type:'media', mediaType, path, name}`
+（`src/host/chat/assistant-media.ts`，决策见 `decisions/ADR-0012-assistant-media-blocks.md`）：
+桥把正文里的**媒体路径**摘出来换成块，单条消息最多 8 条、同路径去重。认三种写法：
+
+1. 裸**绝对路径**（`/media/out/final.mp4`、Windows `D:/a.mp4`）—— 整段（到行尾/空白）摘掉；
+2. markdown 目标（`[录屏](clip.mp4)`、`![demo](/abs/demo.webm)`）—— 链接保留 label 文字、
+   图片整段删掉，块里给的是解出的路径；
+3. `file://` URL（`file:///D:/a.mp3`、`file:///abs/a.mp4`）—— 整段摘掉，路径去前缀、`decodeURIComponent`。
+
+相对路径（`out/clip.mp4`）**只在历史入口给得出会话 cwd 时**按 `ChatSessionView.cwdAbsolute`
+解析 —— 实时事件泵与子会话历史拿不到基准，那两路只认绝对路径（不猜基准：猜错会显示同名错误的文件）。
+扩展名表：视频 mp4/m4v/mov/webm/mkv/avi、音频 mp3/m4a/aac/wav/flac/ogg/opus、`svg`。
+
+**不读盘**：块只说明「这里有个路径」，不保证文件存在、不 sniff 内容、不设体积上限。
+取字节仍走两步：`POST /roots/resolve` 把 `path` 换 `rootId + relativePath`（未授权路径由
+服务端按设备授权位拒绝），再 `GET /roots/{rootId}/content`（支持 `Range` 边下边播）。
+
+只投影**助手**消息；用户自己贴的路径保持原样（不猜意图）。图片不走这条（仍按 ADR-0011
+走附件 `attachmentId`），两条路线不抢同一段文本。客户端可据此能力位跳过「正文路径兜底」
+（`dsh-Chat` 的 `mediaRefsFromText`）。
 
 ### 子会话（团队成员）历史：受成员关系校验的只读窄口
 

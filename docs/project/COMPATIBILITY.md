@@ -84,7 +84,7 @@ tarball 安装冒烟 + Ubuntu 上的 DSH 真实启动，另有 JDK 17 编译 Kot
 
 ## 网络监听
 
-- Windows、macOS 和 Linux 均通过 Node `net` 数值地址语义绑定 IPv4/IPv6；指定地址必须属于本机接口，`0.0.0.0`/`::` 表示对应地址族的全部接口。
+- Windows、macOS 和 Linux 均通过 Node `net` 数值地址语义绑定 IPv4/IPv6；指定地址必须属于本机接口；`::` 表示全部接口（双栈），`0.0.0.0` 会被归一成 `::`（2026-12-06 起所有平台一致，见 `PITFALLS.md`）。
 - Linux 非 root 服务建议选择 `1024–65535` 端口；低端口可能因 `CAP_NET_BIND_SERVICE` 缺失而失败并回滚。
 - Docker/Podman 中的绑定只作用于容器网络命名空间，仍需通过 Compose `ports` 或启动参数发布所选端口。
 - 云服务器还需在主机防火墙和云安全组中允许所选 TCP 端口；插件不会自动修改防火墙。

@@ -1,7 +1,9 @@
+import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { stat } from 'node:fs/promises'
 import { AuthService } from './host/auth.ts'
-import { CloudflaredTunnelManager } from './host/cloudflared.ts'
+import { CloudflaredTunnelManager, ensureCloudflared } from './host/cloudflared.ts'
+import { DEFAULT_CONFIG_SCOPES } from './host/routes/shared.ts'
 import { DshChatAdapter } from './host/chat-adapter.ts'
 import { attachDshGoPanel, type DshGoHost } from './host/dsh-go-panel.ts'
 import { WorkspaceDatabase } from './host/database.ts'
@@ -33,7 +35,9 @@ import { savePhonePhoto, type PhonePhotoStoreOptions } from './host/phone-photo-
 import { createImageRouteHandler, IMAGE_ROUTE, readHandoffSubdir } from './host/image-handoff.ts'
 import { timeoutSignal, SESSION_DIR_LOOKUP_TIMEOUT_MS } from './host/bridge/rpc.ts'
 import { wireRelative } from './host/path-policy.ts'
+import { candidateUrlsFor, defaultDisplayName } from './host/config-text.ts'
 import { defaultRemoteHost, normalizeListenerPort, resolveListenerHost } from './host/listener-config.ts'
+import { RendezvousService } from './host/rendezvous/service.ts'
 import { ApiRouter } from './host/router.ts'
 import { attachEmbeddedRoutes, RemoteApiServer } from './host/server.ts'
 import {
@@ -450,6 +454,63 @@ export async function apply(ctx: HostContext, config: Config = {}): Promise<void
       new Error(`dsh-remote-bridge: plugin update state relay failed (ignored): ${String(error)}`),
     )
   }
+  // 会合服务：把当前可达地址加密后上报到公开 Gitee 文件，App 扫码后凭仓库坐标 + 房间密钥
+  // 自动跟随地址（隧道重启也不用手动重配）。账号令牌只在本机 SQLite，密码不落盘。
+  const rendezvousDeviceKey = 'rendezvous.deviceId'
+  const rendezvousDeviceId = database.getSetting(rendezvousDeviceKey) ?? randomUUID()
+  if (database.getSetting(rendezvousDeviceKey) === undefined) database.setSetting(rendezvousDeviceKey, rendezvousDeviceId)
+  const cloudflaredBinDir = path.join(dataDir, 'cloudflared-bin')
+  // 会合模式默认拉起隧道：只报局域网/IPv6 时，手机在外网未必连得上。
+  // 复用 /manage/cloudflare 同一条下载 + startQuick 路径，失败只记在服务状态里。
+  // 会合模式默认开远程访问：只绑回环时局域网/IPv6 地址手机连不上，
+  // 而 IPv6 直连通常比绕隧道快。enable 是异步 rebind，这里轮询到生效或超时。
+  const ensureRendezvousRemoteAccess = async (): Promise<void> => {
+    if (remote.status().remoteEnabled) return
+    remote.enable(
+      database.listRoots().map(root => root.id),
+      [...DEFAULT_CONFIG_SCOPES],
+    )
+    for (let i = 0; i < 50; i += 1) {
+      if (remote.status().remoteEnabled) return
+      await new Promise(resolve => setTimeout(resolve, 200))
+    }
+    throw new Error('开启远程访问超时：请稍后在手机设置里手动开启')
+  }
+  const ensureRendezvousTunnel = async (): Promise<void> => {
+    if (tunnels.publicState.running) return
+    const exe = await ensureCloudflared(cloudflaredBinDir, activity => { tunnels.reportActivity(activity) })
+    const status = remote.status()
+    await tunnels.startQuick(exe, status.tunnelPort ?? 0)
+  }
+  const rendezvous = new RendezvousService({
+    database,
+    deviceId: rendezvousDeviceId,
+    deviceName: defaultDisplayName(),
+    ensureTunnel: ensureRendezvousTunnel,
+    ensureRemoteAccess: ensureRendezvousRemoteAccess,
+    // 远程访问没开时主 listener 只绑回环：局域网/IPv6 地址发出去也连不上，
+    // 只报隧道地址（隧道转发的是独立数据端口，不受主 listener 绑定影响）。
+    resolveAddresses: (scope) => {
+      const status = remote.status()
+      if (!status.remoteEnabled) {
+        const tunnelUrl = tunnels.publicState.url
+        return tunnelUrl === null ? [] : [tunnelUrl]
+      }
+      return candidateUrlsFor({
+        port: status.port,
+        listenerHost: status.host,
+        tunnelUrl: tunnels.publicState.url,
+        scope,
+      })
+    },
+  })
+  rendezvous.start()
+  // 隧道地址一出现就补一次发布；失败只记在服务状态里，不碰隧道本身。
+  const disposeRendezvousTunnel = tunnels.onStatus(() => {
+    if (!rendezvous.status().enabled) return
+    void rendezvous.publish().catch(() => {})
+  })
+
   remote.setCapabilityResolver(() => kernelCapabilityFlags(resolveKernelCatalog()))
   router = new ApiRouter({
     database,
@@ -459,7 +520,8 @@ export async function apply(ctx: HostContext, config: Config = {}): Promise<void
     settings,
     remote,
     tunnels,
-    cloudflaredBinDir: path.join(dataDir, 'cloudflared-bin'),
+    rendezvous,
+    cloudflaredBinDir,
     // 空根时现场补一次工作区根（issue #8）：启动那次可能还没工作区可登记。
     ensureWorkspaceRoot: () => registerBuiltinWorkspaceRoot(ctx, database, workspaceRoots),
     // 设备工具权限改动后：取消该设备在途的调用并给手机推一帧权限同步（issue IL00L0）。
@@ -477,6 +539,9 @@ export async function apply(ctx: HostContext, config: Config = {}): Promise<void
     database.close()
     throw error
   }
+  // 重启后会合配置仍开着：补一次「拉隧道 + 重发地址」，否则隧道不启动、
+  // 发出去的还是不可达地址。失败只记在服务状态里，不影响桥启动。
+  void rendezvous.ensureReachable().catch(() => {})
   // 只读图片路由：WebUI 的 `<img>` 用不了带鉴权的 REST（浏览器不给 `<img>` 加请求头），
   // 所以它在 `/plugin/dsh-remote-bridge/raw` 上按「回环 + 同源 + 裸文件名 + 字节自证」服务。
   // 取图实现直接复用交接读盘那一份，目录由宿主按会话推出 —— 客户端连目录都递不进来。
@@ -586,6 +651,8 @@ export async function apply(ctx: HostContext, config: Config = {}): Promise<void
     ctx.logger.warn(new Error(`dsh-remote-bridge: dsh-Go panel attach failed (ignored): ${String(error)}`))
   }
   ctx.effect(() => async () => {
+    disposeRendezvousTunnel()
+    rendezvous.stop()
     disposeEmbedded()
     await remote.stop()
     await router.dispose()

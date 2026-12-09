@@ -16,7 +16,8 @@ import { closeRemoteForCommand, openRemoteForCommand, type RemoteCommandResult }
 import { openTunnelForCommand } from './routes/cloudflare.ts'
 import { imageFallbackDir } from './routes/files.ts'
 import { API_ROUTE_BLOCKS, MANAGE_ROUTE_BLOCKS } from './routes/registry.ts'
-import { readJson, readBytes, sendJson, header, decodePathSegment, makeRouteContext, matchJobRoute, type JobRouteMatch, type ApiRouteCtx } from './routes/shared.ts'
+import { DEFAULT_CONFIG_SCOPES, readJson, readBytes, sendJson, header, decodePathSegment, makeRouteContext, matchJobRoute, type JobRouteMatch, type ApiRouteCtx } from './routes/shared.ts'
+import { type RendezvousService } from './rendezvous/service.ts'
 import { type DshSettingsAdapter } from './settings-adapter.ts'
 import { type HostRemoteHandle } from './ws-host-services.ts'
 
@@ -66,6 +67,11 @@ export interface RouterOptions {
    * Cloudflare 隧道管理器。可选：不注入则该端点不可用（返回 404），测试不必每条都补。
    */
   tunnels?: CloudflaredTunnelManager
+  /**
+   * 会合服务（把当前地址加密上报到 Gitee 公开文件）。可选：不注入则
+   * `/manage/rendezvous/*` 全部 404，测试不必逐条补。
+   */
+  rendezvous?: RendezvousService
   /**
    * cloudflared 可执行文件落盘目录（默认可由实现方推导；这里显式传入保证与插件安装目录一致）。
    */
@@ -146,6 +152,19 @@ const TUNNEL_MODE_EXEMPT_PATHS = new Set([
   '/manage/cloudflare/status',
   '/manage/cloudflare/activity',
   '/manage/cloudflare/stop',
+  // 会合服务：隧道运行正是「地址变成公网地址」的时候，状态/开关/上报必须还能从本机
+  // 面板驱动，否则用户永远报不上去。登录本身不豁免（要读凭据/写令牌）；退出必须豁免：
+  // 现在登录默认拉起隧道，不豁免的话「退出 Gitee」永远被判据 0 挡在门外。
+  '/manage/rendezvous/status',
+  '/manage/rendezvous/enable',
+  '/manage/rendezvous/code',
+  '/manage/rendezvous/publish',
+  '/manage/rendezvous/logout',
+  // 浏览器 OAuth：start 只是 302 到 Gitee（不含凭据），callback 必须拿到 start 发出的
+  // 一次性 state 才有意义；两者都仍过判据 1/2/3，真实隧道流量带 cf-* 头照样被拒。
+  // 不豁免的话，隧道一开就登录不了——而那正是用户最需要会合服务的时候。
+  '/manage/rendezvous/oauth/start',
+  '/manage/rendezvous/oauth/callback',
 ])
 
 
@@ -253,6 +272,27 @@ export class ApiRouter {
 
     if (method === 'GET' && pathname === '/api/v1/healthz') {
       sendJson(res, 200, { ok: true, version: 'v1', pluginVersion: PLUGIN_VERSION })
+      return
+    }
+
+    // 会合服务同账号自动配对：手机从私有 Gitee 仓库读到 autoPairKey 后直接换设备令牌，
+    // 不需要一次性配对码。密钥随私有仓库走 Gitee 权限，公开仓库从不发布。
+    // 与 pairings/exchange 共用同一个免令牌限流桶（都是「无凭据可消耗配额」的路径）。
+    if (method === 'POST' && pathname === '/api/v1/devices/auto-pair') {
+      this.options.auth.pairingLimiter(req).consume(requestAddress(req))
+      const body = await readJson(req, 16_384) as { key?: unknown; deviceName?: unknown }
+      if (typeof body.key !== 'string' || body.key === '' || typeof body.deviceName !== 'string') {
+        throw new ApiError(400, 'BODY_INVALID', 'key and deviceName are required strings.')
+      }
+      if (this.options.rendezvous?.verifyAutoPairKey(body.key) !== true) {
+        throw new ApiError(401, 'PAIRING_INVALID', 'The auto-pair key is invalid.')
+      }
+      const result = this.options.database.pairTrustedDevice(body.deviceName, {
+        rootIds: this.options.database.listRoots().map(root => root.id),
+        scopes: [...DEFAULT_CONFIG_SCOPES],
+        requestId,
+      })
+      sendJson(res, 201, result)
       return
     }
 

@@ -1700,21 +1700,23 @@ CRLF（`core.autocrlf=true` 的机器、GitHub 的 windows runner）。真实分
 > 并写清它替换的是「模型可见文本」还是「路径解析本身」：后者会让相对路径也失真。
 ---
 
-### Windows 绑 0.0.0.0 不是双栈
+### 绑 0.0.0.0 不是双栈（所有平台，不只 Windows）
 
-**症状**：Windows 机器上有公网 IPv6，接入面板却只列 IPv4；手动把设置的
+**症状**：机器上有公网 IPv6，接入面板和会合点却只列 IPv4；手动把设置的
 `listener_host` 改成 `::` 重启后才出现。另一个方向：以为绑了 `::` 就双栈，实际
 Linux 上 `net.ipv6.bindv6only=1` 时 IPv4 连不上。
 
-**根因**：`0.0.0.0` 是 IPv4 地址，绑它就是**纯 IPv4** socket。Linux 的
-`net.ipv6.bindv6only` 默认为 0，`::` 会自动接受 IPv4；Windows 要双栈必须绑 `::`
-且 `IPV6_V6ONLY = 0`。面板的 `allowsAddress` 按监听地址族过滤候选 —— 绑 IPv4 就
-正确地只给 IPv4，于是 IPv6 永远「不存在」（AtomGit issue #1）。
+**根因**：`0.0.0.0` 是 IPv4 地址，绑它就是**纯 IPv4** socket —— Node 在 Linux 上
+同样如此（`server.listen(port, '0.0.0.0')` 后连 `[::1]` 是 ECONNREFUSED，2.22 版
+注释里「Linux 会自动双栈」是错的）。要 IPv4+IPv6 都能连，只能绑 `::` 并显式
+`IPV6_V6ONLY = 0`。面板的 `allowsAddress` 按监听地址族过滤候选 —— 绑 IPv4 就正确
+地只给 IPv4，于是 IPv6 永远「不存在」（AtomGit issue #1）。
 
-**现在怎么办**：默认值走 `defaultRemoteHost()`（`win32 ? '::' : '0.0.0.0'`），
-绑定走 `listenOptionsFor()`（`::` 显式 `ipv6Only: false`），历史值走
-`resolveListenerHost()` 迁移（Windows 的 `0.0.0.0` → `::`）。**别在 Windows 上把
-`0.0.0.0` 当双栈**。
+**现在怎么办**：默认值统一 `::`（`defaultRemoteHost()`），绑定走
+`listenOptionsFor()`（`::` 显式 `ipv6Only: false`），历史值走
+`resolveListenerHost()` 迁移（任何平台的 `0.0.0.0` → `::`）。**别把 `0.0.0.0`
+当双栈**。会合服务固定按 `all` 范围上报（局域网/虚拟网/IPv6/隧道），不跟随
+`/tunnel` 的范围裁剪。
 
 **还有一个反向坑**：Windows 上把**回环**监听也换成 `::1` 会把本机访问全断掉 ——
 `::1` 与 `127.0.0.1` 在 Windows 是两套独立的栈。所以 `loopbackFor()` 在 Windows 上
@@ -2340,6 +2342,47 @@ props。之后面板再刷新（定时轮询、或别的卡改了这台设备）
 再逐个 `setScopes(props.device.scopes)` / `setRootIds(props.device.rootIds)` /
 `setName(props.device.name)`。
 
+### 媒体传输的三处暗坑
+
+（mtime 小数 / 限流抢桶 / 整包读内存）
+
+**症状**：① 文件面板「最近修改」出现 `1765180800000.123`，Dart 客户端解析崩；
+② 手机滚动图片墙或拖视频进度条，一条链路上把 `roots/{id}/content` 打到 429，
+连「发消息/写文件」都被一起挡住；③ 大附件/大图请求期间桥 RSS 飙升、首字节很慢。
+
+**根因**：① `fs.Stats.mtimeMs` 在 NTFS/SMB 等文件系统带 100ns 小数，代码原样 JSON 发出，
+而 openapi 的 `modifiedAt` 声明是 `integer`；② 字节流 GET 与管理操作共用 60/60s 的同一个桶；
+③ 路由用 `readFile` 全量读进内存再 `res.end`。
+
+**现在怎么办（铁律，ADR-0013）**：
+- 任何对外 `modifiedAt` 走 `modifiedAtOf()`（`src/host/stat-metadata.ts`，`Math.floor`），
+  别再直接写 `mtimeMs`；新增文件元数据出口先搜这个函数。
+- 字节流路径的限流只走 `read` 桶（`isByteStreamRequest` 判定的四条 GET，600/60s，按 peer），
+  `router.ts` 命中才传 `bucket:'read'`；**新增字节流路由必须同步加进 `isByteStreamRequest`**，
+  否则又回到 60/60s 抢桶。
+- 附件/交接图一律流式：`openAttachment`/`openHandoffImage` 给 `{path,size,mediaType}`，
+  路由 `pipeline(createReadStream)`；嗅探只读前 12 字节、哈希用流式 `createHash`。
+  `readAttachment`/`readHandoffImage` 只是给 WS 帧用的字节版薄包装，不要在 HTTP 路由里用。
+
+### 媒体块投影摘掉正文路径
+
+**症状**：上线 `assistant-media.ts` 后，助手回复里原本贴着的 `/abs/a.mp4` 文本不见了，
+只剩一张视频卡；或者反向——路径写在句子中间时，句子被删出一个空档。
+还有一种「没变」：路径是相对路径（`out/a.mp4`）、或出现在 URL 里
+（`https://x.com/a.mp4`）、或就是图片扩展名（`.png`）—— 这三种**故意不投影**，
+看起来像「投影失效」，实际是设计。
+
+**为什么**：媒体块与图片标记走同一套「摘文本 → 换块」语义，才能在卡片外不重复显示裸路径；
+投影只在 `assistant/message` 上做（用户自己写的路径不猜意图），只认绝对路径
+（`/…`、`C:/…`、`C:\…`）与媒体扩展名表内的类型（视频/音频/svg）。
+
+**正确做法**：不想被换成卡片就改扩展名（媒体表外的类型保持原文本），或者放到附件里。
+扩展媒体表之前先确认客户端 `lib/bridge/media.dart` 认得这个 MIME（不认会降级成文件行）。
+
+**怎么验**：`tests/assistant-media.spec.ts` 的「URL 里不误伤」「用户消息不动」
+「非媒体扩展名与相对路径保持原样」三节钉住边界；「同一路径去重、上限 8 条」钉住
+一条回复贴十几行日志时不会把历史撑爆。
+
 ### 历史事件是包装过的：只认扁平形状就一个图都长不出来
 
 **症状**：助手正文里的图片在手机端显示不出来（markdown 渲染器把它当坏图），但正文里
@@ -2385,6 +2428,21 @@ unmerged 路径生效），文件看着「已解决」其实还是两份。
 七处 `allowAllPaths` 字面量、`tests/ws-plugin-settings.spec.ts` 两处、`root-resolver.ts` 两对
 重复函数，以及 `src/host/chat/models-commands.ts` 的 `invalidateSessions()` 少参调用。
 
+**同一类的其它三副面孔（2026-12-09 合并上游 v2.24.1 全撞上了）**：
+
+- **重复 import**：`file-service.ts` / `root-resolver.ts` 各出现两行
+  `import { modifiedAtOf } from './stat-metadata.ts'`（两侧同一提交各加一次，插入位置不同）。
+  报 `TS2300: Duplicate identifier`，不是 TS1117。
+- **重复数组元素**：`src/host/capabilities.ts` 的 `BRIDGE_CAPABILITIES` 里 `'media-blocks-v1'`
+  出现两次（本仓 2026-11-27 那条 + 上游 ADR-0012 那条）。tsc 只把它当合法数组，**要靠
+  `tests/capabilities.spec.ts` 的 `new Set(...).size === length` 才红**；症状是
+  `expected 56 to be 57`。
+- **重复对象键**：`tests/capabilities.spec.ts` 的 `EVIDENCE` 里同一个能力位写了两次 →
+  TS1117；而删重复项时**别连相邻的注释一起删**——本轮就误删了
+  `'history-byte-budget-v1': {}` 那两行，测试立刻报「能力位没有写依据」。
+
+修法一律是「留更完整的那一份、把另一份的描述并进注释」，别两边都留。
+
 ### stat.mtimeMs 带小数：wire 声明 integer 就得发 integer
 
 **症状**：`GET /api/v1/roots/resolve` 与 `file-resolved` 帧里的 `modifiedAt` 是
@@ -2407,3 +2465,16 @@ JSON 没有整数类型，`…223.6611` 序列化出去就是 double，任何按
 `utimes(f, 1_700_000_000.5005, …)` 造出 `mtimeMs = 1700000000500.4993`（本机实测），
 断言出口是 `Math.floor` 的值且 `Number.isInteger` 成立；`tests/file-service.spec.ts` 与
 `tests/mobile-ws.spec.ts` 各自钉住一条出口。回退验证：把任一出口改回 `info.mtimeMs`，对应用例必红。
+### 浏览器 bundle 引了 Node 的 fs（客户端入口整条不激活）
+
+2026-12-06 实测：会合卡用 `import QRCode from 'qrcode'`，`qrcode` 的包根是 Node 构建
+（`lib/index.js` 引 `fs`/`stream`/`zlib`/`util`），tsdown 的 `platform: 'browser'` 不会自动套
+包的 `browser` 字段，于是 `lib/client.cjs` 里留下 `require("fs")`。宿主浏览器侧模块表没有 `fs`，
+报 `dsh-remote-bridge: import failed: client-modules: require("fs") missed the module table`，
+**整个客户端入口不激活**：设置页的桥卡片全部消失，但 HTTP 面完全正常，最容易误判成「桥没起来」。
+
+- 判据：打开 WebUI 后桥的设置卡不见了 / 控制台有 `import failed`；`grep -c 'require("fs")' lib/client.cjs` > 0。
+- 修法：浏览器侧只用浏览器入口，如 `qrcode/lib/browser`（canvas/svg，无 Node 内建），配一个
+  `src/client/qrcode-browser.d.ts` 的 `declare module` 声明；构建后确认
+  `grep -o 'require("[a-z:/@.-]*")' lib/client.cjs | sort -u` 只剩 `react` / `react/jsx-runtime`。
+- 为什么难发现：宿主侧 HTTP 200、手机能连、`pnpm check` 全绿（客户端 bundle 没有做浏览器加载测试）。

@@ -17,32 +17,15 @@ describe('workspace translations', () => {
     expect(translate('en', 'panelNav')).toBe('Panel sections')
   })
 
-  // The five admin sections plus App download. The file tree is NOT one of them: the user removed it
-  // from the dialog in 2.0.4, and these labels are what the rail renders.
-  //
-  // `app-download` is the awkward one — it is written `appDownloadTab` rather than
-  // `app-downloadTab`, so a missing key here would render as a literal 「app-downloadTab」 in the
-  // rail rather than failing loudly. Asserting the exact wording is the only guard against that.
+  // The admin sections the rail renders. The file tree is NOT one of them: the user removed it
+  // from the dialog in 2.0.4.
   it('translates every admin section label', () => {
     expect(translate('zh-CN', 'rootsTab')).toBe('根目录')
     expect(translate('zh-CN', 'remoteTab')).toBe('远程访问')
-    expect(translate('zh-CN', 'devicesTab')).toBe('设备')
-    expect(translate('zh-CN', 'imageTab')).toBe('识图')
+    expect(translate('zh-CN', 'devicesTab')).toBe('设备与安装')
     expect(translate('zh-CN', 'auditTab')).toBe('审计')
-    expect(translate('zh-CN', 'appDownloadTab')).toBe('App 下载')
     expect(translate('en', 'rootsTab')).toBe('Roots')
     expect(translate('en', 'remoteTab')).toBe('Remote')
-    expect(translate('en', 'imageTab')).toBe('Image reading')
-    expect(translate('en', 'appDownloadTab')).toBe('App download')
-  })
-
-  // 识图那一节只放**能改**的那一栏（2026-12-04 用户定）：出厂默认 `.dsh-images` 与兜底
-  // 目录过去是两条只读输入框，看着像灰着的设置项，删掉。剩下的提示语必须仍然说清
-  // 「改的是哪一段」—— 只填单段目录名、相对会话工作目录。
-  it('keeps only the editable image-path field, with its scope explained', () => {
-    expect(translate('zh-CN', 'imageSubdir')).toContain('目录名')
-    expect(translate('zh-CN', 'imageSubdirHint')).toContain('相对于每个会话自己的工作目录')
-    expect(translate('en', 'imageSubdirHint')).toContain('Relative to each session')
   })
 
   // The panel used to be called 「工作区设置」, which named the wrong thing once the file workspace
@@ -56,8 +39,6 @@ describe('workspace translations', () => {
   })
 
   it('interpolates the QR alt text with the client and site name', () => {
-    expect(translate('zh-CN', 'appDownloadQrAlt', { client: 'dsh-Chat', site: 'GitHub' })).toBe('dsh-Chat · GitHub 下载页二维码')
-    expect(translate('en', 'appDownloadQrAlt', { client: 'dsh-Chat', site: 'Gitee' })).toBe('QR code for the dsh-Chat Gitee download page')
   })
 
   // 2026-11-25：dsh-companion（DSH 伴侣）的两张二维码已撤（issue IKXRAD），
@@ -68,14 +49,16 @@ describe('workspace translations', () => {
     expect(translate('en', 'appDownloadClientsHint')).toContain('dsh-Chat')
     expect(translate('en', 'appDownloadClientsHint')).not.toContain('dsh-companion')
     expect(translate('en', 'appDownloadClientsHint')).not.toBe(translate('zh-CN', 'appDownloadClientsHint'))
+    expect(translate('zh-CN', 'appDownloadQrAlt', { client: 'dsh-Chat', site: 'GitHub' })).toBe('dsh-Chat · GitHub 下载页二维码')
+    expect(translate('en', 'appDownloadQrAlt', { client: 'dsh-Chat', site: 'GitHub' })).toBe('QR code for the dsh-Chat GitHub download page')
   })
 
   // 折叠卡片头部的描述行。每张卡片都渲染它，所以缺一条就是设置页上出现一行空标题。
   // 这类键只能靠全量断言守住：抽查几个键挡不住「漏了第 6 条」。
   it('translates every card description in both locales', () => {
     const keys = [
-      'rootsTabDesc', 'remoteTabDesc', 'devicesTabDesc', 'imageTabDesc',
-      'auditTabDesc', 'appDownloadTabDesc',
+      'rootsTabDesc', 'remoteTabDesc', 'devicesTabDesc',
+      'auditTabDesc',
     ] as const
     for (const key of keys) {
       expect(translate('zh-CN', key)).not.toBe('')

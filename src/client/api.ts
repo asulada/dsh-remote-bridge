@@ -79,6 +79,30 @@ export interface ConfigTextEndpoint {
  * while the device token itself never expires. Surfacing it here would read as "this text dies in ten
  * minutes" and push users into needless regeneration.
  */
+/** 会合服务状态（`GET /manage/rendezvous/status`）。 */
+export interface RendezvousStatus {
+  available: boolean
+  passwordLogin: boolean
+  oauthLogin: boolean
+  oauthClientId: string
+  oauthRedirect: string
+  enabled: boolean
+  scope: CandidateScope
+  login: string
+  repo: { owner: string; name: string; branch: string } | null
+  privateRepo: boolean
+  roomKey: string | null
+  seq: number
+  lastPublishedAt: number
+  lastError: string | null
+  filePath: string | null
+  rawUrl: string | null
+  /** `DSH1:` 配置码文本；过期后为 null */
+  code: string | null
+  codeExpiresAt: number
+  codeExpired: boolean
+}
+
 export interface ConfigTextResult {
   /**
    * 一行短码：`<url1>,<url2>,…#<pairingCode>`（2.17.0 起取代 `DSH1:` 长文本，issue #28）。
@@ -375,6 +399,52 @@ export class WorkspaceApi {
         ...(options.deviceName === undefined ? {} : { deviceName: options.deviceName }),
       }),
     })
+  }
+
+  /** 会合服务状态。 */
+  async rendezvousStatus(): Promise<RendezvousStatus> {
+    return this.manageJson('/rendezvous/status')
+  }
+
+  /** 保存 Gitee OAuth 应用：client_id / client_secret / 已登记的 redirect_uri。 */
+  async rendezvousSaveOauthApp(clientId: string, clientSecret: string, redirectUri: string): Promise<RendezvousStatus> {
+    return this.manageJson('/rendezvous/oauth-app', {
+      method: 'POST',
+      body: JSON.stringify({ clientId, clientSecret, redirectUri }),
+    })
+  }
+
+  /** Gitee 账号密码登录（密码只走这一次请求，服务端不落盘）。 */
+  async rendezvousLogin(username: string, password: string): Promise<RendezvousStatus> {
+    return this.manageJson('/rendezvous/login', {
+      method: 'POST',
+      body: JSON.stringify({ username, password }),
+    })
+  }
+
+  /** 私人令牌登录（不需要 OAuth 应用）。 */
+  async rendezvousTokenLogin(token: string): Promise<RendezvousStatus> {
+    return this.manageJson('/rendezvous/token', {
+      method: 'POST',
+      body: JSON.stringify({ token }),
+    })
+  }
+
+  async rendezvousLogout(): Promise<RendezvousStatus> {
+    return this.manageJson('/rendezvous/logout', { method: 'POST' })
+  }
+
+  async rendezvousSetEnabled(enabled: boolean): Promise<RendezvousStatus> {
+    return this.manageJson('/rendezvous/enable', { method: 'POST', body: JSON.stringify({ enabled }) })
+  }
+
+  async rendezvousPublish(): Promise<RendezvousStatus> {
+    return this.manageJson('/rendezvous/publish', { method: 'POST', body: JSON.stringify({}) })
+  }
+
+  /** 重新生成配置码（续期 24 小时；房间密钥不变，已导入的设备不受影响）。 */
+  async rendezvousRegenerateCode(): Promise<RendezvousStatus> {
+    return this.manageJson('/rendezvous/code', { method: 'POST' })
   }
 
   /** 停止当前隧道。 */

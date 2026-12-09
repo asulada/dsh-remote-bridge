@@ -21,8 +21,8 @@ import { pipeline } from 'node:stream/promises'
 import type { FileEntryView, WorkspaceEvent } from '../shared/contracts.ts'
 import type { StoredRoot, TrashRecord, WorkspaceDatabase } from './database.ts'
 import { ApiError } from './errors.ts'
-import { parentWirePath, resolveAuthorizedPath, validateRelativePath } from './path-policy.ts'
 import { modifiedAtOf } from './stat-metadata.ts'
+import { parentWirePath, resolveAuthorizedPath, validateRelativePath } from './path-policy.ts'
 
 /**
  * 列目录时同时 `lstat` 多少个子项。

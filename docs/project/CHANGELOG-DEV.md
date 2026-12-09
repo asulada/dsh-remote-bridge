@@ -1,6 +1,55 @@
 > **历史说明：`dsh-companion` 已停止更新（2026-11-28）。** 本文件里提到它、以它为验证对象或
 > 兼容对象的条目都是历史记录，不再要求与它同步；当前唯一在更新的客户端是 `dsh-Chat`。
 
+## 未发布 · 合并上游 v2.24.1（2026-12-09）
+
+把 `westanke/main` 的两个版本（`v2.23.0` / `v2.24.1`）合进来。冲突 24 个文件，逐项取舍如下。
+
+**采用的（上游能力，本仓照收）**
+
+- 自动配对（`v2.23.0`，能力位 `rendezvous-v1`）：`POST /api/v1/devices/auto-pair`（`security: []`，
+  `key` 16–64 位、5 次/分钟/IP）、帧 `device.sync` / `device.pair`、`src/host/rendezvous/` 五个模块
+  （`crypto` / `gitee` / `payload` / `service`）、`/manage/rendezvous/*` 六条回环路由、
+  隧道卡里的会合分区 `src/client/cards/rendezvous.tsx`。
+- REST 字节读分桶限流（600/60s，四条 GET：图片 + 附件两条 × 2）与读响应的 `ETag` /
+  `If-None-Match` / `Last-Modified`。
+- `v2.24.1` 的 FS 写冲突前置校验：写工具收 `expectedModifiedAt`，不符回 409 并在响应体带
+  `currentModifiedAt`，确认后以 `conflict.confirmed` 帧重试（能力位 `fs-conflict-v1`）。
+- 附件字节流式上传/下载（不再整份过内存）与跨平台路径规范化（`wireRelative`：反斜杠、盘符、
+  `file://` 统一成 `/` 开头的相对路径）。
+- 安全加固（配对、授权、路径三处）与 `README` / `docs` 的上游正文；`Docker` 健康探针改
+  `/healthz` + `/api/v1/health`。
+
+**不采用 / 反过来保留本仓实现的**
+
+- 上游 `src/host/chat/assistant-media.ts`（助手消息图片的媒体投影）**整个不收**：本仓
+  `src/host/chat/media-blocks.ts` 已有等价投影（`mediaRefsInText` / `mediaBlocksOfMessage` /
+  `projectMediaIntoHistory`），且 `sessions.ts`、`content.ts`、历史与实时两条路都挂在它上面。
+  收进来会得到两套投影，历史路径还会各投一次 —— 同一条消息出两组图。随同删除
+  `tests/assistant-media.spec.ts`。
+- 上游 `v2.23.0` 面板改版把「App 下载」卡与「识图」卡从 `src/client/cards/` 删了（主列表收到
+  3 张 + 高级组只剩根目录）。**本仓保留两张卡**（`app-download.tsx` / `image.tsx` 原样留，
+  `workspace.tsx` 的 `AdminTab` 与 `ADMIN_TABS` / `ADVANCED_TABS` 保持 `[…] | 'image' |
+  'app-download'`、主列表 4 张 + 高级组 2 张）：`image_handoff_subdir` 这个设置的后端与
+  `api.ts` 的 `saveImageSubdir` 上游都留着，只删了入口 —— 收下来等于这个设置从此改不了。
+- `src/host/auth.ts`、`src/host/chat/sessions.ts`、`src/host/chat/content.ts`、
+  `src/host/routes/files.ts`、`src/host/stat-metadata.ts`、`tests/attachment-api.spec.ts`、
+  `tests/root-resolver.spec.ts` 冲突一律取本仓侧：本仓这几处已在上游同批改动之上多做了
+  流式读（`sendSource`）、分桶键与 mtime 取整，上游那份是同一问题的早期版本。
+- `artifacts/SHA256SUMS.txt` 取本仓侧（它是本仓 v2.22.0-asulada.3 的产物校验值，上游那行是
+  他们 v2.24.1 的包）。
+- 版本号不跟上游：`package.json` / `src/shared/version.ts` 仍是 `2.22.0-asulada.3`，
+  发版时由 `scripts/bump-release.sh` 统一抬。
+
+**记录**
+
+- `docs/project/UPSTREAM.md` 的 `upstream-verified:` 抬到 `v2.24.1`（tag `v2.24.1`，commit `ce19b0b`）。
+- 坑位新增 `媒体块投影摘掉正文路径`、`媒体传输的三处暗坑`、`浏览器 bundle 引了 Node 的 fs
+  （客户端入口整条不激活）`，`绑 0.0.0.0 不是双栈` 标题补「所有平台」。
+- `docs/project/INTERFACES.md` 补会合服务 31 行锚点；`STRUCTURE.md` 收上游的
+  `rendezvous/*` 五行与 `cards/rendezvous.tsx`，删 `chat/assistant-media.ts` 行。
+
+
 ## v2.22.0-asulada.2 · 样式契约跟上上游的卡片调整（2026-12-06）
 
 上游 v2.22.0 删掉插件卡与绑定 IP/端口表单之后，`e2e/styles.spec.ts` 里有两条样式契约当场失效

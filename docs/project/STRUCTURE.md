@@ -283,13 +283,14 @@ host services 之上重建 0.1.x 的 `apiProxy` 面容，让 `chat-adapter` / `s
 | `src/host/` | dir | 宿主侧实现（HTTP、路由、adapter、持久层） |
 | `src/host/all-paths.ts` | file | 「授权全部路径」**逐设备授权位**（163 行）：`ALL_PATHS_ROOT_PREFIX`/`allowAllPathsFor`/`isAllPathsRootId`/`allPathsRoots`/`syntheticRootFor`/`rootsForResolution`/`rootsForPrincipal` —— 解析面**永远**含盘符合成根（不落 `roots` 表、按会话 id 缓存，与设备无关），放不放行由 `allowAllPathsFor(principal)` 判；越界与符号链接校验仍由 `path-policy.ts` 负责 |
 | `src/host/auth.ts` | file | 设备 token / loopback admin 鉴权与限流 |
+| `src/host/stat-metadata.ts` | file | 文件元数据对外取整（ADR-0013）：`modifiedAtOf(info)` 把 `mtimeMs` 的 100ns 小数 `Math.floor` 成整数毫秒，根解析/文件列表/内容/ETag/WS 传输六处共用 |
 | `src/host/capabilities.ts` | file | 能力位清单与 connection.ready 载荷 |
 | `src/host/bff-rest.ts` | file | App 侧 REST BFF 分发（分块上传/定时任务/官方语音九条路由的薄路由层，逻辑在 bff-*.ts） |
 | `src/host/bff-schedule.ts` | file | REST 定时任务（五段 Vixie cron 与 IANA 时区校验、内核记录↔REST cron 视图映射、PATCH 局部更新） |
 | `src/host/bff-speech.ts` | file | REST 官方语音（catalog/transcriptions/config，复用 ws-speech 的上限与归一，缺服务回 200 available:false） |
 | `src/host/bff-upload.ts` | file | REST 分块上传票据与 spool（1 MiB 切片、1 小时票据、断点续传 alreadyReceived、缺块 409 details.missing） |
 | `src/host/bridge/` | dir | 0.2.x 适配层按链路拆的模块（2026-10-31 自 dsh-0.2-bridge.ts 拆出，issue #2） |
-| `src/host/bridge/attachments.ts` | file | 图片交接与附件读取：handoff 落盘判定（currentModelSelection/modelIsConfirmedTextOnly）、readHandoffImageFile、HandoffLocale |
+| `src/host/bridge/attachments.ts` | file | 图片交接与附件读取：handoff 落盘判定（currentModelSelection/modelIsConfirmedTextOnly）、readHandoffImageFile、**resolveHandoffImageFile**（交路径给路由流式发送，ADR-0013）、HandoffLocale |
 | `src/host/bridge/chat.ts` | file | 审批桥 ApprovalBridge 与提问桥 QuestionBridge（挂起态与超时） |
 | `src/host/bridge/file-upload-stream.ts` | file | 流式附件上传接线：uploadAttachmentStreamToKernel（走内核 `ctx.fileUploads.uploadStream`）+ 不可流式时的稳定 code FILE_UPLOAD_STREAM_UNSUPPORTED（issue #23） |
 | `src/host/bridge/frame-hub.ts` | file | FrameHub 帧中枢（背压/重建）+ SessionEventRelay + wireSessionRegistryRelay（原工厂内联接线） |
@@ -315,7 +316,7 @@ host services 之上重建 0.1.x 的 `apiProxy` 面容，让 `chat-adapter` / `s
 | `src/host/chat/session-cache.ts` | file | 会话列表 / 模型清单短 TTL 缓存（整改项 A/E）：`cachedSessions`(3s)/`cachedModels`(10s)/`invalidateSessions`/`invalidateModels`/`clearCaches`；键含排序后的 rootIds；同键单飞 + 失败退 10 分钟内的上一份（内核慢一拍时抽屉不整片报错） |
 | `src/host/chat/media-blocks.ts` | file | 助手正文的媒体引用投影（307 行，纯文本变换、不碰文件系统）：`MEDIA_BLOCK_MAX_PER_MESSAGE`/`MediaBlockView`/`mediaRefsInText`/`mediaTypeForName`/`baseNameOf`/`mediaBlocksOfText`/`mediaBlocksOfMessage`/`projectMediaIntoHistory`；历史与实时两条路共用（见 API.md「助手回复里的媒体」）。**本仓保留、上游 ADR-0011 未采用** |
 | `src/host/chat/access.ts` | file | 可见性/授权根/事件接入（581 行）：`isSessionAuthorized`/`startEvents` + 私有 `requireSession`/`rememberVisibility`/`requireWorkspace`/`visibleWorkspaces`（async，根匹配走 `matchRootResolved`）/`requireAuthorizedRoot`/`authorizedRoots`/`sessionRootId`/`commandAgent` + `normalizeDshEvent`/`turnFailureOf`/`hasReplyContentOf` |
-| `src/host/chat/content.ts` | file | 会话内容（204 行）：`prompt`/`uploadAttachment`/`uploadAttachmentStream`/`readAttachment`/`readHandoffImage` |
+| `src/host/chat/content.ts` | file | 会话内容：`prompt`/`uploadAttachment`/`uploadAttachmentStream`/`openAttachment`/`readAttachment`/`openHandoffImage`/`readHandoffImage`（`AttachmentSource` = 路径+size 或字节，ADR-0013） |
 | `src/host/chat/hitl.ts` | file | 审批与提问（374 行）：`listPendingApprovals`/`replayPendingApprovals`/`replayPendingQuestions`/`decideApproval`/`listUserQuestions`/`answerUserQuestion`/`cancelUserQuestion` + 私有 `captureApproval`/`hasPendingApproval` + `publicApproval`/`approvalKey`/`approvalReplayEvents`/`questionReplayEvents` 等纯函数 |
 | `src/host/chat/models-commands.ts` | file | 预设/模型/命令（163 行）：`listAgentPresets`/`listPermissionPresets`/`selectAgentPreset`/`models`/`selectModel`/`listCommands`/`executeCommand` |
 | `src/host/chat/sessions.ts` | file | 会话与工作区读写（599 行）：`listSessions`（可 `cached`）/`listWorkspaces`/`createWorkspace`/`renameWorkspace`/`deleteWorkspace`/`createSessionInWorkspace`/`createSession`/`history`/`subagentHistory`/`cancel`/`renameSession`/`forkSession`/`archiveSession`/`sessionWait`/`sessionProjections` + 私有 `reusableBlankId`/`blankSessionInWorkspace`/`blankSessionAtPath` |
@@ -360,6 +361,12 @@ host services 之上重建 0.1.x 的 `apiProxy` 面容，让 `chat-adapter` / `s
 | `src/host/routes/devices.ts` | file | 设备域路由块：devices/self 与 /manage 设备、配对、访问面管理 |
 | `src/host/routes/files.ts` | file | 文件域：roots/trash/uploads/image 路由块 + requireRoot/authorizedRoots/dispatchEntries/dispatchContent |
 | `src/host/routes/plugins.ts` | file | 插件域路由块：settings/plugins 清单与启停 |
+| `src/host/routes/rendezvous.ts` | file | 会合服务管理面：/manage/rendezvous/status·login·logout·enable·publish |
+| `src/host/rendezvous/` | dir | 会合服务：把当前可达地址加密上报到公开 Gitee 文件（2026-12-06） |
+| `src/host/rendezvous/crypto.ts` | file | 房间密钥、HKDF+AES-256-GCM 信封、二维码载荷（buildQr/parseQr） |
+| `src/host/rendezvous/payload.ts` | file | 会合文件与密文载荷形状：buildPayload/sealFile/openFile/parsePayload |
+| `src/host/rendezvous/gitee.ts` | file | Gitee OpenAPI 最小客户端：密码模式换令牌、刷新、建仓、写文件 |
+| `src/host/rendezvous/service.ts` | file | RendezvousService：令牌与房间配置持久化、立即发布、定时上报、状态 |
 | `src/host/routes/registry.ts` | file | 路由注册表：path → handler 一屏总览（有序 first-match-wins，routes 为文档性字面量） |
 | `src/host/routes/settings.ts` | file | 设置域路由块：host-services/providers/models/namespaces/provider 项级读写 |
 | `src/host/routes/shared.ts` | file | 路由上下文 RouteCtx/ApiRouteCtx + 跨块 helper（sendJson/readJson/audit 幂等回放/管道工具） |
@@ -423,10 +430,11 @@ host services 之上重建 0.1.x 的 `apiProxy` 面容，让 `chat-adapter` / `s
 | `src/client/cards/shared.tsx` | file | 跨卡复用的小部件与纯函数（CopyButton / formatBytes / messageOf / apiErrorKey 等） |
 | `src/client/cards/roots.tsx` | file | 根目录卡（高级设置组首位；没有它远程与隧道都被锁死） |
 | `src/client/cards/remote.tsx` | file | 远程访问卡（配对码、权限勾选、操作轮询 poll）；绑定 IP/端口表单 2026-12-04 起不上屏，实际监听从 `status` 读 |
-| `src/client/cards/tunnel.tsx` | file | 外网隧道卡（Cloudflare 快速隧道的开关与进度） |
+| `src/client/cards/tunnel.tsx` | file | 外网隧道卡（Cloudflare 快速隧道的开关与进度；底部挂会合服务分区） |
+| `src/client/cards/rendezvous.tsx` | file | 会合服务分区（Gitee 登录、二维码、跟随上报），挂在隧道卡里，status/enable/publish 不受 tunnel-mode 管理锁 |
 | `src/client/cards/devices.tsx` | file | 设备卡（已配对手机、权限与吊销、DeviceRow；草稿态非编辑时跟随服务端值） |
-| `src/client/cards/image.tsx` | file | 识图卡（图片落盘目录名，展开才拉取）；只放可改的那一栏，出厂默认 `.dsh-images` 与兜底目录这两条只读栏 2026-12-04 起不上屏 |
-| `src/client/cards/app-download.tsx` | file | App 下载卡（dsh-Chat × 双站二维码与地址） |
+| `src/client/cards/app-download.tsx` | file | App 下载卡（主列表第四张；dsh-Chat 的 GitHub/Gitee 下载页二维码与地址。上游 v2.23.0 删了它，本仓保留 —— 见 CHANGELOG-DEV「合并上游 v2.24.1」） |
+| `src/client/cards/image.tsx` | file | 识图卡（高级设置组第二张；改 `image_handoff_subdir`，1–64 位单段目录名。上游 v2.23.0 只删了入口、后端与 `api.ts` 的 `saveImageSubdir` 都还在，本仓保留） |
 | `src/shared/` | dir | 双端共享契约与版本 |
 | `src/shared/contracts.ts` | file | 共享契约类型 |
 | `src/shared/version.ts` | file | PLUGIN_VERSION |

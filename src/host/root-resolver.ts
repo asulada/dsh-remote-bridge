@@ -2,8 +2,8 @@ import { lstat, realpath } from 'node:fs/promises'
 import path from 'node:path'
 import type { StoredRoot } from './database.ts'
 import { ApiError } from './errors.ts'
-import { resolveAuthorizedPath, wireRelative } from './path-policy.ts'
 import { modifiedAtOf } from './stat-metadata.ts'
+import { resolveAuthorizedPath, wireRelative } from './path-policy.ts'
 
 /**
  * 把「服务器上的绝对路径」解析成「它属于哪个授权根、相对路径是什么」。

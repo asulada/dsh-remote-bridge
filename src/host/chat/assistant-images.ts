@@ -44,6 +44,7 @@ import { open, stat } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { sniffMediaType } from '../image-handoff.ts'
+import { resolveMediaPath } from './media-blocks.ts'
 
 /** `[Image: source: <绝对路径>]`：与客户端 `content.dart` 的占位正则同构。 */
 const HANDOFF_MARKER = /\[Image: source:\s*([^\]\n]+?)\s*\]/g
@@ -56,6 +57,11 @@ const MAX_BYTES = 16 * 1024 * 1024
 
 /** 索引条数上限：超了按插入顺序淘汰最老的（历史重读会按需重建）。 */
 const MAX_ENTRIES = 256
+
+/** 图片投影选项：`baseDir` 有值时把 markdown 图片目标里的相对路径按会话 cwd 解析。 */
+export interface ImageProjectionOptions {
+  baseDir?: string
+}
 
 interface SyntheticAttachment {
   path: string
@@ -198,7 +204,20 @@ export function splitImageMarkers(text: string): { text: string; paths: string[]
   }
 }
 
-async function expandEvent(sessionId: string, event: unknown): Promise<unknown> {
+/**
+ * 把正文里的图片路径变成绝对路径：绝对路径原样，相对路径只在给了会话 cwd 时解析。
+ *
+ * 相对路径是真实写法（出图流程 `![](data/_vimtmp/preview.png)`，2026-12-01 真机）；
+ * 但基准只有历史入口知道（`ChatSessionView.cwdAbsolute`），所以没有 baseDir 就跳过 ——
+ * 猜基准的后果是显示一张同名但错误的图，比不显示更糟。
+ */
+function absoluteImagePath(path: string, options: ImageProjectionOptions): string | undefined {
+  if (isAbsolute(path)) return path
+  if (options.baseDir === undefined) return undefined
+  return resolveMediaPath(path, options.baseDir)
+}
+
+async function expandEvent(sessionId: string, event: unknown, options: ImageProjectionOptions): Promise<unknown> {
   if (!record(event)) return event
   // 历史里每条事件是**包装过的**：`{event:{type:'assistant/message', …}}`
   // （REST `/chat/sessions/{id}/messages` 与 WS history 同构；dsh-Chat 的
@@ -213,7 +232,7 @@ async function expandEvent(sessionId: string, event: unknown): Promise<unknown> 
   // （`{type:'assistant/message', …}`）没有 `event` 字段，自然走不到这里。
   const inner = event.event
   if (record(inner) && typeof inner.type === 'string') {
-    const expanded = await expandEvent(sessionId, inner)
+    const expanded = await expandEvent(sessionId, inner, options)
     return expanded === inner ? event : { ...event, event: expanded }
   }
   if (event.type !== 'assistant/message') return event
@@ -229,7 +248,8 @@ async function expandEvent(sessionId: string, event: unknown): Promise<unknown> 
     if (split.paths.length === 0) return event
     const ids: string[] = []
     for (const path of split.paths) {
-      const id = await registerAssistantImage(sessionId, path)
+      const absolute = absoluteImagePath(path, options)
+      const id = absolute === undefined ? undefined : await registerAssistantImage(sessionId, absolute)
       if (id !== undefined) ids.push(id)
     }
     if (ids.length === 0) return event
@@ -254,7 +274,8 @@ async function expandEvent(sessionId: string, event: unknown): Promise<unknown> 
     }
     const ids: string[] = []
     for (const path of split.paths) {
-      const id = await registerAssistantImage(sessionId, path)
+      const absolute = absoluteImagePath(path, options)
+      const id = absolute === undefined ? undefined : await registerAssistantImage(sessionId, absolute)
       if (id !== undefined) ids.push(id)
     }
     if (ids.length === 0) {
@@ -278,11 +299,12 @@ async function expandEvent(sessionId: string, event: unknown): Promise<unknown> 
 export async function expandAssistantImages(
   sessionId: string,
   events: readonly unknown[],
+  options: ImageProjectionOptions = {},
 ): Promise<unknown[]> {
   let changed = false
   const out: unknown[] = []
   for (const event of events) {
-    const next = await expandEvent(sessionId, event)
+    const next = await expandEvent(sessionId, event, options)
     if (next !== event) changed = true
     out.push(next)
   }

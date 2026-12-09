@@ -24,7 +24,7 @@ paths:
                 properties:
                   ok: { type: boolean, const: true }
                   version: { type: string, const: v1 }
-                  pluginVersion: { type: string, const: 2.22.0 }
+                  pluginVersion: { type: string, const: 2.22.0-asulada.3 }
   /debug/host-services:
     get:
       operationId: hostServices
@@ -108,6 +108,34 @@ paths:
               required: [code, deviceName]
               properties:
                 code: { type: string, minLength: 8 }
+                deviceName: { type: string, minLength: 1, maxLength: 120 }
+      responses:
+        '201':
+          description: Device token returned exactly once.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [token, device]
+                properties:
+                  token: { type: string }
+                  device: { $ref: '#/components/schemas/Device' }
+        '401': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /devices/auto-pair:
+    post:
+      security: []
+      operationId: autoPairDevice
+      description: 会合服务同账号配对：用私有 Gitee 仓库下发的 autoPairKey 换设备令牌，不需要一次性配对码。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [key, deviceName]
+              properties:
+                key: { type: string, minLength: 16 }
                 deviceName: { type: string, minLength: 1, maxLength: 120 }
       responses:
         '201':

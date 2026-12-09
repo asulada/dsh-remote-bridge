@@ -5,11 +5,11 @@ import type { DeviceScope } from '../shared/contracts.ts'
 import { DEFAULT_DEVICE_SCOPES, DEVICE_SCOPES } from '../shared/contracts.ts'
 import type { CloudflareTunnelActivity, CloudflareTunnelState, ConfigTextResult } from './api.ts'
 import { WorkspaceApi, WorkspaceApiError } from './api.ts'
-import { AppDownloadCard } from './cards/app-download.tsx'
 import { CardsProvider, type CardTab } from './cards/context.ts'
+import { AppDownloadCard } from './cards/app-download.tsx'
 import { DevicesCard } from './cards/devices.tsx'
-import { ImageCard } from './cards/image.tsx'
 import { RemoteCard } from './cards/remote.tsx'
+import { ImageCard } from './cards/image.tsx'
 import { RootsCard } from './cards/roots.tsx'
 import { delay, messageOf } from './cards/shared.tsx'
 import { AdvancedGroup } from './cards/shell.tsx'
@@ -70,8 +70,8 @@ const TAB_DESC_KEYS: Record<AdminTab, MessageKey> = {
   remote: 'remoteTabDesc',
   tunnel: 'tunnelTabDesc',
   devices: 'devicesTabDesc',
-  image: 'imageTabDesc',
   'app-download': 'appDownloadTabDesc',
+  image: 'imageTabDesc',
 }
 
 /**
@@ -432,6 +432,7 @@ export function AdminPanel(props: {
     generateConfigForUrl,
   }
 
+  const online = tunnel?.running === true || status?.remoteEnabled === true
   return <CardsProvider value={cards}>
     <main className="daw-admin">
       <div className="daw-admin-topbar">
@@ -440,10 +441,21 @@ export function AdminPanel(props: {
       {error !== undefined && <div className="daw-warning" role="alert">{messageOf(error, t)}</div>}
       {notice !== undefined && <div className="daw-success" role="status">{t(notice.key, notice.params)}</div>}
       {managementLocked && <div className="daw-warning" role="status">{t('managementLockedWhileTunnel')}</div>}
-      <RemoteCard open={isOpen('remote')} onToggle={() => toggleCard('remote')} />
-      <TunnelCard open={isOpen('tunnel')} onToggle={() => toggleCard('tunnel')} />
-      <DevicesCard open={isOpen('devices')} onToggle={() => toggleCard('devices')} />
+      <section className="daw-scene">
+        <header className="daw-scene-hero">
+          <div className="daw-scene-hero-text">
+            <span className="daw-scene-title">{t('sceneTitle')}</span>
+            <span className="daw-scene-subtitle">{t('sceneSubtitle')}</span>
+          </div>
+          <span className={`daw-pill${online ? ' on' : ''}`}>{online ? t('sceneOnline') : t('sceneOffline')}</span>
+        </header>
+        <div className="daw-scene-list">
+          <RemoteCard open={isOpen('remote')} onToggle={() => toggleCard('remote')} />
+          <TunnelCard open={isOpen('tunnel')} onToggle={() => toggleCard('tunnel')} />
+          <DevicesCard open={isOpen('devices')} onToggle={() => toggleCard('devices')} />
       <AppDownloadCard open={isOpen('app-download')} onToggle={() => toggleCard('app-download')} />
+        </div>
+      </section>
       {/* 高级设置：主列表不显示，但功能照旧 —— 点开就能改。见 ADVANCED_TABS。 */}
       <AdvancedGroup open={advancedOpen} onToggle={() => setAdvancedOpen(v => !v)}>
         <RootsCard open={isOpen('roots')} onToggle={() => toggleCard('roots')} />

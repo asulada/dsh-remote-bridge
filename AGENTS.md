@@ -360,7 +360,7 @@ minor、`openapi.yaml` 里 `deprecated` 已存在至少一个 minor、`dsh-Chat`
 - `IM 长文本掉字符：连接凭据不能走聊天窗口`
 - `隧道让回环判据失效`
 - `改 node_modules 里的插件产物不生效（pnpm 硬链接）`
-- `Windows 绑 0.0.0.0 不是双栈`
+- `绑 0.0.0.0 不是双栈（所有平台，不只 Windows）`
 - `cloudflared 归档名只按 linux 拼`
 - `隧道候选不能靠 kind 认`
 - `tunnel 候选表必须带实际端口`
@@ -386,6 +386,8 @@ minor、`openapi.yaml` 里 `deprecated` 已存在至少一个 minor、`dsh-Chat`
 - `授权位塞进解析：先解析、后授权，缓存里留下空结论`
 - `整份会话列表：没有单飞就把宿主自己压死`
 - `历史事件是包装过的：只认扁平形状就一个图都长不出来`
+- `媒体块投影摘掉正文路径`
+- `媒体传输的三处暗坑`
 - `重注册槽位换文案：整节重复`
 - `草稿态只读一次 props：界面停在旧值`
 - `协议里的 row 不保证横排`
@@ -407,6 +409,7 @@ minor、`openapi.yaml` 里 `deprecated` 已存在至少一个 minor、`dsh-Chat`
 - `源码文本机检不能依赖 LF 行尾`
 - `两侧加同一个必填字段：git 不报冲突，只有 tsc 报 TS1117`
 - `stat.mtimeMs 带小数：wire 声明 integer 就得发 integer`
+- `浏览器 bundle 引了 Node 的 fs（客户端入口整条不激活）`
 
 > 新坑位：名字加进上面清单 + 原文写进 `PITFALLS.md` 并补 `### 同名` 锚点。
 

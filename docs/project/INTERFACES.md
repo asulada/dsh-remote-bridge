@@ -924,4 +924,37 @@ export const PLUGIN_VERSION: string          // shared/version.ts，与 package.
 | `export const PLUGINS_TAB_ID` | `src/client/plugins.tsx` | const |
 | `export function pluginsTabDefinition` | `src/client/plugins.tsx` | function |
 | `export function makePluginsTabBody` | `src/client/plugins.tsx` | function |
+| `export class RendezvousService` | `src/host/rendezvous/service.ts` | class（会合服务：令牌与房间配置持久化、立即发布、定时上报、状态） |
+| `export interface RendezvousStatus` | `src/host/rendezvous/service.ts` | interface |
+| `export interface RendezvousPublishInput` | `src/host/rendezvous/service.ts` | interface |
+| `export interface RendezvousServiceOptions` | `src/host/rendezvous/service.ts` | interface（注入 `ensureTunnel` / `ensureRemoteAccess` 两个前置开关） |
+| `export class RendezvousUnavailableError` | `src/host/rendezvous/service.ts` | class |
+| `export const CODE_TTL_MS` | `src/host/rendezvous/service.ts` | const（会合码 24 h） |
+| `export const OAUTH_STATE_TTL_MS` | `src/host/rendezvous/service.ts` | const（OAuth state 10 min） |
+| `export function safeMessage` | `src/host/rendezvous/service.ts` | function（错误文案脱敏，不外泄令牌） |
+| `export async function manageRendezvous` | `src/host/routes/rendezvous.ts` | function（`/manage/rendezvous/*` 六条：status / enable / code / publish / logout / oauth） |
+| `export function createRoomKey` | `src/host/rendezvous/crypto.ts` | function（16 字节房间密钥的 base64url） |
+| `export function parseRoomKey` | `src/host/rendezvous/crypto.ts` | function |
+| `export function seal` | `src/host/rendezvous/crypto.ts` | function（HKDF + AES-256-GCM，带 AAD） |
+| `export function open` | `src/host/rendezvous/crypto.ts` | function |
+| `export interface SealedBlob` | `src/host/rendezvous/crypto.ts` | interface（wire 形状：`iv` / `tag` / `data`） |
+| `export interface BridgeIdentity` | `src/host/rendezvous/crypto.ts` | interface |
+| `export function createBridgeIdentity` | `src/host/rendezvous/crypto.ts` | function |
+| `export function signSnapshot` | `src/host/rendezvous/crypto.ts` | function（Ed25519 签名快照，防会合文件被改写） |
+| `export function verifySnapshot` | `src/host/rendezvous/crypto.ts` | function |
+| `export function roomHash` | `src/host/rendezvous/crypto.ts` | function（房间密钥 → 会合文件路径） |
+| `export interface RendezvousQr` | `src/host/rendezvous/crypto.ts` | interface |
+| `export function buildQr` | `src/host/rendezvous/crypto.ts` | function（二维码载荷，手机端扫它建连） |
+| `export interface RendezvousPayload` | `src/host/rendezvous/payload.ts` | interface（上报内容：可达地址 + 配对信息） |
+| `export interface RendezvousFile` | `src/host/rendezvous/payload.ts` | interface（会合文件外形：`seq` + 密文 + 签名） |
+| `export function buildPayload` | `src/host/rendezvous/payload.ts` | function |
+| `export function sealFile` | `src/host/rendezvous/payload.ts` | function |
+| `export function openFile` | `src/host/rendezvous/payload.ts` | function |
+| `export function parsePayload` | `src/host/rendezvous/payload.ts` | function |
+| `export function aadFor` | `src/host/rendezvous/payload.ts` | function（AAD 绑序号，防重放旧快照） |
+| `export class GiteeClient` | `src/host/rendezvous/gitee.ts` | class（Gitee OpenAPI 最小客户端：换令牌 / 刷新 / 建仓 / 写文件） |
+| `export class GiteeError` | `src/host/rendezvous/gitee.ts` | class |
+| `export interface GiteeTokens` | `src/host/rendezvous/gitee.ts` | interface |
+| `export interface GiteeRepo` | `src/host/rendezvous/gitee.ts` | interface |
+| `export function RendezvousSection` | `src/client/cards/rendezvous.tsx` | function（隧道卡内的会合分区：登录、二维码、跟随上报） |
 <!-- interfaces-check:end -->

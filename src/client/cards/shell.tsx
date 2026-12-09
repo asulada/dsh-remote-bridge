@@ -10,10 +10,8 @@
 import type { ReactNode } from 'react'
 import {
   Cloud,
-  Download,
   File,
   HardDrive,
-  Image as ImageIcon,
   Package,
   SlidersHorizontal,
   Smartphone,
@@ -34,11 +32,9 @@ import type { CardTab } from './context.ts'
 export function tabIcon(tab: CardTab): JSX.Element {
   if (tab === 'roots') return <HardDrive size={15} />
   if (tab === 'devices') return <Smartphone size={15} />
-  if (tab === 'image') return <ImageIcon size={15} />
   if (tab === 'remote') return <Upload size={15} />
   if (tab === 'tunnel') return <Cloud size={15} />
   // 一个下载箭头而不是手机图标：手机图标已经归「设备」，这一页讲的是把 App 装到手机上。
-  if (tab === 'app-download') return <Download size={15} />
   return <File size={15} />
 }
 
@@ -105,11 +101,21 @@ export function AdvancedGroup(props: {
 /**
  * 卡片标题的 i18n 键。
  *
- * 大多数分区是 `${tab}Tab`，但 `app-download` 带连字符，裸模板会拼出 `app-downloadTab`
- * —— 没人该去记那个拼法的键名。显式映射，而不是把命名规则编码进模板。
+ * 分区键与文案键一一对应，显式映射而不是把命名规则编码进模板。
  */
 export function tabLabelKey(tab: CardTab): MessageKey {
-  return tab === 'app-download' ? 'appDownloadTab' : `${tab}Tab`
+  // `app-download` 是唯一含连字符的分区：`${tab}Tab` 会拼出 `app-downloadTab`，字典里没有这个键，
+  // `translate` 直接抛 TypeError 白屏（同 `TAB_DESC_KEYS` 那条坑）。所以显式查表。
+  return TAB_LABEL_KEYS[tab]
+}
+
+const TAB_LABEL_KEYS: Record<CardTab, MessageKey> = {
+  roots: 'rootsTab',
+  remote: 'remoteTab',
+  tunnel: 'tunnelTab',
+  devices: 'devicesTab',
+  image: 'imageTab',
+  'app-download': 'appDownloadTab',
 }
 
 /**
@@ -128,8 +134,8 @@ const TAB_DESC_KEYS: Record<CardTab, MessageKey> = {
   remote: 'remoteTabDesc',
   tunnel: 'tunnelTabDesc',
   devices: 'devicesTabDesc',
-  image: 'imageTabDesc',
   'app-download': 'appDownloadTabDesc',
+  image: 'imageTabDesc',
 }
 
 export function tabDescKey(tab: CardTab): MessageKey {

@@ -5,7 +5,7 @@
 > 以及 [`2026-11.md`](../decisions/2026-11.md) 的「核心号恒等于所含上游版本」。
 
 ```
-upstream-verified: 2.22.0
+upstream-verified: 2.24.1
 ```
 
 **上面那一行是给脚本读的，格式别改**（`scripts/bump-release.sh` 用
@@ -31,6 +31,8 @@ upstream-verified: 2.22.0
 
 | 上游版本 | 核对日期 | 结论 | 详情 |
 |---|---|---|---|
+| `2.24.1` | 2026-12-09 | **真 merge 进来**，`v2.23.0` + `v2.24.1` 两个 tag（`ce19b0b`），24 个冲突文件逐项取舍：自动配对（`rendezvous-v1`）、REST 字节读分桶限流 + `ETag`、`expectedModifiedAt` 写冲突前置校验（`fs-conflict-v1`）、附件流式传输、跨平台路径规范化全部照收；**上游 `chat/assistant-media.ts` 不收**（本仓 `media-blocks.ts` 已是等价投影，收进来同一条消息会投两次）；**上游删掉的「App 下载」与「识图」两张卡本仓保留**（`image_handoff_subdir` 的后端与 `api.ts` 都在，收下来这个设置就再改不了）；版本号不跟上游 | [`CHANGELOG-DEV.md`](CHANGELOG-DEV.md) 的「未发布 · 合并上游 v2.24.1」（2026-12-09） |
+| `2.23.0` | 2026-12-09 | 与 `2.24.1` 同批 merge 进来：会合服务四个模块 + `/manage/rendezvous/*` 六条 + 隧道卡里的 `RendezvousSection`、`POST /api/v1/devices/auto-pair`（`security: []`，`key` 16–64 位、5 次/分钟/IP）、帧 `device.sync` / `device.pair`；面板改版（3 张主卡 + 高级组只剩根目录）**部分不采用**，见上一行 | 同上 |
 | `2.22.0` | 2026-12-05 | **真 merge 进来**，12 个提交（`264804b..ad4db52`），43 个冲突文件逐个处理：代码/测试取上游（它收走了本仓对应的那批实现），文档手工并集；**媒体块投影是本仓独有的，保留不撤**（上游 ADR-0011 走相反路线：桥侧字节 + `attachmentId`） | [`CHANGELOG-DEV.md` 的「未发布」段](CHANGELOG-DEV.md) 的「同步上游 v2.22.0」小节 |
 | `2.21.0` | 2026-12-04 | **真 merge 进来**，14 个提交（`7a8682e..264804b`），21 个冲突文件逐个处理：本仓重写过的三处取本仓版、`assistant-images.ts` 保留但不接历史、帧词表取并集 | [`CHANGELOG-DEV.md` 的「未发布」段](CHANGELOG-DEV.md) 的「同步上游 v2.21.0」小节 |
 | `2.20.0` | 2026-12-03 | 五个提交逐条核对：缓存已自实现、附图 registry **不采用**、版本号/哈希无需、两处测试修复已有、`frame-fixtures` 的 realpath 本次补上 | [`CHANGELOG-DEV.md` 的「未发布」段](CHANGELOG-DEV.md)、[`decisions/2026-12.md`](../decisions/2026-12.md) |
