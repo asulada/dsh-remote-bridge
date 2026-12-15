@@ -37,8 +37,8 @@
 
 - **定位**：把 DSH 内核的私有 remote 协议翻译成**两个对外协议面** —— `/ws/mobile` 的双向帧
   （**新能力的唯一落点**，WS 优先）与版本化 REST `/api/v1`（**老协议，逐步下线**，只服务已发布客户端）；
-  同时在 DSH WebUI 设置里提供「📱 手机设置」面板（**只做设置**：主列表 4 张卡
-  —— 远程访问 / iroh 隧道 / 设备 / App 下载，加默认收起的「高级设置」组 2 张（根目录、识图），
+  同时在 DSH WebUI 设置里提供「📱 手机设置」面板（**只做设置**：主列表 3 张卡
+  —— 远程访问 / iroh 隧道 / 设备与安装，加默认收起的「高级设置」组 2 张（根目录、识图），
   见 `docs/project/STRUCTURE.md` 的 `client/cards/` 一节）。
 - **上游**：近端上游是 `westanke/dsh-remote-bridge`（本仓 `asulada/dsh-remote-bridge` 是它的
   fork，核到哪个上游版本看 `docs/project/UPSTREAM.md` 的 `upstream-verified:` 行）；源头是
@@ -47,7 +47,7 @@
   （**已停止更新**）曾要求 bridge ≥ 2.3.7；客户端会解析 `connection.ready` 的能力位做**运行时**探测
   （见 `src/host/capabilities.ts`），因此「最低版本」是**安装门槛**，不是功能判据。
 - **并列收录**：`dsh-Chat`（`asulada/dsh-Chat`，上游 `westanke/dsh-Chat`；Flutter `app/`，Android / iOS / 鸿蒙 Flutter-OH；协议基线
-  bridge ≥ 2.10.0、子协议 `dsh-mobile-v1`）。它与历史客户端 `dsh-companion`（已停止更新）连同一个桥，下载入口在「App 下载」卡。
+  bridge ≥ 2.10.0、子协议 `dsh-mobile-v1`）。它与历史客户端 `dsh-companion`（已停止更新）连同一个桥，下载入口在「设备与安装」卡底部。
 - **不做什么**：不跑内核、不做移动端 UI 适配。
   WebUI 的移动端适配是 `dsh-web-mobile` 那条线，**与本项目的「手机设置」面板不是一回事**——
   我们的面板是给原生客户端配套的**桌面端设置入口**，不与它竞争。

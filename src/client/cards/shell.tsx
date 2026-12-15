@@ -104,7 +104,7 @@ export function AdvancedGroup(props: {
  * 分区键与文案键一一对应，显式映射而不是把命名规则编码进模板。
  */
 export function tabLabelKey(tab: CardTab): MessageKey {
-  // `app-download` 是唯一含连字符的分区：`${tab}Tab` 会拼出 `app-downloadTab`，字典里没有这个键，
+  // 不演练 `\${tab}Tab` 模板：曾经有过带连字符的分区 `app-download`（已并回「设备与安装」卡），
   // `translate` 直接抛 TypeError 白屏（同 `TAB_DESC_KEYS` 那条坑）。所以显式查表。
   return TAB_LABEL_KEYS[tab]
 }
@@ -115,7 +115,6 @@ const TAB_LABEL_KEYS: Record<CardTab, MessageKey> = {
   tunnel: 'tunnelTab',
   devices: 'devicesTab',
   image: 'imageTab',
-  'app-download': 'appDownloadTab',
 }
 
 /**
@@ -134,7 +133,6 @@ const TAB_DESC_KEYS: Record<CardTab, MessageKey> = {
   remote: 'remoteTabDesc',
   tunnel: 'tunnelTabDesc',
   devices: 'devicesTabDesc',
-  'app-download': 'appDownloadTabDesc',
   image: 'imageTabDesc',
 }
 

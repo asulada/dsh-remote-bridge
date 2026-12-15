@@ -20,11 +20,10 @@ import { APP_QR_CODES } from '../src/client/app-qr.ts'
 const CARD_LABELS: Record<string, { name: string; desc: string }> = {
   roots: { name: '根目录', desc: '授权手机访问这台机器上的哪些目录。' },
   remote: { name: '远程访问', desc: '绑定 IP 与端口、开关远程访问、生成配对码与配置文本。' },
-  devices: { name: '设备', desc: '查看已配对的手机。' },
+  devices: { name: '设备与安装', desc: '已配对设备的权限与吊销，以及客户端下载入口。' },
   image: { name: '识图', desc: '设置图片交给识图工具的落盘目录名。' },
   trash: { name: '回收站', desc: '经手机端删除的文件留在这里。' },
   audit: { name: '审计', desc: '最近的操作记录。' },
-  'app-download': { name: 'App 下载', desc: '手机客户端的下载二维码与地址。' },
 }
 
 /** 一张折叠卡片；`open` 决定是否带 `daw-card-open` 且渲染展开体。 */
@@ -88,7 +87,7 @@ function advancedHtml(): string {
 }
 
 /** 单张卡要展示的 body：有真实交互的才画，其余留空（测结构，不测内容）。 */
-const BODY_FOR: Record<string, string> = { roots: rootsBody, 'app-download': qrBody }
+const BODY_FOR: Record<string, string> = { roots: rootsBody, devices: qrBody }
 
 /**
  * 完整面板：主列表（`ADMIN_TABS`）平铺 + 「高级设置」组（`ADVANCED_TABS`）。
@@ -217,8 +216,8 @@ test('卡片圆角与描边真的生效，且没有写死颜色', async ({ page 
   expect(style.background).not.toBe('rgba(0, 0, 0, 0)')
 })
 
-test('App 下载卡片展开时二维码都渲染出来了', async ({ page }) => {
-  await page.setContent(panelHtml('app-download'))
+test('「设备与安装」卡片展开时二维码都渲染出来了', async ({ page }) => {
+  await page.setContent(panelHtml('devices'))
 
   const images = page.locator('.daw-qr-image')
   await expect(images).toHaveCount(APP_QR_CODES.length)

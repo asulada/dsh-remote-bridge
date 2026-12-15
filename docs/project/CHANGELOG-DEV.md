@@ -3,7 +3,10 @@
 
 ## 未发布 · 合并上游 v3.0.0（2026-12-15）
 
-把 `westanke/main` 从 `4fbd5a5` 到 `02d952a` 的 41 个提交（v2.25.0 / v2.26.0 / v2.27.0 / v2.27.1 / v2.28.0 / v3.0.0）真 merge 进来，15 个冲突文件逐项取舍：上游各项能力照收（iroh 隧道、`/tunnel` 并入 `/remote` 的功能后缀、会合多服务端、`X-DSH-Client` 申报与 `Accept-Language`、`session-read-v1` 三帧、`translation-v1`、28 条 REST 标 deprecated），**内核基线随上游抬到 DSH 0.3.0-rc.1**（`engines.dsh` = `>=0.3.0-rc.1 <0.4.0`，只认 `models/catalog` 等新端点，不做双端点回落），本仓保留 App 下载 / 识图两张卡与 `chat/media-blocks.ts` 单套媒体投影，版本号不跟上游（发版时由 `bump-release.sh rev` 抬）。门验：typecheck 干净；vitest 134 文件 / 1669 通过；docs:check 三段绿（174 / 218 锚点）；build 完成；e2e 9 条通过（本机用系统 Edge）。
+把 `westanke/main` 从 `4fbd5a5` 到 `02d952a` 的 41 个提交（v2.25.0 / v2.26.0 / v2.27.0 / v2.27.1 / v2.28.0 / v3.0.0）真 merge 进来，15 个冲突文件逐项取舍：上游各项能力照收（iroh 隧道、`/tunnel` 并入 `/remote` 的功能后缀、会合多服务端、`X-DSH-Client` 申报与 `Accept-Language`、`session-read-v1` 三帧、`translation-v1`、28 条 REST 标 deprecated），**内核基线随上游抬到 DSH 0.3.0-rc.1**（`engines.dsh` = `>=0.3.0-rc.1 <0.4.0`，只认 `models/catalog` 等新端点，不做双端点回落），本仓保留识图卡（App 下载卡当时保留、同日稍后并回「设备与安装」卡）与 `chat/media-blocks.ts` 单套媒体投影，版本号不跟上游（发版时由 `bump-release.sh rev` 抬）。门验：typecheck 干净；vitest 134 文件 / 1669 通过；docs:check 三段绿（174 / 218 锚点）；build 完成；e2e 9 条通过（本机用系统 Edge）。
+
+- **「App 下载」设置卡移除**（2026-12-15，用户指出与「设备与安装」重复）：二维码与地址早就在「设备与安装」卡底部渲出，独立卡只重复一遍。`src/client/cards/app-download.tsx` 删除；`ADMIN_TABS` / `AdminTab` / `CardTab` / `TAB_LABEL_KEYS` / `TAB_DESC_KEYS` / 渲染处与 i18n 的 `appDownloadTab` / `appDownloadTabDesc` / `appDownloadTitle` 一并清掉（主列表 3 张：远程访问 / iroh 隧道 / 设备与安装；高级组仍 2 张）。e2e 二维码用例改挂 `devices` 卡。
+
 ## v2.24.1-asulada.1 · 合并上游 v2.24.1（2026-12-09）
 
 把 `westanke/main` 的两个版本（`v2.23.0` / `v2.24.1`）合进来。冲突 24 个文件，逐项取舍如下。
