@@ -71,7 +71,7 @@ So seeing `dsh-workspace` in a REST address or the state directory is **expected
 ### Requirements
 
 - A working DeepSeek Harness WebUI installation
-- DSH kernel **`>=0.2.2-rc.1 <0.3.0`** (compatible with `0.2.2-rc.1` and every later `0.2.x`;
+- DSH kernel **`>=0.3.0-rc.1 <0.4.0`** (0.3.0-rc.1 moved the model catalog from the `session` namespace to `models` and from `SessionController` to `modelController` — a breaking change; **deployments still below `0.3.0-rc.1` should stay on the previous release (`v2.24.1-asulada.1`) and not upgrade**. Historical adaptation notes: [DSH 0.2.x compatibility notes](./docs/project/DSH-0.2-COMPAT.md)).
   schedule create/edit only exists on the kernel remote surface since `0.2.2`, and attachment
   reads rely on the 0.2.2 semantics — see
   [DSH 0.2.x compatibility notes](./docs/project/DSH-0.2-COMPAT.md) and the
@@ -610,7 +610,7 @@ create/edit/`expectedUpdatedAt`/pause-resume, P0-2), removal of the stale `dsh.c
 entry (P1-3), `throughSeq` type alignment (P1-4), and the P2 five-pack (`session/wait`
 long-polling, builtin command tokens, model-catalog push, attachment metadata passthrough,
 schedule timing/target passthrough). The supported range is now
-`engines.dsh >=0.2.2-rc.1 <0.3.0`. **Not yet re-verified on real hardware.**
+`engines.dsh` lower bound raised to `0.2.2-rc.1` (upper bound `0.3.0` at the time). **Not yet re-verified on real hardware.**
 
 **v2.10.1 verification status**: 81 test files / **841 cases** green. That release fixed two
 defects: approvals now delegate on entry and race both ends (#13 — the desktop approval card no

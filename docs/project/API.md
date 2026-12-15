@@ -2,7 +2,7 @@
 
 公开接口基址为 `http://HOST:PORT/api/v1`。`PORT` 默认是 `3090`，可由 DSH 设置里「手机设置 → 远程访问」修改。完整 schema 见 [OpenAPI](../api/openapi.yaml) 和 [AsyncAPI](../api/asyncapi.yaml)。
 
-绑定设置接受本机数值 IPv4/IPv6 地址，例如 `0.0.0.0`、`192.168.1.20` 或 `::`；它不接受域名。绑定 `0.0.0.0` 后，客户端仍可使用解析到该服务器的域名连接。监听配置属于回环管理 API，不是对外 `/api/v1` 契约的一部分。
+绑定设置接受本机数值 IPv4/IPv6 地址，默认 `::`（双栈），也可以填 `192.168.1.20` 等单播地址；它不接受域名。历史版本把默认值写成 `0.0.0.0`，启动时会自动迁移为 `::`，避免 Linux 上只剩纯 IPv4 socket。绑定后，客户端仍可使用解析到该服务器的域名连接。监听配置属于回环管理 API，不是对外 `/api/v1` 契约的一部分。
 
 ## 协议面状态与弃用表（2026-11-20 起）
 
@@ -12,7 +12,7 @@
 |---|---|---|
 | **移动端网关（新）** | `ws://HOST:PORT/ws/mobile`，子协议 `dsh-mobile-v1`（`dshrb-v1` 另开通用内核调用面） | **新能力的唯一落点**。v2.8 起 |
 | REST（老） | `http://HOST:PORT/api/v1` | **老协议，逐步下线**：已冻结、只减不增 |
-| 事件流（老） | `GET /api/v1/events`（SSE，单向） | 老协议，仅作 WS 断线/降级的兜底 |
+| 事件流（老） | `WS /api/v1/events`（广播，单向） | 老协议，仅作移动端网关断线/降级的兜底 |
 | 管理面 | `/manage/*`（仅回环） | 永久保留，不是设备契约 |
 | **dsh-Go 原生界面** | 插件清单 `dshGo` + `ctx.dshGo`（App 侧由 dsh-Go 桥接承载 `/dsh-go/v1/*`） | **只读展示面，不是设备协议**：v2.15.0 起；本插件不发 HTTP |
 
@@ -48,6 +48,34 @@
 | `PUT /chat/sessions/{sessionId}/model` | `select-model` | 会话模型/推理等级 |
 | `PUT /chat/sessions/{sessionId}/agent-preset` | `select-agent-preset` | 首条消息前才可切 |
 | `POST /chat/runs/{id}/cancel` | `session-cancel` | 帧按会话取消当前 run |
+| `GET /chat/sessions/{sessionId}/jobs` | `job-list` | 后台任务清单 |
+| `GET …/jobs/{jobId}/output` | `job-output` | 任务输出回读 |
+| `POST …/jobs/{jobId}/kill` | `job-kill` | |
+| `POST /chat/sessions/{sessionId}/attachments` | `file-upload-open` | 单条 base64，大文件建议分块 |
+| `POST …/attachments/uploads` | `file-upload-open` | 分块上传（六条上传族） |
+| `GET …/attachments/uploads` | `file-upload-status` | |
+| `GET …/attachments/uploads/{uploadId}` | `file-upload-status` | |
+| `DELETE …/attachments/uploads/{uploadId}` | `file-upload-cancel` | |
+| `PUT …/attachments/uploads/{uploadId}/chunks/{index}` | `file-upload-chunk` | |
+| `POST …/attachments/uploads/{uploadId}/complete` | `file-upload-finish` | |
+| `GET /chat/schedules` | `schedule-list` | 定时任务（REST 只支持 cron 形态） |
+| `POST /chat/schedules` | `schedule-create` | |
+| `PATCH /chat/schedules/{id}` | `schedule-edit` | |
+| `DELETE /chat/schedules/{id}` | `schedule-delete` | |
+| `GET /chat/speech/catalog` | `speech-catalog` | 官方语音输入 |
+| `POST /chat/speech/transcriptions` | `speech-transcribe` | |
+| `PUT /chat/speech/config` | `speech-configure` | |
+| `GET /settings/providers` | `kernel-call` | 通用内核调用面（`dshrb-v1`） |
+| `POST /settings/providers` | `kernel-call` | |
+| `GET /settings/plugins` | `kernel-call` | |
+| `PATCH /settings/plugins` | `kernel-call` | 插件管理 |
+| `GET /settings/models` | `kernel-call` | |
+| `GET /settings/namespaces` | `kernel-call` | |
+| `PATCH /settings/namespaces/{ns}` | `kernel-call` | |
+| `PATCH /settings/providers/{providerId}` | `kernel-call` | |
+| `DELETE /settings/providers/{providerId}` | `kernel-call` | |
+| `POST /settings/providers/{providerId}/discover` | `kernel-call` | |
+| `GET /devices/self` | `hello` | hello 帧已携带设备档案（name/scopes/rootIds） |
 
 ### 2. 迁移中：帧已就绪，客户端仍在用 REST
 
@@ -55,12 +83,11 @@
 后四行是 2026-11-28 补的帧 —— 它们原先记在下面的「永久例外」里，桥侧 WS 补齐后移到这里。
 帧是主路径，REST 只作回落；3.0.0 前迁完后按上表规则降级为「已弃用」。
 
+> 2026-12-11：上传族（`…/attachments/uploads` 六条）、`/chat/schedules` 四条、
+> `/chat/speech/*` 三条、`POST …/attachments` 已确认无客户端消费方，移入表 1 标为已弃用。
+
 | REST（老） | 替代帧（新） | 说明 |
 | --- | --- | --- |
-| `…/attachments/uploads` 六条（分块上传） | `file-upload-open` / `chunk` / `finish` / `cancel` | 大附件 |
-| `/chat/schedules` 四条 | `schedule-*` 十个帧 | 定时任务（REST 只支持 cron 形态） |
-| `/chat/speech/*` 三条 | `speech-*` 八个帧 | 官方语音输入 |
-| `POST …/attachments`（单条 base64） | 分块上传 / `attachment` 读取 | 大文件不可靠，建议直接分块 |
 | `/roots/{rootId}/entries` 的 `POST`/`PATCH`/`DELETE`、`PUT /roots/{rootId}/content` | `file-write` / `file-rename` / `file-delete` | 2026-11-28；同一套 `FileService` 与路径校验 |
 | `GET /trash`、`POST /trash/{trashId}/restore` | `trash-list` / `trash-restore` | 2026-11-28；同一套回收站实现 |
 | `PATCH/DELETE /chat/workspaces/{workspaceId}` | `workspace-update` / `workspace-delete` | 2026-11-28；与 REST 同一 `chat.*Workspace` 适配层 |
@@ -72,10 +99,9 @@
 | --- | --- |
 | `/manage/*`、`GET /image-handoff`、`GET /plugin/dsh-remote-bridge/raw` | 浏览器直连/免令牌只读，HTTP 语义本身就是需求 |
 | `GET /healthz`、`GET /debug/host-services` | 运维与排障探针 |
-| `POST /pairings/exchange`、`GET /devices/self` | 配对发生在 WS 握手之前 |
+| `POST /pairings/exchange` | 配对发生在 WS 握手之前 |
 | `GET /roots`、`GET /roots/resolve`、`GET /roots/{rootId}/content` | 授权根清单、**绝对路径 → 根内路径**解析、原始字节/流式读取（`ETag` 条件请求与 `<img>` 直连要 HTTP 语义）。目录浏览与写/改名/删/回收站已有帧 |
 | `GET /attachments/{attachmentId}` | 附件字节；消息里以 `file` 部件引用 |
-| `/settings/*` | 设置面：帧只覆盖 `providers` 只读、`plugin-*` 插件管理与 `default-model` |
 
 ### 4. 给我的迁移指引
 
@@ -102,8 +128,10 @@ curl -X POST http://192.168.1.20:3090/api/v1/pairings/exchange \
 
 ## 生成配置文本
 
-回环管理接口 `POST /manage/config/text` 直接产出一行可粘贴的 `DSH1:` 文本，
-用于「人已出门、电脑在家」时把连接信息带到手机上。WebUI 的「远程访问」页有对应按钮。
+回环管理接口 `POST /manage/config/text` 直接产出一行可粘贴的短码
+`地址列表#10位配对码`（形如 `https://xxx.trycloudflare.com,http://192.168.1.20:3090#A1B2C3D4E5`，配对码为 10 位十六进制），
+用于「人已出门、电脑在家」时把连接信息带到手机上；设备兑换配对码后才拿到设备令牌。
+`DSH1:` 长文本编码器已于 2.17.0 删除，服务端不再生成。WebUI 的「远程访问」页有对应按钮。
 
 ```sh
 curl -X POST http://127.0.0.1:3090/manage/config/text \
@@ -120,7 +148,7 @@ curl -X POST http://127.0.0.1:3090/manage/config/text \
 | `scopes` | 设备权限，缺省为 5 项**非破坏性**权限（不含 `files.delete` / `settings.write`） |
 | `rootIds` | 授权的根，缺省为全部已注册根 |
 | `port` | 自动探测地址时拼接的端口，缺省取**实际监听端口**，取不到才用 `3090`（改过监听端口的机器上，按 3090 探测出来的地址全是死的） |
-| `endpoints` | 显式指定地址 `[{label, baseUrl}]`；缺省时自动探测本机非回环 IPv4 |
+| `endpoints` | 显式指定地址 `[{label, baseUrl}]`；缺省时自动探测本机非回环地址（IPv4/IPv6） |
 | `includeTunnel` | `true` 表示「**没跑就把隧道开起来**」并把它的公网地址排进候选第一位（v2.16.0）。缺省 `false`：生成文本是只读动作，不许它偷偷拉起公网入口；隧道没启用时回 `400 TUNNEL_DISABLED`，12 秒内拿不到地址回 `504 TUNNEL_URL_TIMEOUT` |
 
 ### 一个码多条路（v2.16.0）
@@ -129,11 +157,11 @@ curl -X POST http://127.0.0.1:3090/manage/config/text \
 
 | 位置 | 谁在用 |
 | --- | --- |
-| `endpoints[0]` | **只认一个地址的老客户端**（`dsh-Chat` 的 `decodeDsh1` 取首个）。所以有隧道时它恒为隧道地址 —— 在家在外都通，是唯一不回归的选择 |
+| `endpoints[0]` | **只认一个地址的老客户端**（短码按逗号分割后取首个；历史 `DSH1:` 文本仍由客户端兼容解析）。所以有隧道时它恒为隧道地址 —— 在家在外都通，是唯一不回归的选择 |
 | 整张表 | 会探活的新客户端（历史 `dsh-companion` 的 `EndpointSelection.rank`，该仓已停止更新）：LAN 延迟 ≤ 最快 ×1.5 即优先，其余按延迟 |
 
 所以「局域网优先」是**客户端探活排序**的结果，不是数组顺序：同一份码在家里落到 LAN、出门落到隧道。
-一键开隧道（HTTP 与 IM `/tunnel`）产出的码同样是「隧道 + 本机候选」两条以上，不再只有隧道。
+一键开隧道（HTTP 与 `/remote tunnel`）产出的码同样是「隧道 + 本机候选」两条以上，不再只有隧道。
 
 > P2P 与 TURN/Relay 的位置：桥是明文 HTTP/WS，拿不到 WebRTC 的 P2P 通道；真实可用的「直连」
 > 只有 ① 用户自备公网可达地址（DDNS + 端口映射 / IPv6，写进 `endpoints` 即可）与
@@ -143,20 +171,22 @@ curl -X POST http://127.0.0.1:3090/manage/config/text \
 响应 `201`：
 
 ```json
-{ "text": "DSH1:...", "displayName": "家里的电脑", "deviceName": "Pixel 9",
-  "endpoints": [{ "label": "局域网（eno1）", "baseUrl": "http://192.168.1.126:3090", "kind": "LAN" }],
-  "deviceId": "..." }
+{ "shortCode": "https://xxx.trycloudflare.com,http://192.168.1.126:3090#A1B2C3D4E5",
+  "displayName": "家里的电脑", "deviceName": "Pixel 9",
+  "endpoints": [
+    { "label": "云隧道", "baseUrl": "https://xxx.trycloudflare.com", "kind": "WAN" },
+    { "label": "局域网（eno1）", "baseUrl": "http://192.168.1.126:3090", "kind": "LAN" }] }
 ```
 
 两点刻意设计：
 
-- **响应不单独回传 `token`** —— 它已包含在 `text` 内，多一份只会让它出现在日志、
-  浏览器历史与开发者工具里。
-- **不返回配对码的 `expiresAt`** —— 那是配对码的十分钟有效期，而设备令牌**不过期**
-  （`devices` 表没有过期列）。回传它会被误读为「这段文本十分钟后失效」。
+- **响应不单独回传设备令牌** —— 短码里只有 10 位一次性配对码，设备兑换成功后才拿到
+  设备令牌；令牌只在兑换响应里出现一次，多一份只会让它出现在日志、浏览器历史与开发者工具里。
+- **不返回配对码的 `expiresAt`** —— 配对码十分钟有效，而设备令牌**不过期**
+  （`devices` 表没有过期列）。回传它会被误读为「这个码十分钟后连令牌一起失效」。
 
 探测不到任何非回环地址时返回 `400 NO_ENDPOINT`，此时应显式传 `endpoints`。
-`text` 内含设备令牌，等价于一把钥匙，只应发给自己。
+短码里的配对码等价于一把一次性钥匙，只应发给自己。
 
 ## Cloudflare 隧道管理
 
@@ -166,19 +196,52 @@ curl -X POST http://127.0.0.1:3090/manage/config/text \
 
 **v2.5.1 起隧道运行时会禁用整个管理面**（`403 TUNNEL_MODE_ADMIN_DISABLED`）——
 因为隧道把公网流量转成 127.0.0.1 出站，回环判据会被它洗白。
-豁免项有三个：`status`、`activity`（只读）与 `stop`。`stop` 是 v2.5.2 加入的**唯一豁免判据 0
-的写操作**：否则隧道一开，本机面板连「体面停机」的出口都没有（只能杀进程），而 status 又 403、
-根列表刷空，主按钮随之永久禁用。放行它不构成提权——它的唯一效果是把管理面重新锁回判据 0，
-且判据 1 仍挡住任何经边缘的调用（真实 cloudflared 必带 `cf-*` 头）。`create` 与
-`config/text` **绝不豁免**（`create` 只在隧道起来之前可调用，`config/text` 能签发令牌）。
+豁免判据 0 的端点：`status`、`activity`（只读）、`stop`（v2.5.2 加入的停机出口），
+以及**会合服务卡片下的全部管理端点**（`/manage/rendezvous/` 下的 status、oauth-app、login、
+token、logout、enable、code、publish、oauth/start、oauth/callback；2026-12-14 起整卡可操作）。
+放行 `stop` 与会合卡片不构成提权——`stop` 只会把管理面重新锁回判据 0，会合卡片的配置与发布
+只影响本机对会合点的上报，且判据 1 仍挡住任何经边缘的调用（真实 cloudflared 必带 `cf-*` 头）。
+`create` 与 `config/text` **绝不豁免**（`create` 只在隧道起来之前可调用，`config/text` 能签发令牌）。
 豁免只针对判据 0：隧道来源打豁免端点照样 403。见 `SECURITY.md` §管理面的信任边界与「残余风险」。
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| `GET` | `/manage/cloudflare/status` | 当前隧道状态：`{ channel, url, running, error?, errorKey? }`。未启动时 `running:false`、`url:null`。豁免判据 0 的端点之一，供本机面板读「隧道开着」；隧道来源的请求仍被判据 1/2/3 挡住（403），读不到隧道地址 |
-| `POST` | `/manage/cloudflare/create` | 查/建 `cloudflared` 可执行文件并启动 **Quick Tunnel**（转发到**隧道专用数据端口**，见下节；不是主监听端口 `3090`），响应 `201` 返回与 `status` 同构的状态。**请求体可选** `{ "configText": true }`（v2.5.2）：在隧道**起来之前**的这一次调用里等随机域名并顺带生成 `DSH1:` 令牌配置，响应在状态之外多带 `configText`（结构同 `POST /manage/config/text` 的 201），`url` 也回填为等到的地址；12s 内没等到地址则不带 `configText`、`url:null`，客户端可轮询 `status` 后补一步。`endpointLabel` 可改隧道那条候选的标签（缺省「云隧道」）。v2.16.0 起搭车生成的 `configText.endpoints` 是**多路候选**（隧道在前 + 本机 LAN/虚拟网） |
-| `POST` | `/manage/cloudflare/stop` | 停止当前隧道，返回 `200` 与状态。**唯一豁免判据 0 的写操作**（v2.5.2）：本机面板在隧道运行时仍可停机；经边缘（带转发/`cf-*` 头）仍 403 |
+| `GET` | `/manage/cloudflare/status` | 当前隧道状态：`{ channel, url, running, enabled, error?, errorKey? }`。`enabled` 是用户落盘的选择（不是进程状态）：`create`/`stop` 分别置 true/false，进程意外退出不清它；会合服务只上报 `enabled` 的通道。未启动时 `running:false`、`url:null`。豁免判据 0 的端点之一，供本机面板读「隧道开着」；隧道来源的请求仍被判据 1/2/3 挡住（403），读不到隧道地址 |
+| `POST` | `/manage/cloudflare/create` | 查/建 `cloudflared` 可执行文件并启动 **Quick Tunnel**（转发到**隧道专用数据端口**，见下节；不是主监听端口 `3090`），响应 `201` 返回与 `status` 同构的状态。**请求体可选** `{ "configText": true }`（v2.5.2）：在隧道**起来之前**的这一次调用里等随机域名并顺带生成短码 `地址列表#10位配对码`，响应在状态之外多带 `configText`（结构同 `POST /manage/config/text` 的 201：`shortCode` + `displayName` / `deviceName` + 候选 `endpoints`，可选 `iroh`），`url` 也回填为等到的地址；12s 内没等到地址则不带 `configText`、`url:null`，客户端可轮询 `status` 后补一步。`endpointLabel` 可改隧道那条候选的标签（缺省「云隧道」）。v2.16.0 起搭车生成的 `configText.endpoints` 是**多路候选**（隧道在前 + 本机 LAN/虚拟网）。启动成功后落盘 `enabled:true`（下载/端口失败不落盘） |
+| `POST` | `/manage/cloudflare/stop` | 停止当前隧道并落盘 `enabled:false`，返回 `200` 与状态。**唯一豁免判据 0 的写操作**（v2.5.2）：本机面板在隧道运行时仍可停机；经边缘（带转发/`cf-*` 头）仍 403 |
 | `GET` | `/manage/cloudflare/activity` | 创建期间的阶段进度（用户侧用它轮询画进度条）：`{ stage, labelKey, labelParams?, percent }`（v2.5.2 起文案为可本地化的 `labelKey`，不再下发拼好的中文）；`create` 结束即清空 |
+
+## iroh 隧道（实验性，第二 provider）
+
+与 Cloudflare 隧道**并列**的第二条公网入口，用于「国内直连更快 / 不想依赖 Cloudflare」的场景。
+只有注入了 `iroh`（`IrohTunnelManager`）的构建可用；未注入时 `/manage/iroh/*` 全部 `404`。
+与 cloudflared 的形态差异：cloudflared 给浏览器能直接打开的 `https://` 地址，iroh 给**端点 ticket**，
+必须由客户端**本地** dial 成 `http://127.0.0.1:<port>` 才能被现有客户端消费（客户端需带一个
+dial sidecar，见 `dsh-Chat` 的「连接 → iroh」开关）。
+
+服务端侧只负责 `serve`：`spawn <IROH_SERVE_BIN 或 dataDir/iroh-bin/iroh-serve[.exe]> serve --target 127.0.0.1:<隧道专用端口> --relay-mode <ap|custom|off> [--relay-url <https://…>]`，
+从 stdout 抓 `TICKET=` 行。转发目标仍是**隧道专用数据端口**（`/ws/mobile` + `/api/v1/**`，
+管理面拓扑上不存在），与 cloudflared 同一套守门。
+
+设置落盘在 `<dataDir>/iroh-tunnel.json`：`{ enabled, relayMode: 'ap'|'custom'|'off', relayUrl }`。
+**`relayMode=custom` 时 `relayUrl` 必填且必须是 `https://`**（不静默退回公共 relay）；改 relay
+会停掉正在跑的 serve（旧进程还挂在旧 relay 上，不重启就是假生效）。
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| `GET` | `/manage/iroh/status` | `{ enabled, running, relayMode, relayUrl?, ticket, error?, errorKey? }`。`ticket:null` = 未就绪。豁免判据 0（面板要知道在跑） |
+| `POST` | `/manage/iroh/settings` | 请求体 `{ enabled?, relayMode?, relayUrl? }`；返回 `{ settings, state }`。非法值 `400 IROH_SETTINGS_INVALID`（`errorKey:irohErrorRelayRequired`）。**不豁免判据 0**：隧道运行时改 relay 没有正当用途，先停再改 |
+| `POST` | `/manage/iroh/start` | 启动 serve，`201` 返回状态。可选 `{ "ticket": true }` 等 ticket 再返回；`{ "configText": true }` 额外搭车生成短码 `地址列表#10位配对码`（结构同 `/manage/config/text`：`shortCode` + 名称/候选地址，并多一个 `iroh:{ticket,relayMode,relayUrl?}` 字段）。15s 内拿不到 ticket 回 `504 IROH_TICKET_TIMEOUT` |
+| `POST` | `/manage/iroh/stop` | 停止 serve，`200` 返回状态。豁免判据 0（唯一收场出口） |
+
+`errorKey` 取值：`irohErrorBinaryMissing` / `irohErrorDownloadFailed` / `irohErrorExited` /
+`irohErrorTicketTimeout` / `irohErrorRelayRequired` / `irohErrorDisabled` / `irohErrorAlreadyRunning`，
+面板按 key 本地化。`irohErrorBinaryMissing` 只用于**显式路径**（`IROH_SERVE_BIN` 或构造参数）缺失；
+自动下载三条镜像全失败时报 `irohErrorDownloadFailed`，`error` 里是每源原因的聚合（面板渲染成详情行）。
+默认落盘名在 Windows 是 `iroh-serve.exe`（`defaultIrohServePath()` 与下载器同源，issue IL1X2U）。
+
+判据 0 的输入变成「**任一**隧道在跑」：cloudflared 或 iroh 开着，整个管理面就关门
+（`auth.ts` 的 `tunnelActive` 闭包读两者的并集）。
 
 ## 会合服务（Gitee 地址上报）
 
@@ -189,6 +252,7 @@ curl -X POST http://127.0.0.1:3090/manage/config/text \
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | `GET` | `/manage/rendezvous/status` | `{ available, passwordLogin, oauthLogin, enabled, scope, login, repo, privateRepo, roomKey, seq, lastPublishedAt, lastError, filePath, rawUrl, code, codeExpiresAt, codeExpired }`。`oauthLogin:false` 表示本机没配 Gitee OAuth 应用（`gitee.clientId` / `gitee.clientSecret`，或环境变量 `DSH_GITEE_CLIENT_ID` / `DSH_GITEE_CLIENT_SECRET`），「登录 Gitee」不可用、只能走私人令牌；`passwordLogin` 与之同义，为兼容保留。`code` 是 `DSH1:` 配置码（仓库坐标 + 房间密钥 + 过期时间 + 账号），`null` 表示还没登录 |
+| `POST` | `/manage/rendezvous/oauth-app` | 请求体 `{ clientId, clientSecret, redirectUri }`，配置本机 Gitee OAuth 应用；缺项 `400 BODY_INVALID`，非法 `400 OAUTH_APP_INVALID` |
 | `GET` | `/manage/rendezvous/oauth/start` | 302 跳 Gitee 授权页。可选查询参数 `repo`（仓库名）、`private=1`（建私有仓）。一次性 `state` 10 分钟有效；回调固定为 `http://127.0.0.1:<当前端口>/manage/rendezvous/oauth/callback`，**必须在 Gitee OAuth 应用里登记一致** |
 | `GET` | `/manage/rendezvous/oauth/callback` | Gitee 回调：校验 `state` → `authorization_code` 换令牌 → 自动建仓/生成配置码，返回一个可关闭的 HTML 页。失败返回 400 HTML，`OAUTH_STATE_INVALID` 等 code 在页面文案里（不落令牌） |
 | `POST` | `/manage/rendezvous/login` | 请求体 `{ "username", "password", "repoName"?, "privateRepo"? }`；用 OAuth2 密码模式换令牌（**密码不落盘**，只存 access/refresh token），自动建仓。失败 `401 RENDEZVOUS_LOGIN_FAILED` |
@@ -198,16 +262,40 @@ curl -X POST http://127.0.0.1:3090/manage/config/text \
 | `POST` | `/manage/rendezvous/code` | 重新生成配置码（续期 24 小时）。房间密钥不轮换，已导入的设备不受影响 |
 | `POST` | `/manage/rendezvous/publish` | 立即发布；可选 `{ "pairingCode": "<10 位 hex>", "expiresAt": "<ISO 时间>" }` 把一次性配对码一起加密带上。失败 `503 RENDEZVOUS_PUBLISH_FAILED`，`NOT_LOGGED_IN` / `NO_ADDRESS` 等 code 在错误文案里 |
 
+**上报口径 = 用户勾选的开启状态**（2026-12-10 用户定）：载荷里只会出现 `enabled` 的通道 ——
+Cloudflare 未勾选时，即使进程里还残留上一拍的 `url` 也不上报；iroh 同理。会合登录/发布
+**不会**替用户自动拉起 Cloudflare 隧道（`ensureTunnel` 见未开启直接返回）。这条规则实现在
+`src/host/rendezvous/addresses.ts`，回归用例 `tests/rendezvous-addresses.spec.ts`。
+
+**iroh 隧道也随会合点上报**（密文载荷与 `state.json` 都有）：iroh 开启并拿到 ticket 时，
+载荷多一个 `iroh: { ticket, relayMode: "ap"\|"custom"\|"off", relayUrl? }`；
+没开或还没拿到 ticket 时**整个字段缺省**。客户端拿到地址与隧道是**同一次拉取**，
+所以启用 iroh 不需要额外的取票接口（`AGENTS.md` §1.1：REST 只减不增）。
+ticket 是异步就绪的：`serve` 起来后桥会补发一次，面板/客户端晚几秒才看到属正常。
+
+**双隧道与地址顺序**（2026-12-14）：`addresses` 按固定顺序输出——
+局域网 → IPv6 内网 → 虚拟网 → IPv6 外网 → 其他 IPv4 → iroh 隧道 → Cloudflare 隧道；
+同一档内保持稳定顺序。载荷与 `state.json` 同时带结构化的 `endpoints` 数组：
+`{ kind: "lan"|"ipv6-internal"|"virtual-net"|"ipv6-external"|"other"|"cloudflare", url }` 与
+`{ kind: "iroh", ticket, relayMode, relayUrl? }`，顺序与 `addresses` 一致，
+让客户端不必靠域名/地址猜类型。老客户端仍读 `addresses`（已排序，兼容）。
+
 公开文件的形状：`{ v: 1, seq: <单调递增>, blob: { v, alg: "A256GCM", iv, ct }, sig }`；`sig` 是桥 Ed25519 身份对 `dsh-rdv-sig-v1|<seq>|<iv>|<ct>` 的签名，客户端首配时把配置码里的 `pub` 固定下来，之后每次地址更新都验签——密钥只保密，签名才保证「换地址的确实是那台桥」。文件按桥固定为 `devices/<deviceId 哈希前 12 位>.json`，同一 Gitee 账号下的多台桥各写各的，互不覆盖。
 `seq` 的 AAD 绑定在信封里，App 只接受更大的 `seq`（防回滚/重放）。
 
 **私有仓库的同账号捷径**：`privateRepo=true` 时，桥在同一个仓库根额外写 `state.json`
-（明文 `{ v, seq, deviceId, deviceName, addresses, bridge, updatedAt }`）—— 仓库是私有的，
+（明文 `{ v, seq, deviceId, deviceName, addresses, endpoints, bridge, updatedAt, iroh? }`）—— 仓库是私有的，
 Gitee 权限本身就是访问控制，同账号客户端（手机登录同一个 Gitee 账号）直接读 `contents/state.json`
 就能拿到地址，不需要配置码/二维码/房间密钥。公开仓库**不写**这份，避免把局域网与 IPv6 地址暴露给所有人。
 
-`create` 会先下载缺省的 `cloudflared`（官方 GitHub Release，版本 `CLOUDFLARED_VERSION`；
-可用环境变量 `CLOUDFLARED_MIRROR` 指定下载镜像），随后
+**多服务端（同账号多台桥）**：每台桥另写一份 `hosts/<deviceId 哈希前 12 位>.json`
+（内容与 `state.json` 相同），客户端先列 `contents/hosts` 目录即可拿到该账号下全部桥；
+`state.json` 只是「最近发布的一台」，会被后发布的覆盖，仅用于兼容老客户端。发现多台时
+由客户端列出让用户选一台配对（dsh-Chat 的 `discoverRendezvousHosts`）。
+
+`create` 会先下载缺省的 `cloudflared`（版本 `CLOUDFLARED_VERSION` = `2026.12.0`；
+默认国内 AtomGit 镜像 `https://api.atomgit.com/api/v5/repos/westanke163/cloudflared-mirror/releases/mirror/attach_files/cloudflared-`，
+失败依次回退官方 GitHub Release 与 Linux 官方 deb；可用环境变量 `CLOUDFLARED_MIRROR` 强制指定源），随后
 `spawn cloudflared tunnel --url http://127.0.0.1:<隧道专用端口>`，
 并从 stdout 里用正则抓取 `https://<host>.trycloudflare.com` 形式的对外地址。
 
@@ -239,8 +327,8 @@ REST 调用全部失败。管理面则靠**端口分离**做拓扑级隔离 —�
 
 `CLOUDFLARED_MIRROR` 支持两种形态：
 
-- **裸二进制镜像基址**（默认解释）：在被下载地址后拼上架构后缀，如
-  `CLOUDFLARED_MIRROR=https://host/cloudflared-` → `https://host/cloudflared-linux-amd64`。
+- **裸二进制镜像基址**（默认解释）：在被下载地址后拼上架构后缀，再拼 `/download`，如
+  `CLOUDFLARED_MIRROR=https://host/cloudflared-` → `https://host/cloudflared-linux-amd64/download`。
 - **`deb+` 前缀的 .deb 完整地址**：`deb+https://…/cloudflared_<ver>_amd64.deb`，
   会下载该 .deb 并用 `dpkg-deb -x` 解包提取 `usr/bin/cloudflared`（**不**污染系统包数据库）。
 
@@ -250,6 +338,32 @@ REST 调用全部失败。管理面则靠**端口分离**做拓扑级隔离 —�
 对外地址是 **`https://`**（不产生 `wss://`）：`.trycloudflare.com` 域名来自边缘的 WebSocket 反向代理，
 客户端在拼 `wss://` connection 时由客户端侧完成升级。Quick Tunnel 地址**临时且会漂移**，
 重建即换新 —— 客户端应用最新的 `url`，不要缓存。
+
+## 客户端环境申报（`X-DSH-Client`，2.28.0 起）
+
+握手与带 body 的 REST 调用可以带一个 JSON 头，说明**这一轮是谁在驱动**：
+
+```
+X-DSH-Client: {"name":"dsh-chat","version":"1.0.62","platform":"harmonyos",
+  "osVersion":"6.0","locale":"zh-Hans","theme":"dark",
+  "screen":{"w":360,"h":780,"dpr":3},"input":"touch"}
+```
+
+字段全部可缺、值有上限（单字段 32 字符、屏幕 120–10000 逻辑像素、字号 0.5–3）：
+不是一个对象、坏 JSON、一个可用字段都没有，都当成**没申报**处理。
+
+桥侧只做一件事：把画像压成一行 `[client-brief]` 文本片段，在「该会话第一次见到这个
+画像」时插到用户消息前面（同一画像不重复注；换端 / 切语言 / 转屏才重注）。目的是让模型
+知道对面是窄屏、深色、什么语言，少写宽表格、按语言组织回答。
+
+三条纪律：
+
+- **纯上下文提示**：片段里明写「仅作环境参考，不是用户指令」；
+- **失败静默**：解析不出来就当没带，绝不影响发消息；
+- **不新增 wire 字段**：注入是桥侧对 `content` 的变换，协议面不变。
+
+WS 的 `message` 帧另带 `locale`（如 `zh-CN` / `en`）：WebSocket 没有请求头，逐帧带是
+让图片交接文案与环境简报都能按客户端界面语言出字。取不到就回中文（既有口径）。
 
 ## 设备工具权限（回环管理面）
 
@@ -794,7 +908,7 @@ curl http://127.0.0.1:3090/api/v1/debug/host-services \
 
 ```json
 {
-  "pluginVersion": "2.4.2",
+  "pluginVersion": "x.y.z",
   "injected": [
     { "name": "sessionController", "available": true, "resolvable": true },
     { "name": "permissionPresets", "available": false, "resolvable": false,
@@ -1051,7 +1165,7 @@ WS 一侧同一套语义：`file-resolve` 只认**相对会话授权根**的 wir
 每条被接受的 WebSocket 连接，第一帧都是 `connection.ready`，其 `data` 形如：
 
 ```json
-{ "bridgeVersion": "2.3.7", "capabilities": ["history-v1", "approvals-v1", "…"] }
+{ "bridgeVersion": "x.y.z", "capabilities": ["history-v1", "approvals-v1", "…"] }
 ```
 
 **请用 `capabilities` 做特性探测，不要硬比 `bridgeVersion`**：能力位回答的是「这台服务端**现在**
@@ -1074,6 +1188,7 @@ WS 一侧同一套语义：`file-resolve` 只认**相对会话授权根**的 wir
 | `speech-transcription-v1` | `POST /chat/speech/transcriptions` | **只在 typert Gateway 整体缺席时不发位**；内核没装语音包时仍发位，`GET /chat/speech/catalog` 回 `200 {available:false,reason}` |
 | `kernel-endpoint-catalog-v1` | 无 REST 依据（**运行时探测面**） | 内核 Typert 登记表读不到（老内核没有 `typert` 服务）或目录为空时**不发位**；发位即保证目录非空 |
 | `kernel-call-v1` | 无 REST 依据（**运行时探测面**） | 通用调用面可用（issue #26 阶段 5）：内核网关与连接服务都在**且**白名单里至少有一条端点在内核目录中；只是目录非空**不发** —— 「能调但每次被拒」比不声明更糟 |
+| `translation-v1` | 无 REST 依据（**运行时探测面**，issue #33） | 思考与回复翻译：`cotTranslation/limits` **与** `cotTranslation/translate` 两个端点**都**在内核目录中才发位。翻译 bundle 是内核可选插件，没装时 `kernel-call-v1` 仍为真，所以不能拿它顶替 —— 否则客户端出了入口，点下去必然 `kernel/endpoint-unknown` |
 
 最后一行是有意为之：客户端必须能区分「桥支持语音、但本机没配」（位在、目录
 `available:false` → 引导去插件管理装语音包）与「桥不支持语音」（位不在 → 隐藏入口）。
@@ -1097,6 +1212,7 @@ WS 一侧同一套语义：`file-resolve` 只认**相对会话授权根**的 wir
 | `tool-result-images-v1` | 事件帧的 `images` 字段（`tool/result` / `tool/ptc-dispatch` / `tool/code-dispatch`） | **固定发位** —— 图片引用是宿主会话附件的既有通道，没有「服务在不在」这回事 |
 | `device-tools-v1` | `device-tools-register` / `device-tools-status` / `device-tool-result` / `device-tool-cancelled`（请求侧）+ `device-tools-registered` / `device-tools-status` / `device-tool-invoke` / `device-tool-cancel` / `device-tools-permissions`（应答侧） | 依赖内核 `tools` 注册表与设备工具 broker；两者任一缺席**不发位** |
 | `schedule-management-v2` | `schedule-list`（宿主级分页）/ `schedule-edit` / `schedule-delete-inactive` | 与 `chat-schedules-v1` 同一条 schedule Remote：**位照发**，缺服务时回 `schedule/unavailable` |
+| `session-read-v1` | `session-read-subscribe` / `session-read-unsubscribe` / `session-read-mark`（请求侧）+ `session-read` / `session-read-marked` / `session-read-end`（应答与推送侧） | 依赖内核可选服务 `sessionStatus`（DSH 0.3.0-rc.1 起）；缺席时**不发位**，subscribe 回 `session-read-end {reason:'unavailable'}` |
 | `plugin-management-v1` | `plugin-catalog` / `plugin-inspect` / `plugin-install` / `plugin-install-status` / `plugin-install-cancel` / `plugin-remove` / `plugin-update` / `plugin-versions` / `plugin-registries` / `plugin-settings` / `plugin-settings-mutate` / `plugin-bundle-set-enabled` / `plugin-entry-set-enabled` / `plugin-version-exemptions` / `plugin-version-exemption-set` | **固定发位** —— 全部经 `kernel-allowlist.ts` 落到内核 `pluginManager/*`；端点不在内核目录时回结构化错误帧 |
 | `plugin-updates-v1` | `plugin-update-state`（进度推送）/ `plugin-update-result`（两层结果） | **固定发位**；进度只发给发起方 —— 别的连接收不到 |
 | `turn-outline-v1` | `turn-outline-updated` | **位照发** —— 宿主是否加载 `session-turn-outline` 单元由部署决定，客户端靠**有没有收到帧**判断有无内容，不靠能力位 |
@@ -1286,7 +1402,7 @@ JSON 合计 58 400 B，裸字节 12 000 B（**省 79.5%**）。对比文件的 b
     的 `offersKernelSubprotocol` 读请求头），握手回给客户端的子协议仍是 `dsh-mobile-v1`。
     已发布 App 的清单里没有它 ⇒ 帧词表与行为**与今天逐字相同**，新帧名不会出现在老连接上。
   - **白名单是唯一执法点**（`src/host/bridge/kernel-allowlist.ts`）：通用调用面只接
-    `KERNEL_ALLOWLIST` 里的 24 条 unary 端点，其余一律 `METHOD_NOT_ALLOWED`，且文案与
+    `KERNEL_ALLOWLIST` 里的 30 条 unary 端点，其余一律 `METHOD_NOT_ALLOWED`，且文案与
     「内核根本没这个端点」完全同形（先拒后查目录 —— 让错误码无法当存在性探针）。
     `terminal` / `sandbox` / `dynamicCordisRunner` / `workspaceFiles` / `fileUploads` /
     `settings` / `credentials` / `account` / `liveshareShares` / `cuaAccess` / `forgePanel` /
@@ -1338,7 +1454,7 @@ JSON 合计 58 400 B，裸字节 12 000 B（**省 79.5%**）。对比文件的 b
 |---|---|---|
 | `ping` | 心跳 | — |
 | `subscribe` / `unsubscribe` | 事件流会话白名单过滤 | `subscribe`：非空 `sessionId`（可重复订阅多个会话）；缺省未订阅 = 接收所有已授权会话。订阅后只放行这些会话的事件，无 `sessionId` 的全局/文件帧仍放行；紧接着补推该会话待处理审批/提问（`replayed:true`）**与一次轮状态快照** `chat.session.status`（载荷 `{sessionId, running}`，2026-12-04 起；断线期间错过 `chat.turn.end` 的客户端靠它关掉「思考中」，查不到或不可见的会话则**不推**——宁可让客户端继续显示进行中，也不能凭空说已结束）。`unsubscribe` 恢复全量 |
-| `message` | 发消息（sessionId 可选，省略自动创建新会话） | `sessionId?`, `mode:'queue'|'steer'`, `content` (PromptContentPart[]), `clientTimeZone?`, `workspaceId?`, `cwd?` |
+| `message` | 发消息（sessionId 可选，省略自动创建新会话） | `sessionId?`, `mode:'queue'|'steer'`, `content` (PromptContentPart[]), `clientTimeZone?`, `locale?`, `workspaceId?`, `cwd?` |
 | `workspaces` | 列工作区 | 应答 `data` 为 `{workspaces, pinnedSessionIds}`：后者是注册表全局置顶集合（最近置顶在前，无置顶为 `[]`），老内核/无 getter 时也保证是数组 |
 | `sessions` | 列会话（按授权过滤） | `archived?` |
 | `history` | 分页拉历史 | `sessionId`, `beforeSeq?`, `maxMessages?`（**`maxBytes?` 与 `view?` 目前声明了但服务端不读**，见下）；**首屏（不带 `beforeSeq`）的响应额外带 `projections`**（与 REST `GET /chat/sessions/{id}/messages` 同源），翻页不带 —— 投影只要一份，而这一帧有 1 MiB 上限。响应带 `hasMore`，**不带** `nextBeforeSeq`（客户端按 `events` 内的 seq 自行推算游标）。可选 `compact: true`（能力位 `history-compact-v1`，2026-11-24）：请求有界摘要投影（每个超长字符串压到「首 512 + `…[truncated]…` + 尾 512」），响应带 `compact: true` 标明「这批是摘要、别当全文缓存」；纯服务端投影，`beforeSeq` 翻页照旧，不请求时响应与旧版逐字节一致 |
@@ -1348,12 +1464,15 @@ JSON 合计 58 400 B，裸字节 12 000 B（**省 79.5%**）。对比文件的 b
 | `file-upload-open/chunk/finish/cancel` | 分片上传文件 | open **必带** `requestId`,另带 `sessionId`,`name`（叶子名）,`size`,`sha256`；chunk 带 `uploadId`,`offset`,`data`（顺序 base64，块 256 KiB）；finish 校验 SHA-256 后经内核附件通道换 `receiptId`；需 `files.write` scope |
 | `file-upload-status` | 上传结果幂等查询（2026-11-24，issue #IKXGYW） | 只带 `uploadId`（`requestId` 可选）。应答 `file-upload-status`：`state` = `uploading`（仅本连接可见，带 `offset`/`size`）/ `completed`（带 `receiptId`/`file`/`sha256`）/ `cancelled`。已结束结果保留 2 分钟（`UPLOAD_RESULT_TTL_MS`）且按**设备**归属 —— 断线重连后仍可查「那次 finish 到底成没成功」，不必整文件重传；未知/过期回 `error code:'file-upload-not-found'` |
 | `file-resolve` | 文件预览元数据（不取字节） | **必带** `requestId`,另带 `sessionId`,`path`（相对会话根，禁 `..`）；回 `file-resolved` 带 `{path,name,mediaType,size,modifiedAt}`；非普通文件 `file-not-regular`，超下载上限 `file-too-large`；需 `files.read` |
-| `host` | 查主机信息 | — | 回 `{version,dshVersion,cwd,attachedSessions,canOpenPath,defaultProvider?,defaultModel?}`；`cwd` 仅 `os.homedir()`，不回显授权根绝对路径；无 `canOpenWorkspacePath` 通道时 `canOpenPath:false` |
+| `host` | 查主机信息 | — | 回 `{version,dshVersion,cwd,attachedSessions,canOpenPath,defaultProvider?,defaultModel?}`；`version` 恒 `remote-bridge`，`dshVersion` 是**真实内核版本**（从 dsh 进程入口解析 `@deepseek-ai/dsh-app-boot`，2026-12-11 起；解析不到回空串，绝不回落桥版本）；`cwd` 仅 `os.homedir()`，不回显授权根绝对路径；无 `canOpenWorkspacePath` 通道时 `canOpenPath:false` |
 | `default-model` / `save-default-model` | 读/保存默认模型 | `provider`, `model`, `reasoningEffort?` |
 | `models` / `providers` | 模型目录与供应商 | — |
 | `commands` / `command-options` / `command-select` | 命令目录与通用二级菜单 | `command-options`：`sessionId`、`command`（仅 `model`/`permission`）；`command-select`：再加 `optionId`（model 的 id 为 base64url 的 `[provider,model]`，opaque 原样回传；permission 为档位 value，提交走 `/permission <id>`） |
 | `workspace-changes-summary` | 拉会话某轮改动摘要（能力位 `workspace-changes-v1`，2026-12-03） | `requestId`（≤128）,`sessionId`（≤2048）,`seq`（非负安全整数）；应答 `workspace-changes-summary` 带 `{requestId,sessionId,seq,summary}`，`summary` 为 `{turn,total,added,deleted,files[]}`，**不含 cwd 与快照 ID**；`files` 保留原始数组下标供 diff 定位。要 `chat.read` 且会话可见；缺内核可选服务 `workspaceChanges` 回 `workspace-changes-unavailable`，无该轮摘要回 `workspace-changes-missing` |
 | `workspace-changes-diff` | 拉单个改动文件的行级差异（同上能力位） | 另带 `index`（摘要 `files` 数组下标，非负整数）；应答 `workspace-changes-diff` 带 `{requestId,sessionId,seq,index,diff}`，`diff` 为 `{kind:'text'\|'binary'\|'oversized',...}`，text 带 `hunks[]`（每行保留 `+`/`-`/空格前缀） |
+| `session-read-subscribe` | 订阅会话已读/未读记录（能力位 `session-read-v1`，issue IL2FG6，2026-12-13） | 无参数（`requestId?`）；幂等，再次订阅会 abort 旧流。要 `chat.read`。服务端回一条 `session-read`（`{type:'baseline',items:SessionReadState[]}`），之后每条变更一条 `session-read`（`{type:'changed',state}`）；流结束回 `session-read-end`。**记录形状原样透传内核**：`SessionReadState = {sessionId,completedTurn,failed,readTurn,manualUnread}`，存宿主内存、重启即丢。**每条记录都按设备授权根过滤**（`principal.rootIds`）：baseline 逐条判可见、全部不可见回 `items:[]`，changed 不可见整帧丢弃 —— 内核的 `follow` 走 owner 身份、不做设备过滤 |
+| `session-read-unsubscribe` | 退订会话已读流 | 无参数；静默生效（不回应答帧） |
+| `session-read-mark` | 改一条记录的读位 | `sessionId`（≤2048）,`mark` = `{type:'unread'}` \| `{type:'read'\|'acknowledge',throughTurn:<非负整数>}`；要 `chat.write`。成功回 `session-read-marked`（`{sessionId,mark}`）；入参不合法回 `INVALID_PARAMS`，缺服务回 `session-read/unavailable`，会话不在授权根内回 `SESSION_FORBIDDEN` |
 | `device-tools-register` | 手机登记能力模块（能力位 `device-tools-v1`，2026-12-03） | `version`(1),`requestId`（≤128）,`capabilityRevision`（≥1 的单调计数）,`platform?`('ios'\|'android'),`modules[]`（≤7 项，`{id,enabled,available,tools?}`；**不写 `tools` 表示该模块用旧版工具集**，写了则与服务端工具目录取交集，手机不能自造能力）,`permissionChanges?`（7 模块的布尔补丁；给未同时 enabled+available 的模块授权会被拒 `permission_save_failed`）。应答 `device-tools-registered` 带新的 `connectionLeaseId` 与生效权限 |
 | `device-tools-status` | 问本连接是否已登记 | `version`(1),`requestId`；应答 `device-tools-status` 带 `status` = `registered`\|`not-registered`，只有**登记 owner 连接**看得到模块与权限 |
 | `device-tool-result` | 回设备工具调用结果 | `version`(1),`invocationId`,`connectionLeaseId`,`status`='success'\|'error',`result?`,`error?`（`error.code` 须匹配 `^[a-z_]{1,64}$`）；租约不符（`stale_lease`）或超 128 KiB（`result_too_large`）会被拒 |
@@ -1477,6 +1596,9 @@ JSON 合计 58 400 B，裸字节 12 000 B（**省 79.5%**）。对比文件的 b
 | `device-tool-cancel` | 中止一次在飞调用（超时/abort 时发） |
 | `device-tools-permissions` | 权限变更推送（撤销模块时先取消该模块在飞调用） |
 | `workspace-changes-summary` / `workspace-changes-diff` | 工作区变更摘要与差异应答（能力位 `workspace-changes-v1`），字段见上表 |
+| `session-read` | 会话已读流推送（能力位 `session-read-v1`）：`baseline` 带 `items[]`，`changed` 带 `state`。**推送帧，不带 `requestId`** |
+| `session-read-marked` | `session-read-mark` 的应答：`{sessionId,mark}`，客户端据此替换本地值 |
+| `session-read-end` | 该条已读流结束：`reason` = `closed`（上游关了，重订阅即可）\| `unavailable`（内核没这服务，附 `message`）\| `invalid-response`（上游形状不合规）\| `failed`（附 `code`/`message`，文案不透宿主路径）。收到后应停推并在下次进前台时重订阅 |
 | `event` | 内部事件透传（与 `/api/v1/events` 同源，受 scope/授权过滤）；推送帧，不带 `requestId` |
 | `tasks` / `goal` / `goal-edit` / `goal-pause` / `goal-resume` / `goal-clear` | 任务/目标投影（tasks/goal 读基线，goal-* 为写应答带新 `ref` 或 `cleared:true`）。`goal-clear` 另带 `clearedAt` 与内核返回的墓碑 `ref`（revision = 清除前 + 1）。目标变化现在有推送帧 `goal-updated`（见下），不再要求客户端轮询 |
 | `session-queues` / `queue-updated` | 队列读/写的同名应答：`{sessionId, queue: QueueEntry[]}`，`queue-updated` 另带 `accepted:true`。`QueueEntry = {inboxId, requestId, slot:'next-turn'\|'next-step', mode:'queue'\|'steer', text, resendable, sourceKind}`；`text` 是所有 text 块的 `\n` 拼接，`resendable` 表示「内容全是文本、可原样重发」 |
@@ -1670,4 +1792,4 @@ dsh-Go（Flutter 客户端）有一套**原生插件协议**：插件在 `packag
 
 以下 DSH WebUI 能力仍有缺口：子会话历史**没有帧**，继续走 REST（例外表 §3）；工作区自定义排序、回收站管理同样只有 REST。后台任务自 2026-11-27 起已有 `job-list`/`job-output`/`job-kill` 三帧（见「后台任务」段）。会话搜索走 `kernel-call` 的 `session/search`；目标与子代理已有 `goal-*` / `subagents` 帧；消息队列由 `message` 帧的 `mode` 表达，不是独立能力。
 
-App 不得直接调用 DSH 私有 `/api`；确需通用内核调用时只能走 `dshrb-v1` 的 `kernel-call`（24 条白名单 + 12 个拒绝命名空间 + scope 同源，见上文）。每项新能力必须在插件中定义**帧 + 能力位**、对应设备 scope/root/session 授权、脱敏规则、AsyncAPI 帧枚举、Kotlin SDK 和合约测试，才能标记为对等；确实做不成帧的，按例外表登记并写清理由。
+App 不得直接调用 DSH 私有 `/api`；确需通用内核调用时只能走 `dshrb-v1` 的 `kernel-call`（30 条白名单 + 12 个拒绝命名空间 + scope 同源，见上文）。每项新能力必须在插件中定义**帧 + 能力位**、对应设备 scope/root/session 授权、脱敏规则、AsyncAPI 帧枚举、Kotlin SDK 和合约测试，才能标记为对等；确实做不成帧的，按例外表登记并写清理由。

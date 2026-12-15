@@ -51,8 +51,7 @@
 | --- | --- |
 | [CLIENT-INTEGRATION.md](CLIENT-INTEGRATION.md) | **面向客户端开发者**：定时任务帧的形状（七种 `timing` / 三种 `target` / 成功与错误应答 / 常见错误码）、后台任务「重连先拉基线」清单、附件分块上传的进度语义（六端点、块大小、`alreadyReceived` 并发含义）。 |
 | [CAPABILITY-CLIENT-MATRIX.md](CAPABILITY-CLIENT-MATRIX.md) | **能力位 ↔ 客户端消费矩阵**：`BRIDGE_CAPABILITIES` 逐条标注对应帧/端点、`dsh-Chat` 是否消费（文件:行号）与未消费原因，末尾给已消费/未消费/不可消费计数。 |
-| [CLIENT-GAP-INVENTORY.md](CLIENT-GAP-INVENTORY.md) | **客户端接入缺口清单**：桥已提供、dsh-Chat 一次都没碰过的帧与能力位（真缺口 6 项 / 白捡能力位 22 项 / 整组空白 6 组 / 客户端缺的三样基础设施），附建议接入顺序与可复算口径。 |
-| [PIN-AND-UNREAD.md](PIN-AND-UNREAD.md) | **置顶与未读的现状与口径**：置顶的 kernel-call 旧通道与 `session-pin` 帧（实现中）、`workspaces` 的 `pinnedSessionIds`；未读为什么由客户端本地推导、`lastReadSeq` 为何不在协议里、桥暂不承诺哪些字段。 |
+| [PIN-AND-UNREAD.md](PIN-AND-UNREAD.md) | **置顶与未读的现状与口径**：`session-pin` 帧（**自 2.19.0 已发布**，能力位 `session-pin-v1`；老桥回落 kernel-call）、`workspaces` 的 `pinnedSessionIds`；未读为什么由客户端本地推导、`lastReadSeq` 为何不在协议里、桥暂不承诺哪些字段。 |
 
 ## 复盘
 
@@ -68,8 +67,8 @@
 | [ADR-0002](decisions/ADR-0002-authorized-roots.md) | accepted | 使用授权根和相对 wire path |
 | [ADR-0003](decisions/ADR-0003-http-remote-listener.md) | accepted | 独立 listener 允许 HTTP，但默认不远程暴露 |
 | [ADR-0004](decisions/ADR-0004-configurable-listener-endpoint.md) | accepted | 远程绑定 IP/端口由回环管理面配置并失败回滚 |
-| [ADR-0005](decisions/ADR-0005-android-app.md) | accepted | 独立开发原生 Compose Android App，并以版本化 BFF 逐项实现 WebUI 功能对等 |
-| [ADR-0006](decisions/ADR-0006-final-project-split.md) | accepted | 正式版拆分为 `dsh-workspace` 与 `dsh-android-app` 两个独立项目，并从 v1.0.0 开始发布 |
+| [ADR-0005](decisions/ADR-0005-android-app.md) | superseded | 独立开发原生 Compose Android App，并以版本化 BFF 逐项实现 WebUI 功能对等（由三仓拆分 + dsh-Chat（Flutter）取代） |
+| [ADR-0006](decisions/ADR-0006-final-project-split.md) | superseded | 正式版拆分为 `dsh-workspace` 与 `dsh-android-app` 两个独立项目，并从 v1.0.0 开始发布（由三仓拆分 + dsh-Chat（Flutter）取代） |
 | [ADR-0007](decisions/ADR-0007-image-handoff-route.md) | accepted | 图片交接的显示链路并入本插件，只读路由改收「会话 + 裸文件名」，识图路径成为可改设置、出厂默认只读 |
 | [ADR-0008](decisions/ADR-0008-seq-single-meaning.md) | accepted | `seq` 只表示会话持久事件序号；流式 delta 不再输出它（`index` 承载 chunk 位置）——同一字段名不再有两种语义 |
 | [ADR-0009](decisions/ADR-0009-single-winner-interactions.md) | **accepted** | 审批/提问的单胜方：身份比对与迟到响应 `not-pending` 已有；**并行下发**（进入即委托，两端竞速，落败端收走自己的卡）——「abort 下游收起 WebUI 弹窗」仍不可证，由「用户点掉陈旧卡 + 409」兜底 |

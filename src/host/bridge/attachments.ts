@@ -13,8 +13,10 @@ import { ApiError } from '../errors.ts'
 import { DEFAULT_HANDOFF_SUBDIR, HANDOFF_FILE_NAME, HANDOFF_MEDIA_TYPES } from '../image-handoff.ts'
 import { recordFrameHubDropped, recordRpc } from '../metrics.ts'
 import { wireRelative } from '../path-policy.ts'
+import { localeOf } from '../i18n.ts'
 import type { SettingsApiProxy } from '../settings-adapter.ts'
-import type { Dsh02HostServices, ImageAttachmentRefLike, SessionAddressLike } from './kernel-services.ts'
+import { optionalService } from './kernel-services.ts'
+import type { Dsh02HostServices, ImageAttachmentRefLike, ModelControllerLike, SessionAddressLike } from './kernel-services.ts'
 import type { PromptContentPartLike } from './kernel-services.ts'
 import { handoffKeepsMessageDeliverable } from './kernel-deltas.ts'
 import { timeoutSignal, SESSION_DIR_LOOKUP_TIMEOUT_MS } from './rpc.ts'
@@ -253,14 +255,17 @@ async function currentModelSelection(
   // 同上：判定「模型看不看得到图」这一跳也在 prompt 热路径上，必须有上限。
   const baseline = await host.sessionController.projections({ sessionId }, timeoutSignal(SESSION_DIR_LOOKUP_TIMEOUT_MS))
   const selection = baseline?.values?.['modelSelection'] as { lastUsed?: unknown; next?: unknown } | undefined
-  const catalog = await host.sessionController.modelCatalog()
+  // 0.3.0-rc.1 起目录在 `modelController` 上（`sessionController.modelCatalog()` 已删，
+  // 见 issue #36）。取不到就返回 undefined —— 调用方按「不知道模型」走保守分支。
+  const modelController = optionalService<ModelControllerLike>(host, 'modelController')
+  const catalog = modelController === null ? undefined : await modelController.catalog()
   // 字段名必须用对外**wire 视图**的名字：内核 `wire.view` 产出的是 `{ lastUsed, next }`，
   // `next = pending ?? lastUsed`；`pending` 只存在于内部 state，投影对外**没有**这个字段。
   // 早先这里读 `pending`，于是永远 undefined、一路退回 `lastUsed` —— 而 `lastUsed` 是
   // 「上一次真正跑过的模型」：用户刚切到新模型、还没用它跑过一轮时，这里拿到的是**旧模型**。
   // 实测症状：切到纯文本模型 agnes-2.5-flash 后发图，判定读成旧模型、认为「不用插手」，
   // 图片原样交给内核，被内核以 MODEL_DOES_NOT_SUPPORT_IMAGES 拒收。
-  const current = (selection?.next ?? selection?.lastUsed ?? catalog.default) as
+  const current = (selection?.next ?? selection?.lastUsed ?? catalog?.default) as
     | { provider?: unknown; model?: unknown }
     | undefined
   const provider = current?.provider
@@ -313,16 +318,14 @@ async function modelSupportsImages(
  */
 export type HandoffLocale = 'zh' | 'en'
 
-/** 从 `Accept-Language` 里挑一个我们支持的语种；认不出来就是中文。 */
+/**
+ * 从 `Accept-Language` 里挑一个我们支持的语种；认不出来就是中文。
+ *
+ * 实现复用 `host/i18n.ts` 的 [localeOf]：同一件事只留一份判据，
+ * 否则「图片交接认 `en-US`、环境简报只认 `en`」这类分叉迟早要出现。
+ */
 export function handoffLocaleOf(acceptLanguage: string | undefined): HandoffLocale {
-  if (acceptLanguage === undefined) return 'zh'
-  // 形如 `zh-CN,zh;q=0.9,en;q=0.8`：按出现顺序取第一个认识的，尊重客户端排的优先级。
-  for (const tag of acceptLanguage.split(',')) {
-    const language = (tag.split(';')[0] ?? '').trim().toLowerCase()
-    if (language.startsWith('zh')) return 'zh'
-    if (language.startsWith('en')) return 'en'
-  }
-  return 'zh'
+  return localeOf(acceptLanguage)
 }
 
 /**

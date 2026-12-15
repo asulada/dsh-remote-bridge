@@ -60,7 +60,9 @@ export async function manageCloudflare(ctx: RouteCtx): Promise<boolean> {
   }
 
   if (options.tunnels !== undefined && method === 'POST' && pathname === '/manage/cloudflare/stop') {
-    const state = options.tunnels.stop()
+    options.tunnels.stop()
+    // 停止也清掉「开启」偏好：会合服务下一拍就不会再上报这条已经失效的通道。
+    const state = options.tunnels.setEnabled(false)
     options.database.audit('admin', 'loopback-admin', 'cloudflare.stop', undefined, undefined, {}, requestId)
     sendJson(res, 200, state)
     return true
@@ -109,6 +111,15 @@ export function buildConfigText(
     displayName: string
     deviceName: string
     endpoints: ConfigEndpoint[]
+    /**
+     * iroh 隧道（实验性）：客户端启用 iroh 时用它 dial 出本地转发。
+     *
+     * 为什么放在配置文本里而不是让客户端单独请求：配置文本是"我该怎么连"的唯一答案，
+     * 而 iroh 的 ticket 和配对码必须是**同一次**生成的（配对的 scopes/roots 与隧道无关，
+     * 但两条入口分开取会让用户拿到两份互不相干的凭据）。短码 `地址#配对码` 只承载 HTTP
+     * 地址，因此 iroh 只在长码 `DSH1:` 里可用 —— 见 API.md。
+     */
+    iroh?: { ticket: string; relayMode: string; relayUrl?: string }
   } {
     // 端口口径：显式 body.port 优先，其次**实际监听端口**，最后才是 3090 默认值。
     // 用实际端口是因为 LAN 候选只有带对端口才连得上 —— 用户改过监听端口时，
@@ -157,11 +168,20 @@ export function buildConfigText(
     const pairing = options.database.createPairing(rootIds, scopes, undefined, { requestId })
     // 只建配对码、不兑换：设备在手机真的连上来时才落库（见上面的说明）。
     // 兑换发生在客户端 `pair()`：它把配对码换成设备令牌，名字由客户端上报。
+    const irohState = options.iroh?.publicState
+    const iroh = irohState !== undefined && irohState.enabled && irohState.ticket !== null
+      ? {
+        ticket: irohState.ticket,
+        relayMode: irohState.relayMode,
+        ...(irohState.relayUrl === undefined ? {} : { relayUrl: irohState.relayUrl }),
+      }
+      : undefined
     return {
       shortCode: `${endpoints.map((endpoint) => endpoint.baseUrl).join(',')}#${pairing.code}`,
       displayName,
       deviceName,
       endpoints,
+      ...(iroh === undefined ? {} : { iroh }),
     }
   }
 
@@ -211,7 +231,10 @@ export async function createTunnel(options: RouterOptions,
     if (tunnelPort <= 0) {
       throw new ApiError(503, 'TUNNEL_PORT_UNAVAILABLE', 'The tunnel data port is not listening yet. Retry in a moment.')
     }
-    const state = await options.tunnels!.startQuick(exe, tunnelPort)
+    await options.tunnels!.startQuick(exe, tunnelPort)
+    // 起得来才算「用户选择了开启」：落盘偏好供会合服务与下次面板首帧读取。
+    // 放在 startQuick 之后而不是请求入口，下载/端口失败时不会留下一个假勾选。
+    const state = options.tunnels!.setEnabled(true)
 
     // 一键「开隧道并出令牌」（2.5.2）：这次请求发生在隧道**起来之前**，管理面尚未被
     // 判据 0 关门。若调用方请求了 configText，就在这里等随机域名出来并直接带出令牌

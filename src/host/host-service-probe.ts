@@ -75,17 +75,40 @@ export const OPTIONAL_SERVICE_NAMES = [
   'attachments',
   /**
    * `@deepseek-ai/dsh-working-directory`（0.2.1 新增的宿主服务）。
-   * 其 `static inject` 里有 `fs`，而 web profile 没有 `dsh-fs` 这一行，
-   * 所以它在两个版本上都激活不了 —— 列在这里是让探针如实报告「不可用」，
-   * 会话工作目录改走投影只读路线。
+   * 列在这里是让探针如实回答「要接的时候它在不在」，而不是让读代码的人去猜。
+   *
+   * **状态随时可变，别把某一版的结论写死在这里**：0.2.x 时代它的
+   * `static inject` 里有 `fs`，而当时的 web profile 没有 `dsh-fs` 提供者，
+   * 于是服务静默不激活（`dump-config` 里那行还在，但依赖落空的 entry 不激活 ——
+   * 见 `CHANGELOG-DEV.md` 的「关键教训」）。**0.3.0-rc.1 上实测 `available: true`**，
+   * 判据只有探针本身（`GET /api/v1/debug/host-services`）。
+   * 会话工作目录仍走投影只读路线（更省一跳），但这条路已经不是唯一选择。
    */
   'workingDirectory',
   /**
    * `@deepseek-ai/dsh-api-workspace-files`（工作区文件预览与变更监听）。
-   * 同样因 `static inject` 里的 `fs` 在 web profile 上激活不了；
-   * 文件变更监听（A1）因此未实现，留此存照。
+   * 与 `workingDirectory` 同源历史：0.2.x 上因 `fs` 无提供者而激活不了，
+   * 文件变更监听（A1）因此没有落地。**0.3.0-rc.1 上实测 `available: true`**，
+   * A1 从「做不了」变成「可做」—— 但还没做，缺的是实现而不是前提。
    */
   'workspaceFiles',
+  /**
+   * `@deepseek-ai/dsh-api-settings-controller` 的模型目录（DSH `0.3.0-rc.1` 起）。
+   * rc.1 把 `SessionController.modelCatalog()` 删了，目录改由这个服务提供；
+   * 缺失时模型视图与图片交接的模型判定都降级（见 issue #36）。
+   */
+  'modelController',
+  /**
+   * `@deepseek-ai/dsh-client-ui-session-status` 的会话阅读记录（DSH `0.3.0-rc.1` 起）。
+   *
+   * 为什么必须进这份名单：`session-read-v1` 能力位的判据就是这个服务在不在，
+   * 而它**不一定装进每个 profile** —— 老 profile 的 bundle 清单是 0.2.x 时代定下的，
+   * 升级 rc.1 并不会自动把它加进去。2026-12-13 实测就撞上：内核 0.3.0-rc.1、
+   * 桥 3.0.0、代码与单测全绿，但主 profile 里根本没有这个插件，
+   * 于是能力位不发、客户端也就没有未读 —— 而探针当时**看不见**它，
+   * 因为这份名单里没有它（缺席与「没探」在输出上长得一样）。
+   */
+  'sessionStatus',
 ] as const
 
 export type OptionalServiceName = (typeof OPTIONAL_SERVICE_NAMES)[number]

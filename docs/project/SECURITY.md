@@ -253,22 +253,29 @@ path/query 可能带凭据）。`discover` 的 `baseURL` 是临时覆盖、不�
 ### 隧道模式下的规则
 
 - 隧道运行时 `/manage/**` 一律 403（判据 0），管理操作只能在本机 WebUI 做。
-- **例外有三个**：`GET /manage/cloudflare/status`、`/activity`（只读）与
-  `POST /manage/cloudflare/stop`。前两个让面板能读到「隧道开着」这个信号并给出人话提示
+- **例外**：`GET /manage/cloudflare/status`、`/activity`（只读）、
+  `POST /manage/cloudflare/stop`，以及会合服务卡片下的全部 `/manage/rendezvous/*` 端点
+  （status/oauth-app/login/token/logout/enable/code/publish/oauth/start/oauth/callback）。
+  前两个让面板能读到「隧道开着」这个信号并给出人话提示
   （否则隧道一开，连这个信号也 403，面板只剩一个无法解读的失败）。
-- `stop` 是 v2.5.2 加入的**唯一豁免判据 0 的写操作**。起因是真机回归：隧道一开连停机端点
+- `stop` 是 v2.5.2 加入的停机出口；2026-12-14 起会合卡片整卡也豁免判据 0（用户要求隧道开启后
+  卡片内容仍可操作）。起因是真机回归：隧道一开连停机端点
   也 403，本机面板没有任何体面出口（只能杀进程），同时 status 403 导致根列表刷空、主按钮
   永久禁用——「开了就关不掉、按钮全灰」。它不构成提权：①唯一效果是把管理面**重新锁回**
   判据 0（一个让系统更安全、且让隧道自身下线的动作，对隧道外攻击者毫无收益）；
   ②判据 1 仍然生效，真实隧道来源必带 `cf-*` 边缘头，打 stop 照样 403；
   ③`config/text`（能签发令牌）与 `create` 绝不豁免。
-- 豁免**只针对判据 0**。判据 1/2/3 对这三个端点照旧生效，所以隧道来源的请求连状态端点
+- 豁免**只针对判据 0**。判据 1/2/3 对全部豁免端点照旧生效，所以隧道来源的请求连状态端点
   也是 403 —— 它读不到隧道地址（Quick Tunnel 地址本身就是一次对外入口），
   也读不到任何其他东西。「远程能读到 running 但读不到 url」被明确**否决**了：
   那需要为状态端点在判据 1 上再开一个口子，而那正是这次修复要消灭的东西。
   见 `tests/admin-loopback-escalation.spec.ts` 的
   “still refuses a real tunnel caller on the exempt status endpoints” 与
   “lets the LOCAL panel STOP the tunnel … but still blocks edge callers”。
+  2026-12-14 新增回归用例
+  “lets the LOCAL panel operate the whole rendezvous card while a tunnel is active”：
+  在 `tunnelActive=true` 时本机面板对会合卡片全部端点不返回 `TUNNEL_MODE_ADMIN_DISABLED`，
+  带 `cf-connecting-ip` 的边缘调用仍 403，`config/text` 仍 403。
 - 判据 1 里的 **Cloudflare 边缘头**（`Cf-Connecting-IP` / `Cf-Ray` / `Cf-IpCountry` /
   `Cf-Visitor`）是必要的：**cloudflared 的 `httpHostHeader` 默认为空，会把 `Host`
   改写成源站地址**，真实隧道下判据 2 挡不住它。实测确认（
@@ -279,39 +286,48 @@ path/query 可能带凭据）。`discover` 的 `baseURL` 是临时覆盖、不�
 - **issue #26 阶段 0.2 起这条从「规则」变成「拓扑」**：cloudflared 只转到隧道专用数据端口，
   管理面在主端口，两者不在同一个监听上。见下节 §隧道数据面的端口分离。
 
-### IM 命令 `/tunnel` 的信任边界（2.5.2 起）
+<a id="im-command-trust-boundary"></a>
 
-`/tunnel` 是**宿主命令**（`ctx.commands.register`），`open_tunnel_config` 是**工具**
-（`ctx.tools.register`），两者实现同在 `src/host/im-command.ts`、共用同一个
-`ApiRouter.openTunnelForCommand(scope)`。它们让用户把隧道拉起来并取回一行
-`<url1>,<url2>,…#<pairingCode>` 短码（2.17.0 起不再回 `DSH1:` 长文本，issue #28）。
-存在的理由是它绕开了本插件的整个入站面：IM 机器人是**本机主动连出去**的长连接，
-所以「没有隧道」时这条路照样通。
+### 开隧道 / 开远程访问：命令与工具的信任边界（2.5.2 起；2.25.0 起命令并进 `/remote`）
+
+两条能力各有一个宿主命令和一个工具，两两共用同一份执行体：
+
+| 能力 | 宿主命令 | 工具 | 共用实现 |
+| --- | --- | --- | --- |
+| 开远程访问（本机监听 + 配对码） | `/remote [lan\|wan\|all]`、`/remote off` | `open_remote_access` | `ApiRouter.openRemoteForCommand()` → `remote.enable()` / `createPairing()` |
+| 开 Cloudflare 隧道（回短码） | `/remote tunnel [lan\|wan\|tun\|all]` | `open_tunnel_config` | `ApiRouter.openTunnelForCommand(scope)` → `createTunnel()` |
+
+> 2026-12-10 起不再注册独立的 `/tunnel` 命令：它并进 `/remote` 的 `tunnel` 后缀（v2.25.0），
+> 命令面不增宽。本节讲的是这两条能力与它们的判据，与命令叫什么无关。
+
+它们让用户把隧道 / 远程访问拉起来并取回一行 `<url1>,<url2>,…#<pairingCode>` 短码
+（2.17.0 起不再回 `DSH1:` 长文本，issue #28）。存在的理由是它绕开了本插件的整个入站面：
+IM 机器人是**本机主动连出去**的长连接，所以「没有隧道 / 没开远程」时这条路照样通。
 
 两个入口都要有，是因为 `@xmanrui/dsh-im` 5.4.0 的斜杠命令表是**封闭的**（内置 31 条 +
 `/compact` `/clear` `/permission` 三条固定委派，没有通用派发，也从不调用 `commands.list`）：
-IM 里发 `/tunnel` 只会当成普通消息交给智能体。所以命令服务于「能发命令的客户端」，
+IM 里发 `/remote` 只会当成普通消息交给智能体。所以命令服务于「能发命令的客户端」，
 工具服务于「只会说话的 IM 窗口」。
 
 它对管理面判据 **没有任何豁免**，也不新增任何 REST 端点：
 
-- 命令在插件进程内直接调用 `ApiRouter.openTunnelForCommand(scope)`，走的是与
-  `POST /manage/cloudflare/create` **同一套** `createTunnel()` 实现（审计标签为 `im-command`，
-  便于和本机管理面的 `loopback-admin` 分开查）。因此它不需要、也不应该给 `/manage` 开口子。
-- 隧道**已在运行时**复用当前地址出配置文本，不再 `startQuick` —— 这一条同样不是提权：
+- 命令在插件进程内直接调用 `ApiRouter.openTunnelForCommand(scope)` /
+  `openRemoteForCommand(scope)`，走的是与 `POST /manage/cloudflare/create`、
+  `remote.enable()` **同一套**实现（审计标签为 `im-command`，便于和本机管理面的
+  `loopback-admin` 分开查）。因此它不需要、也不应该给 `/manage` 开口子。
+- 隧道**已在运行时**复用当前地址出短码，不再 `startQuick` —— 这一条同样不是提权：
   它签发的新设备令牌与面板上点一次「生成配置文本」完全等价（一样的 scope、一样要落审计）。
 - **能力边界**：只开不停、只收一个地址范围参数（`lan` / `wan` / `tun` / `all`，issue #2）、不读文件。
-  范围参数**只裁剪候选地址**，不构成第二入口：`stop` / `open` 这类动词一律仍是用法错误。
-  `lan` / `wan` 分支连 cloudflared 都不启动（审计记 `cloudflare.pairing`），因此它们
-  **不新增任何入站面**——签出的配对码与面板「生成配对码」同 scope、同审计口径。
-  刻意不提供 `/tunnel stop`：停机已经有面板出口，再开一个远程入口只会把
-  「关掉公网入口」变成一个可被滥用的动作。
+  范围参数**只裁剪候选地址**，不构成第二入口：`stop` / `open` 这类动词一律仍是用法错误
+  （关远程访问用 `/remote off`；停隧道回 WebUI）。`lan` / `wan` 分支连 cloudflared 都不启动
+  （审计记 `cloudflare.pairing`），因此它们**不新增任何入站面**——签出的配对码与面板
+  「生成配对码」同 scope、同审计口径。
 
 > ⚠️ **本命令的身份校验不在本仓**。它依赖 `@xmanrui/dsh-im` 的访问策略
 > （`canExecuteCommands` / `defaultCanExecuteCommands` + allowlist）：非白名单发送者的消息
 > 在 IM 插件里就被拒，根本到不了命令处理函数。因此**部署前提**是机器人保持 allowlist 模式，
 > 且白名单只包含自己。若把机器人设为「允许所有用户执行命令」，本命令就是一个公开的开机按钮 ——
-> 这一点写进 README「在聊天窗口里远程开隧道」一节的告警框。
+> 这一点写进 README「在聊天窗口里开远程访问与隧道」一节的告警框。
 
 ### `/remote` 与 dsh-Go 面板：两条入口、同一份写实现（issue #4 起，#7 修正）
 
@@ -322,7 +338,7 @@ IM 里发 `/tunnel` 只会当成普通消息交给智能体。所以命令服务
   因此 `/remote` 没有比「对智能体说：把远程打开」多给任何东西。它不新增 REST 端点，
   复用 `ApiRouter.openRemoteForCommand()` → `remote.enable()` / `createPairing()`，与面板上点一次
   「开启 + 生成配对码」同一套实现、同一套审计（`listener.enable` / `remote.pairing`，标签 `im-command`）。
-  能力边界：只开不停到 `off` 为止、只收 `lan`/`wan`/`all`、**不启动 cloudflared**、不读文件；`tun` 明确拒绝并指路 `/tunnel`。
+  能力边界：只开不停到 `off` 为止、只收 `lan`/`wan`/`all`、**不启动 cloudflared**、不读文件；`tun` 明确拒绝并指路 `/remote tunnel`。
 - **dsh-Go 面板**（issue #7 起可以写，但只走上面那条实现）：2.18.0 时的判断是「native 路由没有
   回环判据，面板一律不写」。核对 `dsh-go-bridge` 源码后这条不成立 —— 桥接的 native 路由在进
   handler 前过的是 `Connection` 守卫（`lib/index.js` 头注释：与 `/api` 同一套 Host/Origin 栅栏 +
@@ -476,7 +492,7 @@ JSON 转义后同名（`{"a":1,"\u0061":2}`）——REST 侧还要求 body 是**
    `The request body is not valid JSON.`），不回显解析器内部细节（位置、栈、V8 报错）。
    → `tests/wire-json.spec.ts` 对 `reason` 不含解析器细节的断言。
 
-## REST BFF：分块上传 / 定时任务 / 官方语音（2026-10-28 起，未发版）
+## REST BFF：分块上传 / 定时任务 / 官方语音（2026-10-28 起）
 
 这三项原本只在 `/ws/mobile` 上提供，现在有同语义的 `/api/v1` 端点。新增对外端点必须重新过一遍
 信任边界，不能因为「WS 那边已经安全」就默认 REST 也安全：
@@ -781,6 +797,8 @@ wire path 拒绝绝对路径、盘符、UNC、反斜杠、空字节、空段、`
 - 聊天正文和工具输出是用户可见内容，不对其中的自然语言路径做破坏性重写。
 
 ## Android 客户端
+
+> （历史客户端 `dsh-companion`，已停更；现行客户端安全口径见 dsh-Chat AGENTS.md §2。）
 
 - App 允许用户显式连接 `http://`，但连接页和设置持续提示明文令牌风险；不会把 HTTP 静默升级为强制 HTTPS。
 - 设备令牌使用 Android Keystore 中的应用专属 AES-GCM 密钥加密后落盘，不写日志、崩溃报告、剪贴板或明文偏好。

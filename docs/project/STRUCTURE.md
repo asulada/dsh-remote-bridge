@@ -49,7 +49,7 @@ dsh-remote-bridge/
 
 ```
                      ┌──────────────────────────────────────────┐
-  HTTP/SSE/WS 请求 →  │ src/host/server.ts                        │  监听器 + 鉴权装配 + 事件扇出
+  HTTP/WS 请求 →      │ src/host/server.ts                        │  监听器 + 鉴权装配 + 事件扇出
                      │  （RemoteApiServer / attachEmbeddedRoutes）│
                      └───────────────┬──────────────────────────┘
                                      ↓
@@ -75,7 +75,7 @@ dsh-remote-bridge/
     event-bus.ts                进程内事件总线 → server.ts 扇出到 WebSocket
     image-handoff.ts            识图路径设置 + 只读图片路由
     cloudflared.ts              Cloudflare 隧道进程管理
-    config-text.ts              DSH1: 配置文本编解码
+    config-text.ts              有序候选合成、范围过滤、短码组装
     path-policy.ts / root-resolver.ts / all-paths.ts / history-budget.ts / history-questions.ts / wire-json.ts / errors.ts / error-codes.ts
     host-service-probe.ts       注入面探针（观测，不参与业务）
 ```
@@ -143,25 +143,25 @@ host services 之上重建 0.1.x 的 `apiProxy` 面容，让 `chat-adapter` / `s
 | `wire-json.ts` | 出网 JSON 安全序列化（孤立 UTF-16 代理项换 U+FFFD）；入站严格解析（重复键拒绝） |
 | `error-codes.ts` | mobile WS `error` 帧错误码语义表：五组分组 + `retryable` 判定（`sendFrame` 出口统一注入，未知码不写字段） |
 | `path-policy.ts` | 相对路径校验（拒绝绝对路径/盘符/UNC/`..`/Windows 保留名） |
-| `stat-metadata.ts` | 对外时间戳的唯一出口：`modifiedAtOf(stat)` 取整毫秒（`stat.mtimeMs` 在 NTFS 上带小数，wire 上 `modifiedAt` 声明 integer） |
 | `root-resolver.ts` | 绝对路径 → 「属于哪个授权根 + 相对路径」（文件路径侧 `matchAuthorizedRoot*`；会话侧 `matchRoot`/`matchRootResolved`，取最长匹配 + realpath 归一） |
 | `all-paths.ts` | 「授权全部路径」逐设备授权位 + 合成盘符根（`all-paths:D`，不落 roots 表）；`rootsForResolution` 与 `rootsForPrincipal` 分工见文件头 |
 | `history-budget.ts` | 历史响应的字节预算与从最旧端裁剪（防手机端 OOM） |
-| `history-questions.ts` | 「只列每轮用户提问」的抽取与分页扫描（`history-questions-v1` 帧）：判据与客户端正文目录逐字对齐，分页在桥内完成 |
+| `history-questions.ts` | 只列每轮用户提问的窄口（抽取判据 + 桥内翻页，配 `history-questions-v1`） |
 | `listener-config.ts` | 监听地址/端口归一化 |
-| `config-text.ts` | `DSH1:` 配置文本编解码与端点分类 |
+| `config-text.ts` | 有序候选合成、范围过滤、短码组装（`地址列表#10位配对码`）与端点分类 |
 | `image-handoff.ts` | 识图路径设置、文件名词白名单、媒体类型嗅探、只读图片路由 handler |
 | `cloudflared.ts` | `CloudflaredTunnelManager`：cloudflared 二进制下载（择源）与隧道进程管理 |
+| `iroh.ts` | `IrohTunnelManager`：iroh serve 进程管理（ticket、relay 模式设置落盘、错误键） |
 | `host-service-probe.ts` | 注入面探针：记录哪些 host service 真的注入了（**只在 apply 期间采样**） |
 | `dsh-go-panel.ts` | dsh-Go 原生界面（v2.15.0）：只读「接入」面板 + 状态条，读 `server.status` / `CloudflaredTunnelManager.publicState` / `database.listDevices`；挂载点只有 `index.ts`，与设备协议面无交叉 |
 
-### 3.2 `src/client/` —— DSH WebUI 浏览器半边（8 个文件 + `cards/` 下的 9 个卡片文件）
+### 3.2 `src/client/` —— DSH WebUI 浏览器半边（8 个文件 + `cards/` 下的 11 个文件）
 
 | 文件 | 职责 |
 | --- | --- |
 | `index.tsx` | 客户端插件入口：向 `settings.section` 等 slot 注册组件 |
 | `workspace.tsx` | 「📱 手机设置」面板**外壳**：分区常量（`ADMIN_TABS` 4 张 / `ADVANCED_TABS` 2 张）、共享状态（refresh / 隧道 / 通知）、`CardsProvider` 接线。每张卡的内容在 `cards/*.tsx` |
-| `cards/*.tsx` | 每张设置卡一个文件（8 个 .tsx）。`context.ts` 是共享层，`shell.tsx` 是卡片外壳，`shared.tsx` 是跨卡小部件；其余 6 个各是一张卡（上游 2.22.0 删掉插件卡后是这个数） |
+| `cards/*.tsx` | 每张设置卡一个文件（11 个）。`context.ts` 是共享层，`shell.tsx` 是卡片外壳，`shared.tsx` 是跨卡小部件；其余 8 个各是一张卡或分区（app-download / devices / image / iroh / remote / rendezvous / roots / tunnel） |
 | `plugins.tsx` | 插件清单的右侧栏形态：`SidebarRightTabDefinition` + guide 卡片（rc.3 起可 pin），body 复用 `/settings/plugins` |
 | `handoff.tsx` | 图片交接消息 → 真图片（只认用户消息里的行首标记，挂在 `conversation.chat.turnTail` 座位） |
 | `i18n.tsx` | 双语文案与语言 store（`zh-CN` / `en`），跨 slot 同步 |
@@ -176,7 +176,7 @@ host services 之上重建 0.1.x 的 `apiProxy` 面容，让 `chat-adapter` / `s
 | `contracts.ts` | 共享契约类型：`DeviceScope` / `RootView` / `DeviceView` / `FileEntryView` / `WorkspaceEvent` / `Principal` |
 | `version.ts` | `PLUGIN_VERSION`（随版本号同步的唯一出处） |
 
-### 3.4 `tests/` —— 单元与合约测试（125 个 spec）
+### 3.4 `tests/` —— 单元与合约测试（101 个 spec）
 
 按主题分组，**新增测试按这张表找位置**：
 
@@ -185,11 +185,11 @@ host services 之上重建 0.1.x 的 `apiProxy` 面容，让 `chat-adapter` / `s
 | 路由与 HTTP 合约 | `http-api`、`approval-api`、`attachment-api`、`command-api`、`job-api`、`plugin-inventory-api`、`security` |
 | 鉴权与设备 | `database-auth`、`device-revocation`、`pairing-continuity`、`scope-picker`、`websocket-security`、`remote-command`（面板「发码」命令：经 `candidateUrlsFor` 算地址、审计 `via`；网卡用假数据，见 `PITFALLS.md` §测试依赖真实网卡地址） |
 | 内核适配 | `dsh-0.2-bridge`、`chat-adapter`、`settings-adapter`、`history-projections`、`capabilities`、`patch-discipline` |
-| 文件与路径 | `file-service`、`path-policy`、`root-resolver`、`builtin-root`、`builtin-root-real`、`builtin-coexist`、`all-paths`（「授权全部路径」**逐设备授权位**：默认关=旧行为、只对授予的那台生效、合成根的 `..` 逃逸仍被拒、改动落审计） |
+| 文件与路径 | `file-service`、`path-policy`、`root-resolver`、`builtin-root`、`builtin-root-real`、`builtin-coexist` |
 | 图片交接 | `image-handoff`、`client-handoff` |
 | 事件与预算 | `history-budget`、`interaction-replay`、`session-snapshot`、`deliverables`、`wire-json` |
-| 运维脚本与配置 | `config-text`、`listener-config`、`plugin-inventory`、`cloudflared`、`host-service-probe`、`app-qr`、`i18n`、`styles`、`settings-section`（设置页那一节**只登记一次**：切语言不重注册，`label` 交 thunk —— 重注册会让整节出现两份，见 `PITFALLS.md` §重注册槽位换文案：整节重复） |
 | 帧形状与契约对拍 | `frame-fixtures`（三端对拍 golden fixtures：词表机检 + 活体集比对；路径与行尾两处平台口径见 `PITFALLS.md` §CI 矩阵上的跨平台路径规范化假失败） |
+| 运维脚本与配置 | `config-text`、`listener-config`、`plugin-inventory`、`cloudflared`、`host-service-probe`、`app-qr`、`i18n`、`styles` |
 | 发版与推送链路 | `release-tag-push`（跑真的 `scripts/push-all.sh`，远端用本地 bare 仓库冒充；钉住「tag 推送是发版脚本的义务」这条，issue #25） |
 | 数据迁移演练 | `migration-drill`、`purge-drill` |
 
@@ -203,7 +203,6 @@ host services 之上重建 0.1.x 的 `apiProxy` 面容，让 `chat-adapter` / `s
 | `pack-release.sh` / `publish-npm.sh` | 分步打包与 npm 发布 |
 | `push-all.sh` / `setup-remotes.sh` | 三远端推送与命名整理。`push-all.sh` 的 `PUSH_TAGS` 默认 **0**（手工推送默认不推 tag，防误推历史 tag）；要推 tag 显式写 `PUSH_TAGS=1` |
 | `check-project-docs.ts` | **`pnpm docs:check` 的实现**（必需文档、ROADMAP、ADR 索引、坑位双向、根 README、patch inject、本文锚点） |
-| `release-body.mjs` | **Release 正文的唯一取法**：`--version vX` 取 `CHANGELOG-DEV.md` 里该版那一段（同版本多个 `##` 标题时并成一段，取不到就失败）。`release.sh`（Gitee + AtomGit）与 `ci.yml` 都调它 —— 以前三处各写一遍，一起取多，正文越滚越长（`PITFALLS.md` §发版正文带上历史版本） |
 | `generate-app-qr.mjs` | 生成 `src/client/app-qr.ts` |
 | `generate-screenshots.ts` | 生成 `assets/screenshots/`（六张设置面板真实渲染图） |
 | `generate-promo.ts` | 生成 README 首屏与 GitHub social preview，**中英各两张**：`assets/promo-16x9.png` / `.en.png`（1600×900）与 `assets/promo-social.png` / `.en.png`（1280×640）。素材复用上面那批面板截图，只做排版，不另画界面；文案按 locale 抽在 `TEXT` 里，一条命令出全部四张 |
@@ -223,7 +222,7 @@ host services 之上重建 0.1.x 的 `apiProxy` 面容，让 `chat-adapter` / `s
 | `e2e/` | `styles.spec.ts`：渲染真实 DOM 量计算样式，**不需要服务器**，只需 chromium |
 | `assets/` | 面板截图与 QR 图，进发布包（`package.json` 的 `files`） |
 | `artifacts/`、`lib/` | 产物目录，**勿手改** |
-| `.github/workflows/` | 三个工作流：`ci.yml`（`core` 三组合：ubuntu × 双 Node + windows × 24；macOS 全量轮在 `core-macos`，只跑 tag 与手动触发；另有 e2e + 三系统安装冒烟 + Kotlin SDK）、`mirror-sync.yml`（Gitee 主源 → GitHub 从站，每 3 小时）、`publish.yml`（tag `v*` 触发，**可信发布者 / OIDC** 自动发 npm，仓库里不存任何 npm 凭据；前置与配置见 [RELEASE.md](RELEASE.md) §2.1） |
+| `.github/workflows/` | 三个工作流：`ci.yml`（三平台 × 双 Node 矩阵 + e2e + 安装冒烟 + Kotlin SDK）、`mirror-sync.yml`（Gitee 主源 → GitHub 从站，每 3 小时）、`publish.yml`（tag `v*` 触发，**可信发布者 / OIDC** 自动发 npm，仓库里不存任何 npm 凭据；前置与配置见 [RELEASE.md](RELEASE.md) §2.1） |
 
 ---
 
@@ -241,6 +240,8 @@ host services 之上重建 0.1.x 的 `apiProxy` 面容，让 `chat-adapter` / `s
 | `src/host/provider-url-policy.ts` | ≈190 行 | 供应商 baseURL 地址策略（纯函数） |
 | `src/host/device-identity.ts` | ≈200 行 | 设备身份探测（纯函数） |
 | `src/host/cloudflared.ts` | ≈430 行 | 隧道与二进制下载 |
+| `src/host/client-brief.ts` | ≈240 行 | 客户端环境申报（`X-DSH-Client`）解析、一行简报与会话级去重；纯函数 + 一个小 Map |
+| `src/host/i18n.ts` | ≈40 行 | 主机侧语种判据（`Accept-Language` → zh/en）与 `pick`；图片交接与简报共用 |
 | `src/host/tunnel-listener.ts` | ≈215 行 | 隧道专用数据端口（issue #26 阶段 0.2）：端口分离的唯一落点，cloudflared 指向它 |
 | `src/client/workspace.tsx` | ≈473 行 | 面板外壳（拆卡前是 1308 行的巨型组件） |
 | `src/shared/version.ts` | 1 行 | 版本号；与 `package.json`、两站 README、OpenAPI/AsyncAPI 版本同源 |
@@ -281,10 +282,11 @@ host services 之上重建 0.1.x 的 `apiProxy` 面容，让 `chat-adapter` / `s
 | `src/` | dir | 插件全部源码 |
 | `src/index.ts` | file | 插件入口：apply / inject / 生命周期装配 |
 | `src/host/` | dir | 宿主侧实现（HTTP、路由、adapter、持久层） |
-| `src/host/all-paths.ts` | file | 「授权全部路径」**逐设备授权位**（163 行）：`ALL_PATHS_ROOT_PREFIX`/`allowAllPathsFor`/`isAllPathsRootId`/`allPathsRoots`/`syntheticRootFor`/`rootsForResolution`/`rootsForPrincipal` —— 解析面**永远**含盘符合成根（不落 `roots` 表、按会话 id 缓存，与设备无关），放不放行由 `allowAllPathsFor(principal)` 判；越界与符号链接校验仍由 `path-policy.ts` 负责 |
 | `src/host/auth.ts` | file | 设备 token / loopback admin 鉴权与限流 |
 | `src/host/stat-metadata.ts` | file | 文件元数据对外取整（ADR-0013）：`modifiedAtOf(info)` 把 `mtimeMs` 的 100ns 小数 `Math.floor` 成整数毫秒，根解析/文件列表/内容/ETag/WS 传输六处共用 |
 | `src/host/capabilities.ts` | file | 能力位清单与 connection.ready 载荷 |
+| `src/host/client-brief.ts` | file | 客户端环境申报（`X-DSH-Client`）：解析画像、压成一行 `[client-brief]`、按会话去重；坏输入静默退化 |
+| `src/host/i18n.ts` | file | 主机侧语种判据：`localeOf(accept-language)` → zh/en，`pick` 按语种取一句；图片交接与环境简报共用 |
 | `src/host/bff-rest.ts` | file | App 侧 REST BFF 分发（分块上传/定时任务/官方语音九条路由的薄路由层，逻辑在 bff-*.ts） |
 | `src/host/bff-schedule.ts` | file | REST 定时任务（五段 Vixie cron 与 IANA 时区校验、内核记录↔REST cron 视图映射、PATCH 局部更新） |
 | `src/host/bff-speech.ts` | file | REST 官方语音（catalog/transcriptions/config，复用 ws-speech 的上限与归一，缺服务回 200 available:false） |
@@ -296,7 +298,7 @@ host services 之上重建 0.1.x 的 `apiProxy` 面容，让 `chat-adapter` / `s
 | `src/host/bridge/frame-hub.ts` | file | FrameHub 帧中枢（背压/重建）+ SessionEventRelay + wireSessionRegistryRelay（原工厂内联接线） |
 | `src/host/bridge/host-reads.ts` | file | 宿主读取助手：sessionIdOfAgent/sessionIdOf/readArchivedSessionIds/readPinnedSessionIds/createAgentResolver（原工厂内联；pinned 读取为 2026-11-28 会话置顶新增） |
 | `src/host/bridge/kernel-endpoints.ts` | file | 内核端点目录（issue #26 阶段 2）：describeKernelEndpoint/readKernelEndpoints/createKernelEndpointCatalog/readTypertRegistry/kernelCapabilityFlags —— 从 Typert 登记表抄 wire 键与描述，只读、永不抛 |
-| `src/host/bridge/kernel-allowlist.ts` | file | 通用内核调用面的**唯一执法点**（issue #26 阶段 5）：KERNEL_ALLOWLIST（24 条 unary；7 条带 `sessions` 第二维、`session/search` 带结果过滤）/ KERNEL_DENIED_NAMESPACES（terminal·sandbox·dynamicCordisRunner·workspaceFiles·fileUploads·settings·credentials·account·liveshareShares·cuaAccess·forgePanel·agentTeams 永不外放）/ authorizeKernelEndpoint（默认拒绝先于 scope 判定，文案不区分「没这个端点」与「没被允许」）/ requestSession（从 `request.sessionId` 取第二维判据）/ isKernelEndpointAllowed / kernelAllowlistIndex / BRIDGE_OWNED_ENDPOINTS（35 条）/ singlePathViolations —— 单一路径原则的机检入口 |
+| `src/host/bridge/kernel-allowlist.ts` | file | 通用内核调用面的**唯一执法点**（issue #26 阶段 5）：KERNEL_ALLOWLIST（30 条 unary；8 条带 `sessions` 第二维、`session/search` 带结果过滤）/ KERNEL_DENIED_NAMESPACES（terminal·sandbox·dynamicCordisRunner·workspaceFiles·fileUploads·settings·credentials·account·liveshareShares·cuaAccess·forgePanel·agentTeams 永不外放）/ authorizeKernelEndpoint（默认拒绝先于 scope 判定，文案不区分「没这个端点」与「没被允许」）/ requestSession（从 `request.sessionId` 取第二维判据）/ isKernelEndpointAllowed / kernelAllowlistIndex / BRIDGE_OWNED_ENDPOINTS（35 条）/ singlePathViolations —— 单一路径原则的机检入口 |
 | `src/host/bridge/kernel-call.ts` | file | 通用内核调用面的执行器（issue #26 阶段 5）：createKernelCallService —— 授权（scope）→ 幂等回放（键含 endpoint，仅成功入表，读取侧判 24 h）→ 同 callId 在飞行拒绝 → 目录查找 → 本地参数校验 → **第二维**会话可见性（`KernelCallGuard.sessionVisible`；`session/search` 结果再过滤）→ invoke/stream → 归一错误；流式端点收集到 streamFrameLimit（默认 64）帧并带 truncated；30 s 硬截止（`call/timeout`，没声明 cancellation 的端点取消时回 false 而不假装已取消）；endpoints() 只报「白名单 ∩ 目录」 |
 | `src/host/bridge/kernel-invoke.ts` | file | 内核端点调用封装（issue #26 阶段 2）：assertKernelArguments/wrapRequestArgument/kernelCallSignal/requireKernelEndpoint/invokeKernelEndpoint/streamKernelEndpoint/kernelRpcError —— 参数校验文案与内核逐字一致 |
 | `src/host/bridge/kernel-local.ts` | file | 进程内传输（issue #26 阶段 3a / 3b）：createLocalKernelGateway —— 没有 typertGateway 时（单测 / 缺席的可选服务）把同一套端点语义接到宿主服务上，表从 11 条增到 31 条（3b 起承载 workspace 写侧 / settings / credentials，3c 起承载 llm / agentPresets / permissionPresets，3d 起承载 fileUploads / session attachment·prompt / userQuestions.answer，并支持多顶层参与 agent lookup）；`assertWires` 补上与内核同一条「拒多余键」判定；wires 手写，由 tests/kernel-local.spec.ts 在装了内核的机器上与真实描述符比对防漂 |
@@ -312,16 +314,18 @@ host services 之上重建 0.1.x 的 `apiProxy` 面容，让 `chat-adapter` / `s
 | `src/host/chat-adapter.ts` | file | 会话 adapter 的**装配根**（issue #26 阶段 9，92 行）：class 字段 + 构造 + `interface DshChatAdapter` 合并声明 + `Object.assign` 装配五族方法 + re-export 旧导出面 |
 | `src/host/chat-contracts.ts` | file | 会话 adapter 的契约面（issue #26 阶段 9，597 行）：`DshApiProxy` 与全部视图类型/常量（原 13–482 行逐字搬入）+ `ChatAdapterInternals`（五族混入对象的 `this` 类型）+ `unwrapDsh`/`isRecord`/`approvalRisk`/`redactApprovalText`；根匹配（`matchRoot`/`matchRootResolved`）的**实现**在 `root-resolver.ts`，这里只**再导出**（导入路径不变） |
 | `src/host/chat/` | dir | 会话 adapter 按端点族拆的混入模块（issue #26 阶段 9，2026-11-19 自 chat-adapter.ts 拆出）：方法体逐字搬入，`this` 统一 `ChatAdapterInternals` |
-| `src/host/chat/assistant-images.ts` | file | 助手消息图片的上游路线（271 行）：把正文里的 `[Image: source: …]` / `![](…)` 换成 `{type:'image', attachment:{attachmentId}}` 块，字节登记在桥侧索引（内核不认识桥合成 ref）。**本 fork 只跑手机照片那条**（`rememberAssistantImage` ← `phone-photo-store.ts`、`lookupSyntheticAttachment` ← `content.ts` 的 `readAttachment`）；`expandAssistantImages` 是死导出 —— 助手图片走 `media-blocks.ts` 的投影（见该行与 `docs/decisions/2026-12.md`） |
+| `src/host/chat/assistant-images.ts` | file | 助手消息里的图片（258 行）：把正文里的 `[Image: source: …]` / `![](…)` 换成客户端认识的 `{type:'image', attachment:{attachmentId}}` 块，字节登记在桥侧索引（内核不认识桥合成 ref）；`registerAssistantImage`/`lookupSyntheticAttachment`/`splitImageMarkers`/`expandAssistantImages`。**认包装形状**（`{event:{…}}` 与 WS 的 `{type:'event',event:{…}}`）与**纯字符串正文** |
+| `src/host/chat/media-blocks.ts` | file | 媒体块投影（能力位 `media-blocks-v1`，本仓自建；上游旧的 `assistant-media.ts` 不再收）：`mediaRefsInText` / `mediaBlocksOfMessage` / `projectMediaIntoHistory`，历史与实时两路共用 |
 | `src/host/chat/session-cache.ts` | file | 会话列表 / 模型清单短 TTL 缓存（整改项 A/E）：`cachedSessions`(3s)/`cachedModels`(10s)/`invalidateSessions`/`invalidateModels`/`clearCaches`；键含排序后的 rootIds；同键单飞 + 失败退 10 分钟内的上一份（内核慢一拍时抽屉不整片报错） |
-| `src/host/chat/media-blocks.ts` | file | 助手正文的媒体引用投影（307 行，纯文本变换、不碰文件系统）：`MEDIA_BLOCK_MAX_PER_MESSAGE`/`MediaBlockView`/`mediaRefsInText`/`mediaTypeForName`/`baseNameOf`/`mediaBlocksOfText`/`mediaBlocksOfMessage`/`projectMediaIntoHistory`；历史与实时两条路共用（见 API.md「助手回复里的媒体」）。**本仓保留、上游 ADR-0011 未采用** |
 | `src/host/chat/access.ts` | file | 可见性/授权根/事件接入（581 行）：`isSessionAuthorized`/`startEvents` + 私有 `requireSession`/`rememberVisibility`/`requireWorkspace`/`visibleWorkspaces`（async，根匹配走 `matchRootResolved`）/`requireAuthorizedRoot`/`authorizedRoots`/`sessionRootId`/`commandAgent` + `normalizeDshEvent`/`turnFailureOf`/`hasReplyContentOf` |
 | `src/host/chat/content.ts` | file | 会话内容：`prompt`/`uploadAttachment`/`uploadAttachmentStream`/`openAttachment`/`readAttachment`/`openHandoffImage`/`readHandoffImage`（`AttachmentSource` = 路径+size 或字节，ADR-0013） |
 | `src/host/chat/hitl.ts` | file | 审批与提问（374 行）：`listPendingApprovals`/`replayPendingApprovals`/`replayPendingQuestions`/`decideApproval`/`listUserQuestions`/`answerUserQuestion`/`cancelUserQuestion` + 私有 `captureApproval`/`hasPendingApproval` + `publicApproval`/`approvalKey`/`approvalReplayEvents`/`questionReplayEvents` 等纯函数 |
 | `src/host/chat/models-commands.ts` | file | 预设/模型/命令（163 行）：`listAgentPresets`/`listPermissionPresets`/`selectAgentPreset`/`models`/`selectModel`/`listCommands`/`executeCommand` |
 | `src/host/chat/sessions.ts` | file | 会话与工作区读写（599 行）：`listSessions`（可 `cached`）/`listWorkspaces`/`createWorkspace`/`renameWorkspace`/`deleteWorkspace`/`createSessionInWorkspace`/`createSession`/`history`/`subagentHistory`/`cancel`/`renameSession`/`forkSession`/`archiveSession`/`sessionWait`/`sessionProjections` + 私有 `reusableBlankId`/`blankSessionInWorkspace`/`blankSessionAtPath` |
 | `src/host/cloudflared.ts` | file | Cloudflare 隧道与二进制管理 |
-| `src/host/config-text.ts` | file | DSH1 配置文本编解码 |
+| `src/host/iroh.ts` | file | iroh 隧道（实验性第二 provider）：serve 生命周期、relay 设置、ticket 解析 |
+| `src/host/iroh-bin.ts` | file | `iroh-serve` 分发层：按平台拼资产名（linux/darwin/windows × amd64/arm64）、三站（AtomGit→Gitee→GitHub）并发 HEAD 测速择源、下载后较 `sha256` 再原子落盘到 `<dataDir>/iroh-bin/`；`IROH_SERVE_MIRRORS` 可整体覆盖 |
+| `src/host/config-text.ts` | file | 有序候选合成、范围过滤、短码组装 |
 | `src/host/database.ts` | file | node:sqlite 持久层组合根（连接/PRAGMA/迁移装配/跨表族事务，公开方法委托到 db/*.ts） |
 | `src/host/db/` | dir | 持久层按表族拆的模块（2026-10-31 从 database.ts 拆出，issue #5） |
 | `src/host/db/audit.ts` | file | 审计表族 AuditTable（append/list/prune 两段删除；只存 id/时间/动作/详情 JSON） |
@@ -338,15 +342,14 @@ host services 之上重建 0.1.x 的 `apiProxy` 面容，让 `chat-adapter` / `s
 | `src/host/event-bus.ts` | file | 进程内事件总线 |
 | `src/host/file-service.ts` | file | 授权根文件服务 |
 | `src/host/history-budget.ts` | file | 历史字节预算与裁剪 |
-| `src/host/history-questions.ts` | file | 「只列每轮用户提问」帧的抽取与分页扫描（`history-questions-v1`）：`user/message` 判据、`source.kind` 注入过滤、码位截断、`nextBeforeSeq` 游标 |
+| `src/host/history-questions.ts` | file | `history-questions` 帧的抽取与分页扫描（只列每轮用户提问；判据与客户端正文目录逐字对齐） |
 | `src/host/host-service-probe.ts` | file | 宿主服务注入面探针 |
 | `src/host/image-handoff.ts` | file | 识图路径设置与只读图片路由 |
-| `src/host/im-command.ts` | file | IM `/tunnel` 命令：开隧道并回传 DSH1 配置文本（门禁依赖 IM 插件白名单，见 SECURITY.md） |
+| `src/host/im-command.ts` | file | 开隧道的执行体 + `open_tunnel_config` 工具：回 `<地址>#<配对码>` 短码（原 `/tunnel` 命令已并进 `/remote tunnel`；门禁依赖 IM 插件白名单，见 SECURITY.md） |
 | `src/host/job-adapter.ts` | file | 后台任务 adapter |
 | `src/host/listener-config.ts` | file | 监听地址/端口归一化 |
 | `src/host/metrics.ts` | file | 进程内薄指标收集器（计数 + 固定样本环分位数） |
 | `src/host/path-policy.ts` | file | 相对路径校验 |
-| `src/host/stat-metadata.ts` | file | 对外时间戳取整毫秒（`modifiedAtOf`）：`stat.mtimeMs` 带小数，wire 上 `modifiedAt` 是 integer，原样外发会让 Dart 的 `as int?` 抛 `_TypeError` |
 | `src/host/device-identity.ts` | file | 设备身份探测（结构化头优先，UA 兜底判平台） |
 | `src/host/provider-url-policy.ts` | file | 供应商 baseURL 地址策略（私网默认拒绝） |
 | `src/host/retention.ts` | file | audit/idempotency 表的保留期清理调度（策略层，SQL 在 db/audit.ts 与 db/idempotency.ts） |
@@ -358,6 +361,8 @@ host services 之上重建 0.1.x 的 `apiProxy` 面容，让 `chat-adapter` / `s
 | `src/host/routes/` | dir | 路由按 capability 拆的模块（2026-10-31 自 router.ts 拆出，issue #3） |
 | `src/host/routes/chat.ts` | file | chat 域路由块：workspaces/presets/sessions/幂等回放/会话动作/schedules/speech |
 | `src/host/routes/cloudflare.ts` | file | 隧道域：manageCloudflare 路由块 + createTunnel/openTunnelForCommand/buildConfigText/tunnelStateFor |
+| `src/host/routes/iroh.ts` | file | iroh 隧道域：manageIroh 路由块（status/settings/start/stop） |
+| `src/client/cards/iroh.tsx` | file | iroh 隧道分区（开关 / relay 选择 / 启动停止 / ticket），挂在「公网服务」卡内 |
 | `src/host/routes/devices.ts` | file | 设备域路由块：devices/self 与 /manage 设备、配对、访问面管理 |
 | `src/host/routes/files.ts` | file | 文件域：roots/trash/uploads/image 路由块 + requireRoot/authorizedRoots/dispatchEntries/dispatchContent |
 | `src/host/routes/plugins.ts` | file | 插件域路由块：settings/plugins 清单与启停 |
@@ -367,6 +372,7 @@ host services 之上重建 0.1.x 的 `apiProxy` 面容，让 `chat-adapter` / `s
 | `src/host/rendezvous/payload.ts` | file | 会合文件与密文载荷形状：buildPayload/sealFile/openFile/parsePayload |
 | `src/host/rendezvous/gitee.ts` | file | Gitee OpenAPI 最小客户端：密码模式换令牌、刷新、建仓、写文件 |
 | `src/host/rendezvous/service.ts` | file | RendezvousService：令牌与房间配置持久化、立即发布、定时上报、状态 |
+| `src/host/rendezvous/addresses.ts` | file | 会合上报地址口径：只含用户勾选开启的通道（Cloudflare enabled / iroh enabled） |
 | `src/host/routes/registry.ts` | file | 路由注册表：path → handler 一屏总览（有序 first-match-wins，routes 为文档性字面量） |
 | `src/host/routes/settings.ts` | file | 设置域路由块：host-services/providers/models/namespaces/provider 项级读写 |
 | `src/host/routes/shared.ts` | file | 路由上下文 RouteCtx/ApiRouteCtx + 跨块 helper（sendJson/readJson/audit 幂等回放/管道工具） |
@@ -375,7 +381,7 @@ host services 之上重建 0.1.x 的 `apiProxy` 面容，让 `chat-adapter` / `s
 | `src/host/settings-namespace.ts` | file | 通用设置命名空间的写策略、脱敏与 ops 校验（纯函数） |
 | `src/host/tunnel-listener.ts` | file | 隧道专用数据端口监听（issue #26 阶段 0.2）：只绑回环、只放行 `/api/v1/**` 与 `/ws/mobile`，`/manage/**` 与宿主前缀在该端口不存在；进入分派前剥掉 `X-Dsh-Workspace-Admin`，永不产生回环管理员身份 |
 | `src/host/wire-json.ts` | file | 出网 JSON 安全序列化 |
-| `src/host/ws-basic.ts` | file | 移动端网关 WS 基础帧处理器（message/workspaces/sessions/history/history-questions/attachment，与 13 个域处理器同构：每连接一个实例，/ws/mobile；workspaces 应答带 pinnedSessionIds） |
+| `src/host/ws-basic.ts` | file | 移动端网关 WS 基础帧处理器（message/workspaces/sessions/history/attachment，与 13 个域处理器同构：每连接一个实例，/ws/mobile；workspaces 应答带 pinnedSessionIds） |
 | `src/host/ws-commands.ts` | file | 移动端网关 WS 命令域（commands/command-execute、model/permission 通用二级菜单 command-options/select、permission 会话档位切换，/ws/mobile） |
 | `src/host/ws-connection-policy.ts` | file | 移动端网关 WS 连接策略（连接上限判定 + 心跳调度，持 sockets 引用而非副本，/ws/mobile） |
 | `src/host/mobile-channel.ts` | file | 移动端网关分信道判定：通道解析（legacy/control/conversation）、请求/事件/推送三类分流判据、跨道错误帧载荷（wrong-channel） |
@@ -385,9 +391,10 @@ host services 之上重建 0.1.x 的 `apiProxy` 面容，让 `chat-adapter` / `s
 | `src/host/ws-image-transfer.ts` | file | 移动端网关 WS 分块**图片**传输域（会话面：files.read/files.write + 会话归属；image-upload open/finish/cancel 二进制块 spool 落盘+SHA-256+换图片形态凭证，宿主不支持流式时回 fallback=inline-base64；image-download open/read 二进制块下发；/ws/mobile） |
 | `src/host/ws-files.ts` | file | 移动端网关 WS 文件域（file-list、directory-create、file-write/rename/delete、trash-list/trash-restore，授权根内浏览与写/回收站，与 REST 同一 FileService，/ws/mobile） |
 | `src/host/ws-goals.ts` | file | 移动端网关 WS 任务/目标/统计域（tasks/goal/session-stats/context-usage 读会话投影；goal-* 写代理内核 goals Remote，缺失回 unsupported） |
-| `src/host/ws-handler.ts` | file | 移动端网关 WebSocket 总装（/ws/mobile）：子协议 dsh-pair/dsh-auth、鉴权三入口、hello 帧、消息分发、发送/背压路径；6 个基础帧见 ws-basic.ts，连接上限与心跳见 ws-connection-policy.ts |
+| `src/host/ws-handler.ts` | file | 移动端网关 WebSocket 总装（/ws/mobile）：子协议 dsh-pair/dsh-auth、鉴权三入口、hello 帧、消息分发、发送/背压路径；5 个基础帧见 ws-basic.ts，连接上限与心跳见 ws-connection-policy.ts |
 | `src/host/ws-hitl.ts` | file | 移动端网关 WS 人机交互域（approval-response/question-answer，/ws/mobile） |
 | `src/host/ws-host.ts` | file | 移动端网关 WS 主机快照域（host：版本/主目录/附着会话数/默认模型精简版，/ws/mobile） |
+| `src/host/runtime-version.ts` | file | 内核运行时版本探测（从 dsh 进程入口解析 `@deepseek-ai/dsh-app-boot` 版本，供 host 帧 dshVersion）+ 内核基线常量（`MIN_KERNEL_VERSION` = `0.3.0-rc.1`、`LAST_KERNEL_0_2_BRIDGE_VERSION` = `2.28.0`）与无依赖的 `compareKernelVersion`；`apply()` 用它在内核过旧时打引导日志（issue #36） |
 | `src/host/ws-host-services.ts` | file | 可选内核远程服务封装（typertGateway+owner peer，定时任务/语音代理用，缺失即降级） |
 | `src/host/ws-jobs.ts` | file | 移动端网关 WS 后台任务域（2026-11-27）：job-list/job-output/job-kill 三帧（字段与 REST 三条 jobs 等价，会话授权 + scope），JobWatchers 按订阅会话引用计数消费内核 list 流，变化发 event 帧 chat.job.updated / chat.job.finished（只推授权订阅者，无回放） |
 | `src/host/ws-models.ts` | file | 移动端网关 WS 会话模型域（models/select-model，无会话全局目录交 ws-settings，/ws/mobile） |
@@ -412,6 +419,7 @@ host services 之上重建 0.1.x 的 `apiProxy` 面容，让 `chat-adapter` / `s
 | `src/host/ws-schedule.ts` | file | 移动端网关 WS 定时任务域（schedule-*，代理内核 schedule Remote，缺失回 unavailable）；阶段 7 起含五个直通帧（schedule-create/edit/view/run/delete-inactive，`{request}` 原样进内核，同 kind 回 `{ok,value\|error}`） |
 | `src/host/ws-sessions.ts` | file | 移动端网关 WS 会话生命周期域（session-create/cancel/archive/rename/pin/unpin、fork、session-wait、workspace-create/update/delete，/ws/mobile） |
 | `src/host/ws-speech.ts` | file | 移动端网关 WS 官方语音域（speech-*，纯代理内核 speech Remote，4MiB/4并发/180s，缺失回 unavailable） |
+| `src/host/ws-session-read.ts` | file | 移动端网关 WS 会话已读/未读域（session-read-*，代理内核 0.3.0 可选服务 sessionStatus 的 follow/mark，缺失回 session-read-end unavailable） |
 | `src/host/ws-settings.ts` | file | 移动端网关 WS 全局设置域（default-model 全局目录/providers/permission-options，/ws/mobile） |
 | `src/host/ws-team.ts` | file | 移动端网关 WS 智能体团队/子会话域（agent-team/subagents 只读投影 + subagent-history 子会话历史，/ws/mobile） |
 | `src/host/remote-command.ts` | file | IM `/remote` 命令 + `open_remote_access` 工具（issue #4）：不开 WebUI 也能开/关远程访问并签发配对码，附客户端下载入口；`lan`/`wan` 不启隧道 |
@@ -430,11 +438,11 @@ host services 之上重建 0.1.x 的 `apiProxy` 面容，让 `chat-adapter` / `s
 | `src/client/cards/shared.tsx` | file | 跨卡复用的小部件与纯函数（CopyButton / formatBytes / messageOf / apiErrorKey 等） |
 | `src/client/cards/roots.tsx` | file | 根目录卡（高级设置组首位；没有它远程与隧道都被锁死） |
 | `src/client/cards/remote.tsx` | file | 远程访问卡（配对码、权限勾选、操作轮询 poll）；绑定 IP/端口表单 2026-12-04 起不上屏，实际监听从 `status` 读 |
-| `src/client/cards/tunnel.tsx` | file | 外网隧道卡（Cloudflare 快速隧道的开关与进度；底部挂会合服务分区） |
+| `src/client/cards/tunnel.tsx` | file | 公网服务卡（会合服务 → Cloudflare 快速隧道 → iroh；Cloudflare 勾选即启停，带进度） |
 | `src/client/cards/rendezvous.tsx` | file | 会合服务分区（Gitee 登录、二维码、跟随上报），挂在隧道卡里，status/enable/publish 不受 tunnel-mode 管理锁 |
+| `src/client/cards/image.tsx` | file | 识图路径卡（高级设置组；`image_handoff_subdir` 的唯一 UI 入口，上游 2.23.0 删掉后本仓保留） |
+| `src/client/cards/app-download.tsx` | file | App 下载卡（主列表；dsh-Chat 下载二维码与地址，上游 2.23.0 删掉后本仓保留） |
 | `src/client/cards/devices.tsx` | file | 设备卡（已配对手机、权限与吊销、DeviceRow；草稿态非编辑时跟随服务端值） |
-| `src/client/cards/app-download.tsx` | file | App 下载卡（主列表第四张；dsh-Chat 的 GitHub/Gitee 下载页二维码与地址。上游 v2.23.0 删了它，本仓保留 —— 见 CHANGELOG-DEV「合并上游 v2.24.1」） |
-| `src/client/cards/image.tsx` | file | 识图卡（高级设置组第二张；改 `image_handoff_subdir`，1–64 位单段目录名。上游 v2.23.0 只删了入口、后端与 `api.ts` 的 `saveImageSubdir` 都还在，本仓保留） |
 | `src/shared/` | dir | 双端共享契约与版本 |
 | `src/shared/contracts.ts` | file | 共享契约类型 |
 | `src/shared/version.ts` | file | PLUGIN_VERSION |

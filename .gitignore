@@ -38,3 +38,11 @@ reports/
 .chatc/
 .codegraph/
 .memory/
+
+# iroh-serve：Rust 产物目录（991MB 的 target/）与临时暂存目录都不入库；
+# 发布物走 Release 资产（见 docs/project/RELEASE.md §3.5）。
+iroh-serve/target/
+build/
+
+# 调查报告：用户要求所有桥相关调查都放这里，不纳入 git
+调查报告/

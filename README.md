@@ -71,7 +71,7 @@
 ### 环境要求
 
 - 已安装并能正常启动的 DeepSeek Harness WebUI
-- DSH 内核 **`>=0.2.2-rc.1 <0.3.0`**（兼容 `0.2.2-rc.1` 及其后全部 `0.2.x`；schedule 的 create/edit 自 `0.2.2` 起才在内核 Remote 面上，附件读取也依赖 0.2.2 的新语义。历史适配记录见 [DSH 0.2.x 兼容性适配说明](./docs/project/DSH-0.2-COMPAT.md) 与 [DSH 0.2.2 适配调研](./docs/project/DSH-0.2.2-ADAPTATION.md)）。
+- DSH 内核 **`>=0.3.0-rc.1 <0.4.0`**（`0.3.0-rc.1` 把模型目录从 `session` 命名空间搬到 `models`、从 `SessionController` 搬到 `modelController`，属破坏性变更；**内核仍低于 `0.3.0-rc.1` 的部署请继续用上一发布（桥 `v2.24.1-asulada.1`），不要升到本版**。历史适配记录见 [DSH 0.2.x 兼容性适配说明](./docs/project/DSH-0.2-COMPAT.md)）。
   `package.json` 的 `engines.dsh` 已声明同一范围 —— 内核按 semver 裁决，不满足时该插件被**禁用**（宿主进程不退出），用户可按内核提示授予精确版本豁免。
 - Node.js `^22.19.0` 或 `>=24.0.0`
 - 默认端口 `3090` 可用，或准备一个其他端口
@@ -646,7 +646,7 @@ delegate 未决不设超时（两端同寿命，终结「电脑端有、手机�
 schedule 面翻新（远程 create/edit/`expectedUpdatedAt`/暂停恢复，P0-2）、inject 死引用清理
 （P1-3）、`throughSeq` 类型对齐（P1-4），以及 P2 五件套（`session/wait` 长轮询、内置命令
 词条、模型目录推送、附件元数据透出、schedule timing/target 透传）。兼容范围升为
-`engines.dsh >=0.2.2-rc.1 <0.3.0`。**真机复验未做。**
+`engines.dsh` 下限升到 `0.2.2-rc.1`（当时的上界仍是 `0.3.0`）。**真机复验未做。**
 
 **v2.10.1 的验证状态**：81 个测试文件 / **841 个用例**全绿。这一版修两处：审批改为
 「进入即委托 + 两端竞速」（#13，电脑端审批卡不再等 10 分钟超时）与 Cloudflare 隧道 create

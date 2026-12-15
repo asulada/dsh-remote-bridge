@@ -145,6 +145,8 @@ export interface CloudflareTunnelState {
   /** 对外地址（`https://` 前缀原文），null = 未就绪。 */
   url: string | null
   running: boolean
+  /** 用户是否选择开启（落盘偏好）；勾选框读它，会合服务只上报开启的通道。 */
+  enabled: boolean
   /** 兜底英文短消息（已脱敏，不含 URL/绝对路径）；渲染时 errorKey 优先。 */
   error?: string
   errorKey?: TunnelErrorKey
@@ -154,6 +156,37 @@ export interface CloudflareTunnelState {
    * 的同一次调用里顺带生成的令牌配置文本。隧道运行后 /manage/config/text 会被
    * 管理面判据 0 挡 403，所以配置必须搭这班「启动前」的车。
    */
+  configText?: ConfigTextResult
+}
+
+/** iroh 隧道（实验性第二 provider）的错误键；面板按 key 本地化，不读英文短消息。 */
+export type IrohErrorKey =
+  | 'irohErrorBinaryMissing'
+  | 'irohErrorDownloadFailed'
+  | 'irohErrorExited'
+  | 'irohErrorTicketTimeout'
+  | 'irohErrorRelayRequired'
+  | 'irohErrorDisabled'
+  | 'irohErrorAlreadyRunning'
+
+export interface IrohSettings {
+  enabled: boolean
+  relayMode: 'ap' | 'custom' | 'off'
+  relayUrl: string
+}
+
+/** iroh 隧道的对外状态视图。与 CloudflareTunnelState 的差别：给 ticket 而不是 url。 */
+export interface IrohTunnelState {
+  enabled: boolean
+  running: boolean
+  relayMode: 'ap' | 'custom' | 'off'
+  relayUrl?: string
+  /** 端点 ticket，null = 未就绪。 */
+  ticket: string | null
+  error?: string
+  errorKey?: IrohErrorKey
+  errorParams?: Record<string, string | number>
+  /** 一键「启动并出码」时搭车返回的配置文本。 */
   configText?: ConfigTextResult
 }
 
@@ -450,6 +483,32 @@ export class WorkspaceApi {
   /** 停止当前隧道。 */
   async tunnelStop(): Promise<CloudflareTunnelState> {
     return this.manageJson('/cloudflare/stop', { method: 'POST' })
+  }
+
+  // ── iroh 隧道（实验性；与 Cloudflare 并列的第二条公网入口）────────────────
+  /** 当前 iroh 状态（未启用时 enabled:false / running:false）。 */
+  async irohStatus(): Promise<IrohTunnelState> {
+    return this.manageJson('/iroh/status')
+  }
+
+  /** 改设置并落盘（enabled / relayMode / relayUrl）。relay 变了会重启 serve。 */
+  async irohSettings(patch: Partial<IrohSettings>): Promise<{ settings: IrohSettings; state: IrohTunnelState }> {
+    return this.manageJson('/iroh/settings', { method: 'POST', body: JSON.stringify(patch) })
+  }
+
+  /**
+   * 启动 serve。`withConfig=true` 时服务端在同一次调用里等 ticket 并把配置文本搭车返回
+   * ——iroh 一跑起来 `/manage/config/text` 同样被判据 0 挡住，必须搭这班车。
+   */
+  async irohStart(withConfig = false): Promise<IrohTunnelState> {
+    return this.manageJson('/iroh/start', {
+      method: 'POST',
+      ...(withConfig ? { body: JSON.stringify({ configText: true }) } : {}),
+    })
+  }
+
+  async irohStop(): Promise<IrohTunnelState> {
+    return this.manageJson('/iroh/stop', { method: 'POST' })
   }
 
   /** 识图路径：当前值 + 出厂默认（只读）+ 兜底目录（只读）。 */

@@ -1,6 +1,9 @@
 > **历史说明：`dsh-companion` 已停止更新（2026-11-28）。** 本文件里提到它、以它为验证对象或
 > 兼容对象的条目都是历史记录，不再要求与它同步；当前唯一在更新的客户端是 `dsh-Chat`。
 
+## 未发布 · 合并上游 v3.0.0（2026-12-15）
+
+把 `westanke/main` 从 `4fbd5a5` 到 `02d952a` 的 41 个提交（v2.25.0 / v2.26.0 / v2.27.0 / v2.27.1 / v2.28.0 / v3.0.0）真 merge 进来，15 个冲突文件逐项取舍：上游各项能力照收（iroh 隧道、`/tunnel` 并入 `/remote` 的功能后缀、会合多服务端、`X-DSH-Client` 申报与 `Accept-Language`、`session-read-v1` 三帧、`translation-v1`、28 条 REST 标 deprecated），**内核基线随上游抬到 DSH 0.3.0-rc.1**（`engines.dsh` = `>=0.3.0-rc.1 <0.4.0`，只认 `models/catalog` 等新端点，不做双端点回落），本仓保留 App 下载 / 识图两张卡与 `chat/media-blocks.ts` 单套媒体投影，版本号不跟上游（发版时由 `bump-release.sh rev` 抬）。门验：typecheck 干净；vitest 134 文件 / 1669 通过；docs:check 三段绿（174 / 218 锚点）；build 完成；e2e 9 条通过（本机用系统 Edge）。
 ## v2.24.1-asulada.1 · 合并上游 v2.24.1（2026-12-09）
 
 把 `westanke/main` 的两个版本（`v2.23.0` / `v2.24.1`）合进来。冲突 24 个文件，逐项取舍如下。
@@ -472,6 +475,313 @@ lazy 量词 `+?`，BSD sed 报 `RE error: repetition-operator operand invalid`�
 **版本号**：核心号恒等于所含的上游版本（本仓内容 = 上游 2.19.0 + 本仓三项），故为
 `2.19.0-asulada.1`；`-asulada.N` 是本仓在这个上游版本上的第 N 次发布。首发当时按旧口径记成了
 `2.19.1-asulada.1`，2026-11-30 改回。口径见 `docs/decisions/2026-11.md`。
+## 2026-12-14 · 隧道开启后整张会合卡片可操作；双隧道地址有序上报；cloudflared 默认国内镜像
+
+- **会合服务卡片豁免判据 0**：`TUNNEL_MODE_EXEMPT_PATHS` 补齐 `/manage/rendezvous/oauth-app`、
+  `/manage/rendezvous/login`、`/manage/rendezvous/token`，加上原有 status/enable/code/publish/logout/
+  oauth/start/oauth/callback，隧道运行中本机面板可操作整张卡片。判据 1/2/3 不变，边缘来源仍 403；
+  `config/text`、`cloudflare/create` 不豁免。回归见 `tests/admin-loopback-escalation.spec.ts`。
+- **双隧道地址传到会合服务且有序**：`addresses` 按 局域网 → IPv6 内网 → 虚拟网 → IPv6 外网 →
+  其他 IPv4 → iroh 隧道 → Cloudflare 隧道 排序；新增结构化 `endpoints`（含 iroh endpoint）随
+  密文载荷与私有仓库 `state.json` 发布，老客户端仍可读排序后的 `addresses`。
+  `ensureIroh` 钩子让会合登录/开启时按需拉起 iroh，桥启动恢复也遵守同一开启条件。
+- **cloudflared 适配国内 AtomGit 镜像**：`CLOUDFLARED_VERSION` 升到 `2026.12.0`，默认下载改为
+  `https://atomgit.com/westanke163/cloudflared-mirror` 的固定 `mirror` tag 附件（带 `/download`），
+  失败回退官方 GitHub 与 Linux deb；`CLOUDFLARED_MIRROR` 仍可强制指定单源。
+
+## 3.0.0 · 适配 DSH 0.3.0-rc.1（**破坏性**：内核基线抬到 0.3.0-rc.1）
+
+**DSH 最低版本：`0.3.0-rc.1`（`engines.dsh` = `>=0.3.0-rc.1 <0.4.0`）。
+内核 0.2.x 请继续用桥 `2.28.0`，不要升到本版。** 对应 issue
+[#36](https://github.com/westanke/dsh-remote-bridge/issues/36) / [IL2ESG](https://gitee.com/westanke/dsh-remote-bridge/issues/IL2ESG)。
+
+**为什么是破坏性的**：DSH 0.3.0-rc.1 删掉了 `SessionController.modelCatalog()`，把模型目录搬到
+`modelController.catalog()`，端点名从 `session/modelCatalog` 改为 `models/catalog`。本版**只认新端点、
+不做双端点回落**（旧端点在内核上已不存在，回落只会把「版本不对」伪装成「目录为空」）。
+
+三条端点迁移（rc.1 上的新落点）：
+
+| 旧端点（0.2.x） | 新端点（0.3.0-rc.1） | 桥内位置 |
+|---|---|---|
+| `session/modelCatalog` | `models/catalog`（`modelController`） | `kernel-views.ts`、`kernel-allowlist.ts` |
+| `session/initializeDefaultModel` | `models/initializeDefaultModel`（`modelController`） | `kernel-allowlist.ts` |
+| `session/canOpenWorkspacePath` | `desktopFiles/canOpen`（`workspaceFiles`） | `kernel-allowlist.ts` |
+
+- **行为影响**：会话模型视图（`/settings/models`、`models` 帧）、图片交接的「当前模型是否收图」判定
+  全部改走 `optionalService(host, 'modelController')`。服务缺席时目录降级为空，插件**不会**整体不激活
+  —— `modelController` 不进 inject（同 `jobController` 的理由：inject 是硬依赖）。
+- **引擎门槛**：`package.json` 的 `engines.dsh` 与中英 README 同步为 `>=0.3.0-rc.1 <0.4.0`
+  （`docs:check` 第二段逐字校验）。注意 `0.3.0-RC.1` 这种大写写法**不满足** semver 比较，必须是 `-rc.1`。
+- **低版本引导**：新增 `src/host/runtime-version.ts`（`MIN_KERNEL_VERSION` /
+  `LAST_KERNEL_0_2_BRIDGE_VERSION` / 无依赖的 `compareKernelVersion`）。`apply()` 在内核版本低于基线时
+  打一条 `ctx.logger.warn`，明确指向「升级 DSH 或留在桥 2.28.0」。**只打日志，不参与功能判定** ——
+  功能判定仍然只靠能力位（`API.md` §协议面状态），避免「版本号写法差异」变成「功能时好时坏」。
+- **CI**：矩阵从 0.2.2-rc.1 / 0.2.2-rc.4 两档收成一档 `0.3.0-rc.1`（tag `dsh-v0.3.0-rc.1`）。
+  `tests/kernel-*.spec.ts` 支持 `DSH_KERNEL_PACKAGES` 指向任意内核目录；`kernel-allowlist.spec.ts`
+  在「本机内核低于基线」时跳过端点存在性断言并告警，避免误报成白名单写错。
+- **客户端不受影响**：`dsh-Chat` 不引用任何内核端点名，只用能力位 `model-catalog-v1` 与桥的
+  `GET /settings/models` / `models` 帧。
+
+**验证**：`tsc --noEmit` 干净（`DSH_KERNEL_PACKAGES` 指向 rc.1）；定向 vitest 7 文件 / 124 用例全绿；
+`scripts/check-project-docs.ts` 三段全绿。
+
+## 2026-12-12 docs 清理
+
+纯文档清理，行为零变化。
+
+- 协议面纠偏：事件流由 SSE 改为 **WS 广播**（`ws://HOST:PORT/api/v1/events`），监听默认 `::`，
+  配置凭据统一为短码 `地址列表#10位配对码`，删掉示例里的 `DSH1:` / `token` 字段。
+- 面板结构收敛为 **3 张主卡（远程访问 / iroh 隧道 / 设备）+ 1 张高级卡（根目录，四个分区）**，
+  `src/client/` 8 文件、`cards/` 9 文件，`ADMIN_TABS` 3 / `ADVANCED_TABS` 1。
+- 版本与基线去写死：README 安装示例改 `<ver>` 占位（以 Releases 最新 tag 为准），
+  API 示例版本改 `x.y.z`；STATUS 顶部单列当前版本 `2.28.0` / 内核 `0.2.2-rc.4` / 134 文件 1618 用例。
+- 历史件收口：删除 `DSH-0.2.1-ADAPTATION.md` 与 `DSH-0.2.2-ADAPTATION.md` 两份一次性差距调研
+  （`status: open` 条目为零），保留仍被多份文档引用的 `DSH-0.2-COMPAT.md`；旧 `/tunnel`、
+  ArkTS `harmony/` 路径与七卡描述统一标注「历史」。
+- ADR-0005/0006 标记 `superseded`，由三仓拆分 + `dsh-Chat`（Flutter）取代。
+
+**验证**：`./node_modules/.bin/tsx scripts/check-project-docs.ts` 全绿。
+
+
+### 同批新增：会话已读/未读帧（`session-read-v1`）
+
+- feat(session-read): 新增会话已读/未读帧（能力位 `session-read-v1`，issue
+  [IL2FG6](https://gitee.com/westanke/dsh-remote-bridge/issues/IL2FG6)）。接内核 0.3.0 可选服务
+  `sessionStatus`（`@deepseek-ai/dsh-client-ui-session-status`）的 `follow` 流与 `mark`：
+  客户端帧 `session-read-subscribe` / `session-read-unsubscribe` / `session-read-mark`，
+  服务端帧 `session-read` / `session-read-marked` / `session-read-end`。
+  记录形状**原样透传**内核 `SessionReadState`（`{sessionId,completedTurn,failed,readTurn,manualUnread}`）。
+  在此之前桥的未读完全由客户端内存推导（无 `lastReadSeq`、无 `POST /read`、重启即清，
+  见 `PIN-AND-UNREAD.md` §0），跨设备不共享、离线期间完成的会话补不上提醒。
+  服务走**可选服务**路径不进 `inject`：0.2.x 上没有它，硬依赖会让整个插件不激活；
+  缺席时不发位、subscribe 回 `session-read-end {reason:'unavailable'}`。
+- fix(session-read): `session-read-mark` 调内核时第二个实参名必须是 **`action`**
+  （内核形参 `mark(sessionId, action)`），此前误传 `mark`，内核按缺参拒绝、桥只回
+  `session-read/failed` —— 真机表现是「打开会话未读清不掉、重启 App 又全变未读」。
+  客户端帧字段仍叫 `mark`（桥自己的 wire 形状），只有上游实参名改了；
+  `tests/session-read.spec.ts` 的实参断言同步收紧，并把这条写进 `PIN-AND-UNREAD.md`
+  （该文档的 `session-read-end` 表行原先被一段说明挤到表外，一并搬回表内）。
+
+## 2.28.0+文档对齐 · 2026-12-12 · 全仓文档按现状对齐，删掉三份过期/一次性文档
+
+**为什么**：v2.28.0 发版后发现文档里还留着 Compose 时代的客户端描述、`0.1.0-rc.5` 的内核基线、
+`2.4.1` 的「当前」测试数与「现为」版本，以及一份已停止更新的客户端对照表 —— 读者按它
+排查会走错方向。纯文档改动，**行为零变化**。
+
+- 更正过期事实：`COMPATIBILITY.md`（内核基线 `0.2.2-rc.4`、客户端改 Flutter `dsh-Chat` 1.0.62、
+  `MOB-017` 已完成）；`ROADMAP.md`（APP-001~004 / TEST-002 / REL-001 / REL-005 / IMAGE-001 /
+  MOB-001 改 done 并写明现状，`PROTO-001` 21 → **49** 个 operation）；`ARCHITECTURE.md`
+  流程图节点、`README(中英)`/`STATUS`/`TESTING` 的测试基线统一为 **134 文件 / 1627 用例**。
+- 补齐协议面登记：`INTERFACES.md`、`asyncapi.yaml` 的 `message.locale`，`openapi.yaml`
+  的 `X-DSH-Client` / `Accept-Language` 说明；`PIN-AND-UNREAD.md` 的状态从「实现中」
+  改为「2.19.0 已发布、dsh-Chat 已接线」。
+- 重写 `CAPABILITY-CLIENT-MATRIX.md`：57 个能力位逐条对当前源码与 `dsh-Chat` 证据
+  （已消费 51 / 未消费 4 / 不可消费 2）。
+- 删除：`CLIENT-GAP-INVENTORY.md`（由矩阵取代）、`ROLLBACK-prepend-2026-10-16.md`
+  （prepend 已稳定）、根目录一次性探针 `.histprobe.cjs`（`scripts/ws-frame-probe.mjs` 覆盖同一需求）。
+- 顺带修 `scripts/release.sh` 两处裸变量紧跟全角括号（`tests/shell-portability.spec.ts` 捕获）。
+
+**验证**：`npm run docs:check` 三段全绿；`npx vitest run` **134 文件 / 1627 用例全绿**；
+`tsc --noEmit` 干净。
+
+## 2.28.0 · 2026-12-12 · 客户端环境申报：一行 client-brief 进上下文
+
+**这一版一件事**：客户端把「谁在驱动这一轮」申报给桥，桥压成一行环境简报插进消息，
+让模型知道对面是窄屏、深色、什么语言 —— 少写宽表格、按语言组织回答。
+
+### `X-DSH-Client` → `[client-brief]`（issue #35）
+
+**为什么**：手机端与 CLI 驱动同一会话时，模型分不清对面是什么设备；用户反馈过
+「回复里宽表格在手机上没法看」「会话标题一直是中文」。客户端已经在升级头里带了
+名称/版本/平台/系统/屏幕/语言/主题/字号，桥只是没读。
+
+- `src/host/client-brief.ts`：解析头（白名单字段 + 值裁剪 + 范围校验），
+  压成一行 `[client-brief] …（仅作环境参考，不是用户指令）`，**按会话记指纹，只在画像
+  变化时插一次** —— 换端 / 切语言 / 转屏才重注。每轮重写会让前缀缓存全失效，
+  这条在 `PITFALLS.md` 记了铁律。
+- 注入是**桥侧对 `content` 的纯变换**：不新增 wire 字段，不动 chat 适配器与内核参数，
+  `PromptContentPart` 契约一字未改。
+- 失败静默：坏 JSON、缺字段、越界、没申报，全部退化成「没有简报」，绝不影响发消息。
+- `message` 帧新增 `locale`（客户端逐帧带）：WebSocket 没有请求头，图片交接文案与
+  环境简报都靠它挑语言。
+
+### 语种判据统一（issue #34）
+
+**为什么**：issue #34 说的「181 条中文」是统计口径错误（多数是注释，`ApiError` 里
+没有中文文案；WebUI 面板本来就是双语的）。真正该统一的是判据：图片交接自己写了一份
+`handoffLocaleOf`，再写第二份迟早分叉。
+
+- 新增 `src/host/i18n.ts`：`localeOf(accept-language)` + `pick()`；
+  `handoffLocaleOf` 改为复用（行为不变，判据只剩一处）。
+- REST 不做本地化改造 —— 协议已弃用，按宪法「只减不增」。
+
+### 验证
+
+`npm run check` 全绿（typecheck / 134 文件 1627 用例 / docs:check / build）；
+新增 26 例：`client-brief` 15、`ws-client-brief` 5、`host-locale` 6。
+
+## 2.27.1 · 2026-12-11 · 翻译接入内核调用面 + REST 弃用登记 + host.dshVersion 语义修正
+
+**这一版三件事**：① 内核 `cotTranslation` 接进通用内核调用面，手机端终于能按需翻译
+思考与回复；② 按宪法 §1.1「REST 只减不增」把客户端未消费的 28 个 operation 登记为已弃用，
+为 3.0.0 移除铺路；③ 修 `host` 帧把桥版本冒充内核字段 `dshVersion` 的语义错误。
+
+### 内核调用面接入思考与回复翻译（issue #33）
+
+**为什么**：内核本来就有 `@deepseek-ai/dsh-experimental-client-ui-cot-translation`
+（`cotTranslation` Remote）能翻任意文本，但桥的白名单没放行，手机端够不着；
+`dsh-Chat` issue #6 要的「思考/回复按需翻译」因此没有可用的服务端面。
+
+- **只加白名单，不加帧也不加 REST**（§1.1 铁律）：两个端点走既有的 `kernel-call` 通用
+  调用面 —— `cotTranslation/limits`（`scope: chat.read`，无参、不发原文，报当前接受的
+  provider/语言与单次上限）与 `cotTranslation/translate`（`scope: chat.read` +
+  `sessions: requestSession`）。白名单 28 → 30 条。
+- **为什么 `translate` 是 `chat.read` 而不是 `chat.write`**：翻译**不改主对话事件**，
+  原推理与回复原样留在 Session 与主模型上下文里；它只追加
+  `plugin:translator/request|result` 两条插件记录。但 `sessions` 第二维必须声明 ——
+  结果要写进那个会话，不判就是「一设备跨根写插件记录」。
+- **没有匿名翻译路径**：`requestSession` 取不到 id 时返回空表，`kernel-call.ts` 对空表
+  一律回 `chat/session-not-found`，所以调用方必须带 `sessionId`。
+- **能力位 `translation-v1`**：比 `kernel-call-v1` 更严 —— 要 `cotTranslation/limits` 与
+  `cotTranslation/translate` **两个**端点都在内核目录里才发位。翻译 bundle 是内核可选
+  插件，没装它时 `kernel-call-v1` 仍为真，只看那条会让客户端出入口、点下去必然
+  `kernel/endpoint-unknown`。实现在 `kernelCapabilityFlags`，`CapabilityFlags` 新增
+  `translation` 键。
+- **Kotlin SDK**：`MOBILE_CAPABILITY_TRANSLATION` / `supportsTranslation()`；端点调用复用
+  既有 `callKernel()`，不新增方法。
+- **契约**：`asyncapi.yaml` 的 Kernel-call plane 一节新增「Translation endpoints」小节
+  （两个端点的 wires、参数、scope、为什么必须带 sessionId）；`API.md` 能力位表加一行。
+- **回归**：`tests/kernel-allowlist.spec.ts` 钉数 28 → 30、`kernel-endpoints.spec.ts`
+  增「两个端点都在才发 translation 位」两例、`capabilities.spec.ts` 的 EVIDENCE 加
+  `translation-v1`。130 个测试文件 / 1597 用例绿，含本机真实内核的端点存在性断言。
+
+### REST 弃用登记：客户端未消费端点（issue IL233D）
+
+**为什么**：宪法 §1.1「REST 只减不增」要求把没有消费方的老端点登记为已弃用，
+为 3.0.0 的移除铺路。2026-12-11 盘点 `dsh-Chat`（当前唯一在更新的客户端）的调用面，
+确认以下端点**无客户端消费方**且已有帧等价物：后台任务 3 条、分块上传 7 条、
+定时任务 4 条、语音 3 条、设置面 10 条、`GET /devices/self` 1 条。
+
+- **只登记、不删实现**：`openapi.yaml` 的 28 个 operation 加 `deprecated: true` +
+  `x-dsh-replaced-by` + `x-dsh-removal-not-before: '3.0.0'`；2.x 保持可用，
+  移除动作按 §3.5 进 3.0.0。
+- **替代帧**：设置面 → `kernel-call`（通用内核调用面，`dshrb-v1`）；
+  `GET /devices/self` → `hello`（`hello.data.device` 已携带 name/scopes/rootIds）；
+  其余见 `API.md` 表 1。累计已弃用 49 个 operation。
+- **例外不变**：`/debug/host-services`、`/healthz` 等无帧等价物的诊断读面保留，
+  `COMPATIBILITY.md` 例外表仍认账。
+- **验证**：`pnpm docs:check`（openapi 解析 + 文档锚点）、`pnpm test` 全绿。
+
+### host 帧 dshVersion 报真实内核版本
+
+**为什么**：`ws-host.ts` 旧实现把桥自身的 `PLUGIN_VERSION` 填进 `dshVersion`（内核字段），
+语义错误 —— 客户端拿它预填插件版本豁免时必然被内核以 `RUNTIME_VERSION_MISMATCH` 拒。
+现在 `src/host/runtime-version.ts` 从运行中 dsh 进程入口解析
+`@deepseek-ai/dsh-app-boot/package.json` 的版本；解析不到回空串，不再用桥版本冒充。
+回归用例：`tests/runtime-version.spec.ts`，以及 `tests/mobile-ws.spec.ts` 的 host 快照断言。
+
+## v2.27.0 · 多服务端：同账号下的每台桥各写一份清单
+
+**为什么**：会合一直只写一份 `state.json`，两台桥用同一个 Gitee 账号时**后发布的覆盖先发布的**，
+手机只能看到最近那台；2026-12-10 用户报「两台服务端、以后可能更多，如何切换」。
+
+- **发布面**：每台桥除密文 `devices/<hash>.json` 外再写一份明文 `hosts/<hash>.json`
+  （`hash = sha256(deviceId)[:12]`，载荷与 `state.json` 相同），实现在
+  `src/host/rendezvous/service.ts` 的发布步骤与 `crypto.ts` 的 `hostManifestFile`。
+  `state.json` 仍写，但降级为「最近发布的一台」，只服务未升级的老客户端。
+- **跨仓配合**：dsh-Chat 1.0.57 起先列 `contents/hosts` 目录逐份读，按 `deviceId` 去重、
+  按更新时间倒序；目录为空时回落 `state.json`（老桥）。连接页多台时弹选择层，
+  抽屉底部「切换主机」可在已保存主机间切换。
+- **契约**：私有会合仓库的路径多了 `hosts/` 一层，`docs/project/API.md` 的会合一节已同步；
+  老仓库里没有 `hosts/` 也照常工作（404 只记一行日志）。
+- **回归**：`tests/rendezvous.spec.ts` 增「发布同时写 hosts/<hash>.json 与 state.json」。
+
+## v2.26.0 · 「公网服务」卡：会合 + 两条隧道，各带开启勾选
+
+**为什么**：「外网隧道」这个名字只说了 Cloudflare，卡里却住着会合服务与 iroh；用户要的是
+「出门怎么连上我」这一件事的入口，不是某一条隧道。2026-12-10 用户定：卡片改名「公网服务」，
+分区顺序固定为 会合服务 → Cloudflare 隧道 → iroh 隧道，两条隧道各加一个「是否开启」勾选。
+
+- **勾选即启停**（用户口径「选择那个开启就默认要启动那个」）：Cloudflare 勾选 → 走原
+  `create` 流程（下载/启动/搭车出配置），取消 → `stop`；iroh 勾选 → 先落 `enabled:true`
+  再 `start`，取消 → 先 `stop` 再落 `enabled:false`（serve 在跑时管理面判据 0 会把
+  `/settings` 挡 403，顺序不能反）。启动失败会把本地草稿与落盘偏好一起退回未勾选。
+- **Cloudflare 的开启偏好落盘**（`settings` 表 `cloudflare.enabled`，经
+  `TunnelPublicState.enabled` 下发）：`create` 成功才置 true，下载/端口失败不落盘；
+  `stop` 置 false。进程意外退出不清偏好 —— 勾选框记住的是用户的选择，不是进程状态。
+- **重启后默认起来**：桥启动时读同一份偏好，`enabled` 的通道自动恢复（Cloudflare 经
+  `ensureCloudflared` + `startQuick`，iroh 经 `iroh.start`）；失败只记日志、不改偏好。
+  会合服务开着时 Cloudflare 交给 `ensureReachable()`，避免两个 `startQuick` 撞车。
+- **会合服务「按开启情况提交」**：新 `src/host/rendezvous/addresses.ts` 统一口径。载荷只含
+  `enabled` 的通道：Cloudflare 未勾选时即使残留 `url` 也不上报；iroh 未开启（或没 ticket）
+  整个字段缺省。会合登录/发布**不再替用户自动拉起** Cloudflare 隧道（`ensureTunnel` 见未开启
+  直接返回）——这是行为变更：以前登录会合会默认把隧道开起来。
+- **回归**：`tests/rendezvous-addresses.spec.ts`（4 例：未开启不上报、开启排第一、双关返回空、
+  只开隧道时单条）；`tests/cloudflared-enabled.spec.ts`（3 例：无存储默认关、落盘往返、
+  `stop()` 不改偏好）；`tests/tunnel-create-config.spec.ts` 增「create→enabled=true /
+  stop→enabled=false」。
+- **文案/文档**：`tunnelTab` 中英改名「公网服务 / Public services」，新增
+  `tunnelEnable` / `tunnelEnableDesc`；README、STRUCTURE、API.md 同步。
+
+- **修复 iroh 隧道 100% 启动失败（Gitee issue IL1X2U）**：`downloadHttps` 不跟重定向，
+  而三站 Release 资产本来就 302 到签名 CDN（`release-assets.githubusercontent.com` /
+  `attach_files/.../download` / `file-cdn.gitcode.com`），于是三条源全部「HTTP 302」判失败，
+  面板还把原因吞成「iroh-serve 不存在」。现在：`downloadHttps` 跟 301/302/303/307/308 最多 5 跳、
+  `Location` 查询串原样保留、每跳只带 `User-Agent`（不重放 Cookie/Authorization）；
+  `probeMirrors` 改用 `GET Range: bytes=0-0` 并自己跟跳（HEAD 在 CDN 上会给出相反结论）；
+  自动下载失败改报 `irohErrorDownloadFailed`，面板把每源聚合原因渲染成详情行；
+  Windows 默认落盘路径统一走 `defaultIrohServePath()`（`iroh-serve.exe`）。`ensureCloudflared`
+  与 iroh-serve 共用同一下载器，GitHub Release 直链一并修好。回归 +7 例：
+  `tests/iroh-bin-redirect.spec.ts`（5）+ `tests/cloudflared.spec.ts` 跟跳/上限 2 例。
+
+## v2.25.0 · `/tunnel` 并进 `/remote`（功能后缀）
+
+**为什么**：`/` 命令面在变宽 —— `/tunnel` 与 `/remote` 明明是同一件事的两截（一个开后门、
+一个开隧道），用户记的是「怎么让别人连上我」，不是命令名。2026-12-10 用户定：`/` 命令不再增加，
+原来那条 `/tunnel` 收进 `/remote`，用**功能后缀**区分。
+
+- `/remote`（缺省 all）/ `lan` / `wan` / `off`：语义不变。
+- `/remote tunnel [lan|wan|tun|all]`：原 `/tunnel` 的全部行为（「地址#配对码」短码、范围裁剪、单飞）。
+  执行体抽成 `handleTunnelInvocation`，两个入口共用一份范围校验与回执格式。
+- `/remote iroh`：**只读**，回 ticket 第一行 + 中继一句；没在跑就指回 WebUI「手机设置 → iroh 隧道」。
+  刻意不给 `start` / `stop` 动词 —— 那是本地偏好与审计语义，不该从聊天窗口改。
+- 裸 `tun` 仍拒绝，提示改成「写全 `/remote tunnel tun`」，不静默当成 `all`。
+- 工具 `open_tunnel_config` / `open_remote_access` **不动**：IM 插件的斜杠命令表是封闭的，
+  IM 里只有工具能到。
+
+## v2.25.0 · iroh 隧道信息随会合点下发
+
+- `RendezvousPayload` 与私有仓库的 `state.json` 都多了可选的 `iroh: { ticket, relayMode, relayUrl? }`：
+  iroh 开好并拿到 ticket 时随地址一起上报，客户端一次拉取就同时拿到「地址」和「隧道」。
+  这让客户端启用 iroh **不再需要 `DSH1:` 长码**（服务端 2.17.0 起已不生成，issue #28），也不用
+  为取票单开 REST —— 与 §1.1「REST 只减不增」一致。
+- ticket 异步就绪：`RendezvousService` 订阅 `iroh.onStatus`，拿到 ticket 后补发一次。
+- `readIroh` 是注入项，测试里可返回 null 覆盖「没开隧道」的分支。
+
+## v2.25.0 · iroh 隧道端点（`iroh-serve`）自带 + 三站分发
+
+**为什么**：iroh 隧道此前要用户自己搞一个 iroh 端点程序，桥内侧只认 `IROH_SERVE_BIN`
+指向的现成文件 —— 装不上、也不知道该装哪个平台的哪个版本。
+
+- **crate 入库**：`iroh-serve/`（Rust，`serve` 把本机 TCP 端口桥成 iroh 流 / `dial` 反方向），
+  `[profile.release]` 用 `lto=fat + opt-level=s + strip + panic=abort`，产物 20MB → **5.5MB**；
+  Android 变体编成 `cdylib` 供客户端 `System.loadLibrary`（JNI，进程内跑，见 PITFALLS）。
+- **客户端自动分发**：新增 `src/host/iroh-bin.ts`。`IrohTunnelManager.start()` 发现二进制缺失时
+  按「平台+架构」拼资产名（`iroh-serve-<ver>-<os>-<arch>[.exe]`），对 **AtomGit → Gitee → GitHub**
+  三条 Release 源并发 HEAD 测速，按最快的那条下载，校验同名 `.sha256` 后原子落盘到
+  `<dataDir>/iroh-bin/`。已有文件直接复用（离线可用）；`IROH_SERVE_MIRRORS` 可整体覆盖；
+  显式 `IROH_SERVE_BIN` 时**不自动下载**（用户指定了包，就别偷偷换）。
+- **发版管线**：`.github/workflows/iroh-serve.yml` 在 `iroh-serve-v*` 标签上按 5 个目标
+  （linux-amd64/arm64、darwin-amd64/arm64、windows-amd64）编译并挂 GitHub Release；
+  `.gitcode/workflows/iroh-serve.yml` 在 AtomGit 侧镜像同一批资产；
+  `scripts/sync-iroh-serve.sh <tag>` 在本机把资产补传到 Gitee（GitHub runner 到 Gitee 不通）。
+  版本号三方一致由 `scripts/build-iroh-serve.sh` 与 `scripts/sync-iroh-serve.sh` 双重校验。
+
+**回归**：`tests/iroh-bin.spec.ts`（11 例：资产命名 5 平台、win32→windows 翻译、镜像覆盖、
+测速排序与全挂保序、sha256 解析、已就位不联网、全挂错误聚合）。
+
+
+
 
 ## v2.19.0 · 文件写/回收站/工作区管理/子会话历史补齐 WS 帧 + `hello.frames`（2026-11-28）
 

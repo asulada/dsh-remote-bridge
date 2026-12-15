@@ -68,10 +68,10 @@
 
 - **`Origin` 缺失仍放行是刻意的**：它不再构成信任来源，真正确立信任的是判据 0/1/2。
   翻严只会打死 `curl` 与本机脚本调试，挡不住隧道（隧道流量先撞判据 0）。
-- **豁免判据 0 的端点**：`GET /manage/cloudflare/status|activity`（只读、无副作用）与
-  `POST /manage/cloudflare/stop`（v2.5.2 起，唯一豁免的写操作——它只会把管理面重新锁回，
-  且判据 1 仍挡住边缘调用）。前两个让本机面板读到「隧道开着」这个信号；判据 1/2/3 对三者
-  **照旧生效**，所以隧道来源的请求连它们也是 403（读不到隧道地址、也停不了隧道）。
+- **豁免判据 0 的端点**：`GET /manage/cloudflare/status|activity`（只读、无副作用）、
+  `POST /manage/cloudflare/stop`（停机出口），以及会合服务卡片下的全部
+  `/manage/rendezvous/*` 管理端点（status/oauth-app/login/token/logout/enable/code/publish/oauth/start/oauth/callback；
+  隧道开启后整卡可操作）。判据 1/2/3 对全部豁免路径**照旧生效**，隧道来源的请求仍是 403。
   详见 `SECURITY.md` §管理面的信任边界。
 - 隧道模式下 `POST /manage/cloudflare/create` 与 `POST /manage/config/text` **仍然 403**
   （create 只能在隧道起来之前调用；config/text 能签发令牌，绝不豁免）。一键「开隧道并出令牌」
@@ -125,19 +125,23 @@
 | GET | `/api/v1/chat/sessions/{sessionId}/commands` | `scope:chat.read` | 斜杠命令清单 | `router.ts` commandsRoute 块 |
 | POST | `/api/v1/chat/sessions/{sessionId}/commands` | `scope:chat.write` | 执行命令 | 同上 |
 
-**宿主命令 `/tunnel` 与工具 `open_tunnel_config`（2.6.0 起）** 都不在上表里：它不是 REST 路由，而是注册进内核命令表
+**隧道入口（2.6.0 起，2026-12-10 起并入 `/remote tunnel`）** 与工具 `open_tunnel_config` 都不在上表里：它不是 REST 路由，而是注册进内核命令表
 （`ctx.commands.register`，全局层）的一条人类命令，供 IM 适配器（`@xmanrui/dsh-im`）在聊天窗口里直接执行。
 语义：开 Cloudflare 隧道 → 等随机域名 → 回**一行短码 `<url1>,<url2>,…#<pairingCode>`**（候选地址表与配置文本同源 `composeCandidates`：隧道在前、其后 LAN/虚拟网；配对码 10 位 hex、10 分钟、单次；工具返回 `{addresses, pairingCode, expiresAt}`，`addresses` 为逗号分隔）；
 隧道已在运行时复用当前地址。**2.18.0 起接受一个地址范围参数**（`lan` / `wan` / `tun` / `all`，缺省 `all`，issue #2）：`filterCandidatesByScope()` 只裁剪回哪几条地址，`lan`/`wan` 不启动 cloudflared（审计记 `cloudflare.pairing`），`tun`/`all` 才建隧道（审计记 `cloudflare.create`，meta 带 `scope`）；范围筛完为空回可读错误而不是一行残码。**刻意不回 `DSH1:` 长文本**：400+ 字符单行经 IM 转发会掉字符，令牌变成库里不存在的一枚（issue #28）。
-两者共用 `ApiRouter.openTunnelForCommand()`；命令给「能发 `/tunnel` 的客户端」，
+两者共用 `ApiRouter.openTunnelForCommand()`；命令给「能发斜杠命令的客户端」，
 工具给「IM 里只会说自然语言」的场景（dsh-im 的斜杠命令表封闭，无通用派发）。
-实现 `src/host/im-command.ts`，宿主侧入口 `ApiRouter.openTunnelForCommand(scope)`（与 `POST /manage/cloudflare/create`
-共用 `createTunnel()`）；审计 `action=cloudflare.create`、来源标签 `im-command`。
+实现 `src/host/im-command.ts`（`handleTunnelInvocation` 是共用执行体），宿主侧入口
+`ApiRouter.openTunnelForCommand(scope)`（与 `POST /manage/cloudflare/create` 共用 `createTunnel()`）；
+审计 `action=cloudflare.create`、来源标签 `im-command`。
+**2026-12-10 起没有独立的 `/tunnel` 命令**（用户定：`/` 命令不增加，用功能后缀），写法是 `/remote tunnel [lan|wan|tun|all]`。
 
 **宿主命令 `/remote` 与工具 `open_remote_access`（issue #4 起）** 同样不在 REST 表里：不打开 WebUI 也能开启远程访问并取配对码。
-`/remote [lan|wan|all|off]`（缺省 `all`；`off`/`close`/`stop` 关闭）；工具收 `{action?: 'enable'|'disable', scope?: 'lan'|'wan'|'all'}`。
+`/remote [lan|wan|all|off|tunnel|iroh]`（缺省 `all`；`off`/`close`/`stop` 关闭；
+`tunnel [范围]` = 原 `/tunnel`；`iroh` = 只读隧道状态与 ticket）；工具收 `{action?: 'enable'|'disable', scope?: 'lan'|'wan'|'all'}`。
 回执形状与 `/tunnel` 一致：第一行 `<url1>,<url2>…#<pairingCode>`（**原样回给用户**），第二行注明范围/监听位置/有效期，
-关时只报监听位置。**`tun` 明确不接受**：要公网隧道用 `/tunnel`；本命令**不启动 cloudflared**（家用访问不该依赖它能否下载，见 issue #1）。
+关时只报监听位置。**裸 `tun` 明确不接受**：要公网隧道写全 `/remote tunnel tun`；本命令**不启动 cloudflared**（家用访问不该依赖它能否下载，见 issue #1）。
+`/remote iroh` 只读（`IrohTunnelManager.publicState`）：回 ticket 第一行 + 中继一句；没在跑就指回 WebUI「手机设置 → iroh 隧道」，不开不停。
 未开启时走 `remote.enable(rootIds, DEFAULT_DEVICE_SCOPES, scope)` 并用 operation 的 `pairingCode`/`pairingUrls`
 （审计 `listener.enable`）；已开启时直接 `createPairing()` 补齐新码（审计 `remote.pairing`）。没有授权根目录时先报错，不改监听。
 实现 `src/host/remote-command.ts`，宿主侧入口 `ApiRouter.openRemoteForCommand(scope, via?)` / `closeRemoteForCommand()`；
@@ -188,7 +192,7 @@
 | GET / POST | `/manage/roots` | 列/加授权根 |
 | DELETE | `/manage/roots/{rootId}` | 删授权根 |
 | GET | `/manage/devices` | 设备清单 |
-| PATCH / DELETE | `/manage/devices/{deviceId}` | 改 scope/root/**逐设备的「授权全部路径」位**（`{allowAllPaths}` 可单独给，也可与权限合并；只带它时落 `device.allow_all_paths` 审计）· **只改名**（`{name}`）· 撤销（直接删行） |
+| PATCH / DELETE | `/manage/devices/{deviceId}` | 改 scope/root、**只改名**（`{name}`）· 撤销（直接删行） |
 | POST | `/manage/pairings` | 生成配对码 |
 | POST | `/manage/config/text` | 生成**一行短码** `<url1>,<url2>,…#<pairingCode>`（`{shortCode, displayName, deviceName, endpoints}`；只建配对码、不预建设备，2.17.0 起不再回 `DSH1:` 长文本） |
 | POST | `/manage/remote/enable` · `/disable` | 开关远程监听 |
@@ -198,7 +202,8 @@
 | DELETE | `/manage/trash/{trashId}` | 彻底删除回收站条目 |
 | GET / HEAD | `/manage/cloudflare/status` · `/activity` | 隧道状态与活动（豁免判据 0，供本机面板读取；判据 1/2/3 仍生效） |
 | POST | `/manage/cloudflare/create` | 建隧道（仅隧道未运行时；可选 body `configText:true` 搭车返回同一行短码） |
-| POST | `/manage/cloudflare/stop` | 停隧道（**唯一豁免判据 0 的写操作**；判据 1/2/3 仍生效，边缘调用 403） |
+| POST | `/manage/cloudflare/stop` | 停隧道（豁免判据 0 的停机出口；判据 1/2/3 仍生效，边缘调用 403） |
+| GET / POST | `/manage/rendezvous/*` | 会合服务卡片（豁免判据 0 整卡可操作；判据 1/2/3 仍生效，边缘调用 403） |
 
 ---
 
@@ -312,7 +317,7 @@
   ② 审批/提问的**主动推送走 `event` 帧**（`chat.approval.*` / `chat.userQuestions/*` 载荷），
   不是 `approval-requested` / `question-requested` 这类专用 kind；③ `connection-resync-required`
   是真帧（反压溢出后提示全量重同步）。
-- `message` 帧：`sessionId` 可选（省略自动建会话）、`mode:'queue'|'steer'`、`content`（PromptContentPart[]，图片 Base64 无 `data:` 前缀）、`clientTimeZone`、`workspaceId`/`cwd`。
+- `message` 帧：`sessionId` 可选（省略自动建会话）、`mode:'queue'|'steer'`、`content`（PromptContentPart[]，图片 Base64 无 `data:` 前缀）、`clientTimeZone`、`locale?`（客户端语言，为空时桥按 `Accept-Language` 兜底，见 `API.md:351`）、`workspaceId`/`cwd`。
 - `history` 帧：`beforeSeq`/`maxMessages`（`maxBytes`/`view` 虽在类型里声明但**服务端不读**，字节上限是服务端固定的 2 MiB，见 `API.md` 的 `history` 帧脚注）；响应带 `hasMore`，**不带** `nextBeforeSeq`。
 - `history-questions` 帧（2026-12-02，能力位 `history-questions-v1`，`history-questions.ts`）：**只列每轮的用户提问**，回 `{sessionId, questions(升序), hasMore, nextBeforeSeq?, scannedPages}`，条目 `{seq,time,text,images?,truncated?}`。抽取判据（`source.kind` 缺省或 `user`、`{event:{…}}` 双层包装、parts 里的 `image`/`media` 只计数）与客户端 `dsh-Chat` 的正文目录逐字对齐；分页在桥内完成（内部每页 200 条 + `compact` 投影，默认 32 页 / 上限 200 页，默认 1000 条 / 上限 2000 条），要 `chat.read`。
 - HITL：`question-answer` / `question-cancel` / `approval-response` 由客户端发起；`questions`（只读，2026-11-27）拉会话待处理提问的**并集**（本桥前台接管 + 内核 `continued`），与 REST `GET /chat/sessions/{id}/questions` 同一实现，供重连后补齐、替掉那条 3.0.0 要删的 REST；**待处理项的推送走 `event` 帧**（`chat.userQuestions/*` / `chat.approval.*` 载荷），`outcome: 'allowed-once'|'rejected'`，**不支持始终允许**；重放待处理项 `replayed=true`，客户端按 `approvalId`/`callId` 去重。
@@ -410,7 +415,6 @@ export class ApiRouter {
 export interface Dsh02HostServices        // 全部宿主服务的结构类型集合
 export function createDsh02ApiProxy(ctx: Dsh02HostServices, options): DshApiProxy
 export async function readHandoffImageFile(ctx, roots, fallbackDir, subdir, sessionId, name)
-export async function resolveHandoffImageFile(ctx, roots, fallbackDir, subdir, sessionId, name)  // 只解析白名单/体积，不读字节
 export function normalizePermissionCatalog(raw: unknown)
 export const FALLBACK_PERMISSION_CATALOG
 export function projectionsOf(...) / export async function readSessionProjections(...)
@@ -435,34 +439,16 @@ export type PromptContentPartLike / FileUploadsLike / AttachmentStoreLike / Sess
 | --- | --- |
 | `chat/access.ts` | `isSessionAuthorized` / `startEvents` + 私有 `requireSession` / `rememberVisibility` / `requireWorkspace` / `visibleWorkspaces`（Promise，根匹配走 `matchRootResolved`） / `requireAuthorizedRoot` / `authorizedRoots` / `sessionRootId` / `commandAgent` |
 | `chat/sessions.ts` | `listSessions` / `listWorkspaces` / `listWorkspaceState` / `createWorkspace` / `renameWorkspace` / `deleteWorkspace` / `createSessionInWorkspace` / `createSession` / `history` / `subagentHistory` / `cancel` / `renameSession` / `forkSession` / `archiveSession` / `pinSession` / `unpinSession` / `sessionWait` / `sessionProjections` |
-| `chat/content.ts` | `prompt` / `uploadAttachment` / `uploadAttachmentStream` / `readAttachment` / `readHandoffImage` / `openAttachment` / `openHandoffImage` |
+| `chat/content.ts` | `prompt` / `uploadAttachment` / `uploadAttachmentStream` / `readAttachment` / `readHandoffImage` |
 | `chat/hitl.ts` | `listPendingApprovals` / `replayPendingApprovals` / `replayPendingQuestions` / `decideApproval` / `listUserQuestions` / `answerUserQuestion` / `cancelUserQuestion` |
 | `chat/models-commands.ts` | `listAgentPresets` / `listPermissionPresets` / `selectAgentPreset` / `models` / `selectModel` / `listCommands` / `executeCommand` |
-
-`chat/media-blocks.ts` **不是**方法家族（没有混进 `ChatAdapterInternals`），而是历史与实时两条路
-共用的纯函数投影：`mediaBlocksOfMessage`（一条助手消息 → 媒体块）与 `projectMediaIntoHistory`
-（历史页 → 追加块，幂等）。相对路径要靠 `options.baseDir`（会话绝对 cwd）才解析，入口在
-`resolveMediaPath`；实时那一路不递基准。契约见 [API.md](API.md) 的「助手回复里的媒体」一节。
-
-`chat/session-cache.ts` 同样**不是**方法家族：它是进程内短 TTL 缓存（会话列表 3 s、模型清单
-10 s），由 `listSessions(principal, { cached: true })` 与 `models(principal, sessionId, { cached: true })`
-显式选入，键是「principal（`kind:id:roots`，`roots:'all'` 归一成 `*`）+ 分桶（archived / 会话 id）」，
-所以同一设备换根、或另一个 principal 来问，都是不同的条目。**默认不吃缓存**：授权判据
-（`chat/access.ts` 的 `requireSession` / `isSessionAuthorized`）、`ws-handler.ts` 的
-`pushSessionStatus`（订阅后要此刻的 running）、`ws-file-transfer.ts` 的会话校验三条路永远直呼内核。
-作废点：`chat/sessions.ts` 里所有写方法（建/改/删工作区、建/改名/fork/归档/钉住会话、选预设）与
-`models-commands.ts` 的 `selectModel`；授权根增删在 `src/host/routes/files.ts` 里调
-`invalidateSessions()` —— 那里 principal 键不变（admin 恒为 `all`），不主动作废就会把旧列表端给
-下一个请求。**设备授权位不在键里**：`database.setDeviceAllowAllPaths()` 改的是
-`devices.allow_all_paths` 并 `bumpRevision()`，设备下次握手按新快照重建 principal（键随之变化），
-不需要作废缓存，也没有「先缓存后授权」的窗口。`load` 抛错不落表。
 
 私有方法（`requireSession` 等）**不在** `DshChatAdapter` 的合并接口里，只出现在
 `ChatAdapterInternals` 与各家族的 `*InternalMethods` 上；跨模块导入仍可照旧从
 `src/host/chat-adapter.ts` 拿全部旧导出（`export *` + 具名 re-export）。
 
 ```txt
-listSessions(principal, { archived?, cached? })        listWorkspaces(principal)      createWorkspace(principal, rootId, relativePath)
+listSessions(principal, { archived? })        listWorkspaces(principal)      createWorkspace(principal, rootId, relativePath)
 listWorkspaceState(principal)                 // { workspaces, pinnedSessionIds }（同一次 workspace.list）
 renameWorkspace(principal, workspaceId, title) deleteWorkspace(principal, workspaceId)
 listAgentPresets()                            listPermissionPresets()        selectAgentPreset(principal, sessionId, agentPreset)
@@ -471,14 +457,13 @@ history(principal, sessionId, { beforeSeq, maxMessages })
 prompt(principal, sessionId, parts, mode)     uploadAttachment(principal, sessionId, bytes, name)
 uploadAttachmentStream(principal, sessionId, bytes, name)  // 流式；宿主不支持时抛 FILE_UPLOAD_STREAM_UNSUPPORTED（issue #23）
 readAttachment(principal, sessionId, attachmentId)   readHandoffImage(principal, sessionId, name)
-openAttachment(principal, sessionId, attachmentId)   openHandoffImage(principal, sessionId, name)  // 回「位置」或字节，REST 字节路由流式用
 cancel(principal, sessionId)                  renameSession(principal, sessionId, title)
 forkSession(principal, sessionId, atSeq?)     archiveSession(principal, sessionId)
 pinSession(principal, sessionId)              unpinSession(principal, sessionId)  // 均先过 requireSession
 listPendingApprovals(principal, sessionId)    replayPendingApprovals(principal)
 replayPendingQuestions(principal)            decideApproval(principal, sessionId, approvalId, allowOnce)
 listUserQuestions(principal, sessionId)      answerUserQuestion(principal, sessionId, callId, answers)
-models(principal, sessionId, { cached? })     selectModel(principal, sessionId, selection)
+models(principal, sessionId)                  selectModel(principal, sessionId, selection)
 listCommands(principal, sessionId)            executeCommand(principal, sessionId, line)
 isSessionAuthorized(principal, sessionId)     startEvents(signal, emit)
 ```
@@ -486,8 +471,8 @@ isSessionAuthorized(principal, sessionId)     startEvents(signal, emit)
 模块级导出（拆分后仍在 `src/host/chat-adapter.ts` 的导出面上，实体位置见括号）：
 `unwrapDsh`（拆 DSH RPC 壳并映射错误，`chat-contracts.ts`）、`normalizeDshEvent`（帧归一，`chat/access.ts`）、
 `turnFailureOf`（`chat/access.ts`）、`approvalReplayEvents` / `questionReplayEvents`（`chat/hitl.ts`）、
-`redactApprovalText`（`chat-contracts.ts`）、`isRecord` / `approvalRisk`（`chat-contracts.ts`）。
-`matchRoot` / `matchRootResolved` 已搬到 `root-resolver.ts`（本文件只再导出，签名与导入路径不变）。
+`redactApprovalText`（`chat-contracts.ts`）、`isRecord` / `approvalRisk`（`chat-contracts.ts`）、
+`matchRoot` / `matchRootResolved`（`root-resolver.ts` 的实现，`chat-contracts.ts` 再导出，导入路径不变）。
 
 ### 4.6 `src/host/database.ts`
 
@@ -497,8 +482,7 @@ export class WorkspaceDatabase {  // node:sqlite；构造参数 dataDir
   getSetting(key) / setSetting(key, value)
   addRoot(inputPath, label?, options?) / listRoots() / getRoot(id) / ensureBuiltinRoot(realPath, label) / removeRoot(id)
   createPairing(rootIds, scopes, ttlMs?) / exchangePairing(code, deviceName) / authenticate(token)
-  getActiveDevice(id) / listDevices() / isDeviceActive(id) / updateDevice(id, scopes, rootIds, { requestId?, allowAllPaths? })
-  setDeviceAllowAllPaths(id, enabled, { requestId })
+  getActiveDevice(id) / listDevices() / isDeviceActive(id) / updateDevice(id, scopes, rootIds)
   revokeDevice(id) / purgeRevokedDevices()
   insertTrash(record) / getTrash(id) / listTrash(rootIds?) / updateTrashStatus(id, status) / deleteTrashRecord(id)
   audit(...) / listAudit(limit?) / readIdempotent(deviceId, key) / saveIdempotent(deviceId, key, status, body)
@@ -537,14 +521,15 @@ export class FileService {  // 构造 (database, emit)
 | `ErrorFrameGroup` / `errorFrameGroup` / `errorFrameRetryable` | `error-codes.ts` | error 帧错误码语义表（五组 + retryable；issue #IKXGYS） |
 | `stringifyWire` / `sanitizeLoneSurrogates` / `parseWireJson` / `WireParseResult` / `WIRE_JSON_INVALID` | `wire-json.ts` | 出网安全序列化 + 入站严格解析（重复键拒绝，issue #IKXGYR） |
 | `validateRelativePath` / `canonicalRoot` / `resolveAuthorizedPath` / `isPathInside` / `wireRelative` / `parentWirePath` | `path-policy.ts` | 路径策略 |
-| `modifiedAtOf` | `stat-metadata.ts` | 对外时间戳取整毫秒（`Math.floor(stat.mtimeMs)`）：`mtimeMs` 在 NTFS 上带小数，`modifiedAt` 在 wire 上是 integer |
 | `matchAuthorizedRoot` / `matchAuthorizedRootResolved` / `inspectResolvedPath` | `root-resolver.ts` |
 | `allowAllPathsFor` / `rootsForPrincipal` / `rootsForResolution` / `isAllPathsRootId` / `syntheticRootFor` / `allPathsRoots` / `rootById` | `all-paths.ts` | 绝对路径 → 授权根（文件路径侧） |
 | `matchRoot` / `matchRootResolved` | `root-resolver.ts` | 绝对路径 → 授权根（会话侧：取最长匹配 + realpath 归一） |
 | `HISTORY_BYTE_BUDGET` / `HISTORY_EVENT_BYTE_BUDGET` / `HISTORY_KEEP_CHARS` / `HISTORY_COMPACT_KEEP_CHARS` / `clampHistoryEvents` / `selectWithinBudget` / `applyHistoryBudget` / `compactHistoryEvents` | `history-budget.ts` | 历史字节预算与 compact 摘要投影（`history-compact-v1`） |
 | `normalizeHandoffSubdir` / `readHandoffSubdir` / `saveHandoffSubdir` / `imageHandoffView` / `declaredMediaType` / `sniffMediaType` / `loopbackHost` / `pluginPageReferer` / `sameOrigin` / `createImageRouteHandler` / `IMAGE_ROUTE` / `HANDOFF_FILE_NAME` / `HANDOFF_MEDIA_TYPES` | `image-handoff.ts` | 识图路径与只读图片路由 |
+| `IrohTunnelManager` / `IrohSettingsStore` / `parseIrohSettings` / `relayArgs` / `extractTicket` / `isValidRelayUrl` | `iroh.ts` | iroh 隧道（实验性第二 provider）：serve 生命周期、relay 设置校验与落盘、ticket 解析 |
+| `ensureIrohServe` / `probeMirrors` / `mirrorBases` / `irohServeAssetName` / `defaultIrohServePath` / `parseSha256File` / `IROH_SERVE_VERSION` | `iroh-bin.ts` | `iroh-serve` 分发：平台资产名（`iroh-serve-<ver>-<os>-<arch>`）、三站并发 `GET Range: bytes=0-0` 探活择源、跟 302 下载 + sha256 校验 + 原子落盘 |
 | `CloudflaredTunnelManager` / `ensureCloudflared` / `downloadUrlFor` / `archSuffix` / `cloudflaredBinaryName` / `writeFromDeb` / `writeFromTgz` / `extractQuickTunnelUrl` / `downloadHttps` / `isDebSource` | `cloudflared.ts` | 隧道管理（三平台归档：linux 裸二进制 / windows `.exe` / darwin `.tgz`；先复用本机/DSH 缓存/PATH 再下载，issue #1） |
-| `classifyHost` / `detectEndpoints` / `normalizeBaseUrl` / `composeCandidates` / `filterCandidatesByScope` / `parseCandidateScope` / `candidateUrlsFor` / `defaultDisplayName` / `DEFAULT_PORT` / `KIND_LABEL` / `EndpointKind` / `CandidateSources` / `CandidateScope` / `CANDIDATE_SCOPES` / `DEFAULT_CANDIDATE_SCOPE` / `CANDIDATE_SCOPE_LABEL` | `config-text.ts` | 候选地址表与多路候选（`composeCandidates`：隧道在前 + 本机 LAN/虚拟网，地址去重）；`filterCandidatesByScope` 按 `/tunnel` 的范围参数裁剪（issue #2）；`candidateUrlsFor` 是「配对码下面列哪些地址」的唯一出口（issue #3）。2.17.0 起不再导出 `DSH1:` 编码器（issue #28：IM 长文本掉字符） |
+| `classifyHost` / `detectEndpoints` / `normalizeBaseUrl` / `composeCandidates` / `filterCandidatesByScope` / `parseCandidateScope` / `candidateUrlsFor` / `defaultDisplayName` / `DEFAULT_PORT` / `KIND_LABEL` / `EndpointKind` / `CandidateSources` / `CandidateScope` / `CANDIDATE_SCOPES` / `DEFAULT_CANDIDATE_SCOPE` / `CANDIDATE_SCOPE_LABEL` | `config-text.ts` | 候选地址表与多路候选（`composeCandidates`：隧道在前 + 本机 LAN/虚拟网，地址去重）；`filterCandidatesByScope` 按 `/remote` 的范围参数裁剪（issue #2）；`candidateUrlsFor` 是「配对码下面列哪些地址」的唯一出口（issue #3）。2.17.0 起不再导出 `DSH1:` 编码器（issue #28：IM 长文本掉字符） |
 | `defaultRemoteHost` / `resolveListenerHost` / `listenOptionsFor` / `normalizeListenerHost` / `normalizeListenerPort` / `loopbackFor` / `DEFAULT_REMOTE_HOST` | `listener-config.ts` | 监听配置（Windows 默认 `::` 双栈并迁移历史 `0.0.0.0`，回环仍绑 `127.0.0.1`，issue #1） |
 | `probeHostServices` / `INJECTED_SERVICE_NAMES` / `OPTIONAL_SERVICE_NAMES` / `HostServiceReport` | `host-service-probe.ts` | 注入面探针 |
 | `BffRest` / `createBffRest` / `BffRoute` / `BffRestOptions` / `RestIo` / `ScheduleCreatePort` | `bff-rest.ts` | App 侧 REST BFF 的薄分发层（九条路由 → 三个域模块；JSON 体 32 KiB、chunk 体 1 MiB+4 KiB、speech 体 8 MiB） |
@@ -569,11 +554,11 @@ export const PLUGIN_VERSION: string          // shared/version.ts，与 package.
 | --- | --- | --- |
 | `WorkspaceApiError` / `DirectoryPage` / `ContentResult` | `api.ts` | 浏览器侧 REST 客户端 |
 | 客户端插件入口（slot 注册） | `index.tsx` | 面板与图片交接渲染的注册点 |
-| 手机设置面板外壳 | `workspace.tsx` | 分区常量（`ADMIN_TABS` 5 张 / `ADVANCED_TABS` 3 张）、共享状态（refresh / 隧道 / 通知）、`CardsProvider` 接线 |
+| 手机设置面板外壳 | `workspace.tsx` | 分区常量（`ADMIN_TABS` 3 张 / `ADVANCED_TABS` 1 张）、共享状态（refresh / 隧道 / 通知）、`CardsProvider` 接线 |
 | 卡片共享上下文 | `cards/context.ts` | `CardsContext` / `useCards()`：至少两卡共用的状态与动作 |
 | 卡片外壳 | `cards/shell.tsx` | `SettingsCard` / `AdvancedGroup` / `tabIcon` / `tabLabelKey` / `tabDescKey` / `TAB_DESC_KEYS` |
 | 跨卡小部件与纯函数 | `cards/shared.tsx` | `CopyButton` / `formatBytes` / `formatEndpoint` / `messageOf` / `apiErrorKey` / `pluginStateKey` / `delay` |
-| 八张设置卡 | `cards/{roots,remote,tunnel,devices,trash,image,plugins,app-download}.tsx` | 每卡一个文件，签名统一 `{ open, onToggle }` |
+| 六张设置卡/分区 | `cards/{devices,iroh,remote,rendezvous,roots,tunnel}.tsx` | 每卡一个文件，签名统一 `{ open, onToggle }`；主列表 devices / iroh / remote / tunnel，高级组 roots，另有 rendezvous 分区 |
 | `PLUGINS_TAB_ID` / `PLUGINS_TAB_KIND` / `pluginsTabDefinition` / `PluginsTabTitle` / `makePluginsTabBody` | `plugins.tsx` | 插件清单的右侧栏 tab：`SidebarRightTabDefinition` + guide 卡片（rc.3 起可 pin） |
 | 交接消息解析 | `handoff.tsx` | 用户消息行首标记 → 图片 |
 | 语言 store 与文案 | `i18n.tsx` | `zh-CN` / `en` |
@@ -613,7 +598,7 @@ export const PLUGIN_VERSION: string          // shared/version.ts，与 package.
 5. **合约测试**：`tests/` 下补正向与拒绝路径；修 bug 必须带回归用例。
 6. **本文与锚点**：更新上面相应小节 + 文末 `interfaces-check` 区。
 7. **`pnpm check`**：typecheck → test → docs:check → build，全绿再提交。
-8. 跨仓影响：需要 `dsh-companion` 跟进的，先在本仓发版，再改 App（App 只消费公开 API）。
+8. 跨仓影响：需要历史客户端（已停更）跟进的，先在本仓发版，再改 App（App 只消费公开 API）。
 
 ---
 
@@ -634,6 +619,22 @@ export const PLUGIN_VERSION: string          // shared/version.ts，与 package.
 | `export interface EmbeddedRoute` | `src/host/server.ts` | interface |
 | `export function attachEmbeddedRoutes` | `src/host/server.ts` | function |
 | `export class ApiRouter` | `src/host/router.ts` | class |
+| `export class RendezvousService` | `src/host/rendezvous/service.ts` | class |
+| `export interface RendezvousStatus` | `src/host/rendezvous/service.ts` | interface |
+| `export type RendezvousPayload` | `src/host/rendezvous/payload.ts` | interface |
+| `export type RendezvousEndpoint` | `src/host/rendezvous/payload.ts` | type |
+| `export function orderRendezvousAddresses` | `src/host/rendezvous/payload.ts` | function |
+| `export function classifyRendezvousAddress` | `src/host/rendezvous/payload.ts` | function |
+| `export class GiteeClient` | `src/host/rendezvous/gitee.ts` | class |
+| `export class GiteeError` | `src/host/rendezvous/gitee.ts` | class |
+| `export function seal` | `src/host/rendezvous/crypto.ts` | function |
+| `export function open` | `src/host/rendezvous/crypto.ts` | function |
+| `export function buildQr` | `src/host/rendezvous/crypto.ts` | function |
+| `export function buildConfigCode` | `src/host/rendezvous/crypto.ts` | function |
+| `export function parseConfigCode` | `src/host/rendezvous/crypto.ts` | function |
+| `export function regenerateCode` | `src/host/rendezvous/service.ts` | method |
+| `export const OAUTH_STATE_TTL_MS` | `src/host/rendezvous/service.ts` | const |
+| `export async function manageRendezvous` | `src/host/routes/rendezvous.ts` | function |
 | `export interface RemoteControl` | `src/host/router.ts` | interface |
 | `export class TunnelListener` | `src/host/tunnel-listener.ts` | class |
 | `export interface TunnelListenerOptions` | `src/host/tunnel-listener.ts` | interface |
@@ -642,45 +643,17 @@ export const PLUGIN_VERSION: string          // shared/version.ts，与 package.
 | `export interface Dsh02HostServices` | `src/host/dsh-0.2-bridge.ts` | interface |
 | `export function createDsh02ApiProxy` | `src/host/dsh-0.2-bridge.ts` | function |
 | `export async function readHandoffImageFile` | `src/host/dsh-0.2-bridge.ts` | function |
-| `export async function resolveHandoffImageFile` | `src/host/dsh-0.2-bridge.ts` | function |
 | `export function normalizePermissionCatalog` | `src/host/dsh-0.2-bridge.ts` | function |
 | `export interface DshApiProxy` | `src/host/chat-contracts.ts` | interface |
 | `export class DshChatAdapter` | `src/host/chat-adapter.ts` | class（装配根） |
 | `export interface ChatAdapterInternals` | `src/host/chat-contracts.ts` | interface（五族混入对象的 `this`） |
-| `export type AttachmentSource` | `src/host/chat/content.ts` | type（字节或位置，二选一） |
-| `export type HandoffImagePath` | `src/host/chat-contracts.ts` | type（交接图的位置解析，构造函数注入） |
 | `export function unwrapDsh` | `src/host/chat-contracts.ts` | function |
-| `export async function matchRootResolved` | `src/host/root-resolver.ts` | function（`matchRoot` 的 realpath 归一版：解析最深的已存在祖先再比，CI 的 macOS `/private/var` 与 Windows 短名靠它对齐；`chat-contracts.ts` 只做再导出） |
-| `export function matchRoot` | `src/host/root-resolver.ts` | function（会话侧「路径落在哪个根内」，返回 `StoredRoot` + 相对路径；**取最长匹配**，与 `matchAuthorizedRoot` 同口径。2026-12-02 前是「第一个匹配即返回」，宽根排在前面时会把整盘会话都判给宽根） |
 | `export function normalizeDshEvent` | `src/host/chat/access.ts` | function |
-| `export function rootsForPrincipal` | `src/host/all-paths.ts` | function（**所有根列表的唯一来源**：按 principal 的授权位/授权根过滤；授权位打开时返回全量含盘符合成根） |
-| `export function allowAllPathsFor` | `src/host/all-paths.ts` | function（`principal: Principal → boolean`；设备看快照里的 `allowAllPaths`，admin 看 `rootIds === 'all'`。**唯一的授权判据**，不读库） |
-| `export function allPathsRoots` | `src/host/all-paths.ts` | function（Windows 每盘一条、POSIX 一条；30 s 缓存） |
-| `export function syntheticRootFor` | `src/host/all-paths.ts` | function（合成根 id → `StoredRoot`，非合成 id 返回 undefined） |
-| `export function isAllPathsRootId` | `src/host/all-paths.ts` | function |
-| `export const ALL_PATHS_ROOT_PREFIX` | `src/host/all-paths.ts` | const |
 | `export const accessMethods` | `src/host/chat/access.ts` | const（混入对象） |
 | `export const sessionsMethods` | `src/host/chat/sessions.ts` | const（混入对象） |
-| `export function mediaRefsInText` | `src/host/chat/media-blocks.ts` | function |
-| `export function mediaTypeForName` | `src/host/chat/media-blocks.ts` | function |
-| `export function baseNameOf` | `src/host/chat/media-blocks.ts` | function |
-| `export function mediaBlocksOfText` | `src/host/chat/media-blocks.ts` | function |
-| `export function mediaBlocksOfMessage` | `src/host/chat/media-blocks.ts` | function |
-| `export function projectMediaIntoHistory` | `src/host/chat/media-blocks.ts` | function |
-| `export interface MediaBlockView` | `src/host/chat/media-blocks.ts` | interface（wire 形状） |
-| `export interface MediaProjectionOptions` | `src/host/chat/media-blocks.ts` | interface（`maxBlocks` / `baseDir`） |
-| `export function resolveMediaPath` | `src/host/chat/media-blocks.ts` | function |
-| `export const MEDIA_BLOCK_MAX_PER_MESSAGE` | `src/host/chat/media-blocks.ts` | const |
 | `export const contentMethods` | `src/host/chat/content.ts` | const（混入对象） |
 | `export const hitlMethods` | `src/host/chat/hitl.ts` | const（混入对象） |
 | `export const modelsCommandsMethods` | `src/host/chat/models-commands.ts` | const（混入对象） |
-| `export const SESSIONS_TTL_MS` | `src/host/chat/session-cache.ts` | const（会话列表缓存 3 s） |
-| `export const MODELS_TTL_MS` | `src/host/chat/session-cache.ts` | const（模型清单缓存 10 s） |
-| `export const MAX_PRINCIPALS` | `src/host/chat/session-cache.ts` | const（缓存里最多留几套 principal，超出丢最老） |
-| `export async function cachedSessions` | `src/host/chat/session-cache.ts` | function（带 TTL 的 `listSessions` 包装，load 抛错不落表） |
-| `export function invalidateSessions` | `src/host/chat/session-cache.ts` | function（清空全部会话列表条目：写操作与授权根变更后调） |
-| `export async function cachedModels` | `src/host/chat/session-cache.ts` | function（带 TTL 的 `models` 包装，按会话分桶） |
-| `export function invalidateModels` | `src/host/chat/session-cache.ts` | function（只清某 principal 某会话的模型条目） |
 | `export const FILE_UPLOAD_STREAM_UNSUPPORTED` | `src/host/bridge/file-upload-stream.ts` | const |
 | `export interface KernelEndpoint` | `src/host/bridge/kernel-endpoints.ts` | interface |
 | `export function describeKernelEndpoint` | `src/host/bridge/kernel-endpoints.ts` | function |
@@ -733,6 +706,8 @@ export const PLUGIN_VERSION: string          // shared/version.ts，与 package.
 | `export function questionAnswerTerminal` | `src/host/bridge/kernel-deltas.ts` | function |
 | `export type { Dsh02HostServices }` | `src/host/bridge/kernel-contracts.ts` | type |
 | `export interface Dsh02HostServices` | `src/host/bridge/kernel-contracts.ts` | interface |
+| `export interface ModelCatalogLike` | `src/host/bridge/kernel-contracts.ts` | interface（`{ default, routableProviders, groups, failures }`，与 rc.1 `models/catalog` 返回同形） |
+| `export interface ModelControllerLike` | `src/host/bridge/kernel-contracts.ts` | interface（`catalog()`；DSH 0.3.0-rc.1 起模型目录的**唯一**来源，issue #36） |
 | `export function pickMobileSubprotocol` | `src/host/ws-protocol.ts` | function |
 | `export async function uploadAttachmentStreamToKernel` | `src/host/bridge/file-upload-stream.ts` | function |
 | `export class WorkspaceDatabase` | `src/host/database.ts` | class |
@@ -793,7 +768,9 @@ export const PLUGIN_VERSION: string          // shared/version.ts，与 package.
 | `export function copyText` | `src/host/dsh-go-panel.ts` | function |
 | `export const PANEL_ID` | `src/host/dsh-go-panel.ts` | const |
 | `export const QR_ASSETS` | `src/host/dsh-go-panel.ts` | const（面板最底部并排的两张客户端下载二维码：`asset:` 引用 + 短标签 `caption`，须与 `package.json` 的 `dshGo.assets` 并存） |
-| `export function createRemoteCommand` | `src/host/remote-command.ts` | function（`/remote` 命令：空参=all，off/close/stop=关闭，tun 指路 /tunnel） |
+| `export function createRemoteCommand` | `src/host/remote-command.ts` | function（`/remote` 命令：空参=all，off/close/stop=关闭，`tunnel`/`iroh` 为功能后缀，裸 tun 指路 `/remote tunnel`） |
+| `export async function handleTunnelInvocation` | `src/host/im-command.ts` | function（旧 `/tunnel` 执行体：命令已不注册，仅测试引用；范围校验 + 回执 + 单飞） |
+| `export function formatIrohSuffix` | `src/host/remote-command.ts` | function（`/remote iroh` 回执：ticket 首行 + 中继一句） |
 | `export function formatRemoteReply` | `src/host/remote-command.ts` | function（回执：第一行短码，第二行范围/监听/有效期；`rootCount === 0` 时追加一句「码能用但手机看不到文件」，issue #8） |
 | `export async function openRemoteForCommand` | `src/host/remote-command.ts` | function（宿主半侧：未开→enable+轮询 operation；已开→createPairing；库里没有根时先按 `RouterOptions.ensureWorkspaceRoot()` 补登记一次，仍为空也照发码，issue #8） |
 | `export async function closeRemoteForCommand` | `src/host/remote-command.ts` | function |
@@ -809,6 +786,7 @@ export const PLUGIN_VERSION: string          // shared/version.ts，与 package.
 | `export interface PushTarget` | `src/host/ws-pushes.ts` | interface（一条推送连接的稳定句柄） |
 | `export class ScheduleHandler` | `src/host/ws-schedule.ts` | class |
 | `export class SpeechHandler` | `src/host/ws-speech.ts` | class |
+| `export class SessionReadHandler` | `src/host/ws-session-read.ts` | class |
 | `export function createHostRemoteServices` | `src/host/ws-host-services.ts` | function |
 | `export interface HostRemoteHandle` | `src/host/ws-host-services.ts` | interface |
 | `sessionProjections` | `src/host/chat/sessions.ts` | method（读会话投影基线，agent-team/subagents 用） |
@@ -842,7 +820,11 @@ export const PLUGIN_VERSION: string          // shared/version.ts，与 package.
 | `dispose` | `src/host/ws-file-transfer.ts` | method（停机清理全部传输） |
 | `export class SettingsHandler` | `src/host/ws-settings.ts` | class |
 | `export class CommandsHandler` | `src/host/ws-commands.ts` | class（commands/execute + model/permission 通用二级菜单 + permission 档位切换） |
-| `export class HostHandler` | `src/host/ws-host.ts` | class（host 主机快照） |
+| `export class HostHandler` | `src/host/ws-host.ts` | class（host 主机快照；dshVersion 报真实内核版本，解析不到为空串） |
+| `export function dshRuntimeVersion` | `src/host/runtime-version.ts` | function（从 dsh 进程入口解析内核版本，供 host 帧 dshVersion） |
+| `export const MIN_KERNEL_VERSION` | `src/host/runtime-version.ts` | const（`'0.3.0-rc.1'`，`engines.dsh` 的下界，issue #36） |
+| `export const LAST_KERNEL_0_2_BRIDGE_VERSION` | `src/host/runtime-version.ts` | const（`'2.28.0'`，内核 0.2.x 上应停留的桥版本） |
+| `export function compareKernelVersion` | `src/host/runtime-version.ts` | function（semver 子集比较：core 三段数值 + 预发布按规范，无依赖） |
 | `export type MobileChannel` | `src/host/mobile-channel.ts` | type（legacy/control/conversation） |
 | `export const MOBILE_CHANNEL_HEADER` | `src/host/mobile-channel.ts` | const（升级头名 x-dsh-channel） |
 | `export function parseMobileChannel` | `src/host/mobile-channel.ts` | function（精确匹配；缺省/不认识一律 legacy） |
@@ -878,7 +860,6 @@ export const PLUGIN_VERSION: string          // shared/version.ts，与 package.
 | `export function matchAuthorizedRoot` | `src/host/root-resolver.ts` | function |
 | `export function matchRoot` | `src/host/root-resolver.ts` | function（会话侧授权根匹配，取最长匹配） |
 | `export async function matchRootResolved` | `src/host/root-resolver.ts` | function（会话侧授权根匹配，realpath 归一 + 解析最深已存在祖先） |
-| `export function modifiedAtOf` | `src/host/stat-metadata.ts` | function（对外时间戳取整毫秒：`mtimeMs` 带小数，`modifiedAt` 是 wire 上的 integer） |
 | `export function allowAllPathsFor` | `src/host/all-paths.ts` | function（「授权全部路径」唯一判据：设备看 principal 快照，admin 恒真） |
 | `export function isAllPathsRootId` | `src/host/all-paths.ts` | function |
 | `export function allPathsRoots` | `src/host/all-paths.ts` | function（合成盘符根，30s 缓存） |
@@ -893,6 +874,23 @@ export const PLUGIN_VERSION: string          // shared/version.ts，与 package.
 | `export interface UserQuestion` | `src/host/history-questions.ts` | interface（`{seq,time,text,images?,truncated?}`） |
 | `export function createImageRouteHandler` | `src/host/image-handoff.ts` | function |
 | `export class CloudflaredTunnelManager` | `src/host/cloudflared.ts` | class |
+| `export class IrohTunnelManager` | `src/host/iroh.ts` | class |
+| `export class IrohSettingsStore` | `src/host/iroh.ts` | class |
+| `export function parseIrohSettings` | `src/host/iroh.ts` | function |
+| `export function relayArgs` | `src/host/iroh.ts` | function |
+| `export function extractTicket` | `src/host/iroh.ts` | function |
+| `export function isValidRelayUrl` | `src/host/iroh.ts` | function |
+| `export async function ensureIrohServe` | `src/host/iroh-bin.ts` | function |
+| `export async function probeMirrors` | `src/host/iroh-bin.ts` | function |
+| `export function mirrorBases` | `src/host/iroh-bin.ts` | function |
+| `export function irohServeAssetName` | `src/host/iroh-bin.ts` | function |
+| `export function irohServePlatformKey` | `src/host/iroh-bin.ts` | function |
+| `export function irohServeBinaryName` | `src/host/iroh-bin.ts` | function |
+| `export function parseSha256File` | `src/host/iroh-bin.ts` | function |
+| `export async function sha256OfFile` | `src/host/iroh-bin.ts` | function |
+| `export function defaultIrohServePath` | `src/host/iroh-bin.ts` | function |
+| `export const IROH_SERVE_VERSION` | `src/host/iroh-bin.ts` | const |
+| `export async function manageIroh` | `src/host/routes/iroh.ts` | function |
 | `export function composeCandidates` | `src/host/config-text.ts` | function |
 | `export interface CandidateSources` | `src/host/config-text.ts` | interface |
 | `export function filterCandidatesByScope` | `src/host/config-text.ts` | function |
@@ -917,44 +915,10 @@ export const PLUGIN_VERSION: string          // shared/version.ts，与 package.
 | `export async function togglePlugin` | `src/host/plugin-inventory.ts` | function |
 | `export const DEVICE_SCOPES` | `src/shared/contracts.ts` | const |
 | `export interface WorkspaceEvent` | `src/shared/contracts.ts` | interface |
-| `export interface DeviceView` | `src/shared/contracts.ts` | interface（设备清单项；`allowAllPaths?: boolean` 是逐设备的「授权全部路径」位，缺省视为 `false`） |
 | `export const PLUGIN_VERSION` | `src/shared/version.ts` | const |
 | `export class WorkspaceApiError` | `src/client/api.ts` | class |
 | `export interface AppQrCode` | `src/client/app-qr.ts` | interface |
 | `export const PLUGINS_TAB_ID` | `src/client/plugins.tsx` | const |
 | `export function pluginsTabDefinition` | `src/client/plugins.tsx` | function |
 | `export function makePluginsTabBody` | `src/client/plugins.tsx` | function |
-| `export class RendezvousService` | `src/host/rendezvous/service.ts` | class（会合服务：令牌与房间配置持久化、立即发布、定时上报、状态） |
-| `export interface RendezvousStatus` | `src/host/rendezvous/service.ts` | interface |
-| `export interface RendezvousPublishInput` | `src/host/rendezvous/service.ts` | interface |
-| `export interface RendezvousServiceOptions` | `src/host/rendezvous/service.ts` | interface（注入 `ensureTunnel` / `ensureRemoteAccess` 两个前置开关） |
-| `export class RendezvousUnavailableError` | `src/host/rendezvous/service.ts` | class |
-| `export const CODE_TTL_MS` | `src/host/rendezvous/service.ts` | const（会合码 24 h） |
-| `export const OAUTH_STATE_TTL_MS` | `src/host/rendezvous/service.ts` | const（OAuth state 10 min） |
-| `export function safeMessage` | `src/host/rendezvous/service.ts` | function（错误文案脱敏，不外泄令牌） |
-| `export async function manageRendezvous` | `src/host/routes/rendezvous.ts` | function（`/manage/rendezvous/*` 六条：status / enable / code / publish / logout / oauth） |
-| `export function createRoomKey` | `src/host/rendezvous/crypto.ts` | function（16 字节房间密钥的 base64url） |
-| `export function parseRoomKey` | `src/host/rendezvous/crypto.ts` | function |
-| `export function seal` | `src/host/rendezvous/crypto.ts` | function（HKDF + AES-256-GCM，带 AAD） |
-| `export function open` | `src/host/rendezvous/crypto.ts` | function |
-| `export interface SealedBlob` | `src/host/rendezvous/crypto.ts` | interface（wire 形状：`iv` / `tag` / `data`） |
-| `export interface BridgeIdentity` | `src/host/rendezvous/crypto.ts` | interface |
-| `export function createBridgeIdentity` | `src/host/rendezvous/crypto.ts` | function |
-| `export function signSnapshot` | `src/host/rendezvous/crypto.ts` | function（Ed25519 签名快照，防会合文件被改写） |
-| `export function verifySnapshot` | `src/host/rendezvous/crypto.ts` | function |
-| `export function roomHash` | `src/host/rendezvous/crypto.ts` | function（房间密钥 → 会合文件路径） |
-| `export interface RendezvousQr` | `src/host/rendezvous/crypto.ts` | interface |
-| `export function buildQr` | `src/host/rendezvous/crypto.ts` | function（二维码载荷，手机端扫它建连） |
-| `export interface RendezvousPayload` | `src/host/rendezvous/payload.ts` | interface（上报内容：可达地址 + 配对信息） |
-| `export interface RendezvousFile` | `src/host/rendezvous/payload.ts` | interface（会合文件外形：`seq` + 密文 + 签名） |
-| `export function buildPayload` | `src/host/rendezvous/payload.ts` | function |
-| `export function sealFile` | `src/host/rendezvous/payload.ts` | function |
-| `export function openFile` | `src/host/rendezvous/payload.ts` | function |
-| `export function parsePayload` | `src/host/rendezvous/payload.ts` | function |
-| `export function aadFor` | `src/host/rendezvous/payload.ts` | function（AAD 绑序号，防重放旧快照） |
-| `export class GiteeClient` | `src/host/rendezvous/gitee.ts` | class（Gitee OpenAPI 最小客户端：换令牌 / 刷新 / 建仓 / 写文件） |
-| `export class GiteeError` | `src/host/rendezvous/gitee.ts` | class |
-| `export interface GiteeTokens` | `src/host/rendezvous/gitee.ts` | interface |
-| `export interface GiteeRepo` | `src/host/rendezvous/gitee.ts` | interface |
-| `export function RendezvousSection` | `src/client/cards/rendezvous.tsx` | function（隧道卡内的会合分区：登录、二维码、跟随上报） |
 <!-- interfaces-check:end -->

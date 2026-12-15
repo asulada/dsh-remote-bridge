@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { stat } from 'node:fs/promises'
 import { AuthService } from './host/auth.ts'
+import { IrohTunnelManager } from './host/iroh.ts'
 import { CloudflaredTunnelManager, ensureCloudflared } from './host/cloudflared.ts'
 import { DEFAULT_CONFIG_SCOPES } from './host/routes/shared.ts'
 import { DshChatAdapter } from './host/chat-adapter.ts'
@@ -12,12 +13,11 @@ import { WorkspaceEventBus } from './host/event-bus.ts'
 import { FileService } from './host/file-service.ts'
 import { probeHostServices, type HostServiceReport } from './host/host-service-probe.ts'
 import {
-  registerTunnelCommand,
   registerTunnelTool,
-  type TunnelCommandRegistry,
   type TunnelToolRegistry,
 } from './host/im-command.ts'
 import { runStartupRetention } from './host/retention.ts'
+import { compareKernelVersion, dshRuntimeVersion, LAST_KERNEL_0_2_BRIDGE_VERSION, MIN_KERNEL_VERSION } from './host/runtime-version.ts'
 import {
   registerRemoteCommand,
   registerRemoteTool,
@@ -35,8 +35,9 @@ import { savePhonePhoto, type PhonePhotoStoreOptions } from './host/phone-photo-
 import { createImageRouteHandler, IMAGE_ROUTE, readHandoffSubdir } from './host/image-handoff.ts'
 import { timeoutSignal, SESSION_DIR_LOOKUP_TIMEOUT_MS } from './host/bridge/rpc.ts'
 import { wireRelative } from './host/path-policy.ts'
-import { candidateUrlsFor, defaultDisplayName } from './host/config-text.ts'
+import { candidateUrlsFor, defaultDisplayName, type CandidateScope } from './host/config-text.ts'
 import { defaultRemoteHost, normalizeListenerPort, resolveListenerHost } from './host/listener-config.ts'
+import { rendezvousAddresses } from './host/rendezvous/addresses.ts'
 import { RendezvousService } from './host/rendezvous/service.ts'
 import { ApiRouter } from './host/router.ts'
 import { attachEmbeddedRoutes, RemoteApiServer } from './host/server.ts'
@@ -155,6 +156,20 @@ export async function apply(ctx: HostContext, config: Config = {}): Promise<void
   const maxPayloadBytes = config.maxPayloadBytes ?? 1024 * 1024
   if (!Number.isSafeInteger(maxPayloadBytes) || maxPayloadBytes < 1) throw new Error('dsh-remote-bridge: maxPayloadBytes must be positive')
 
+  // 内核版本引导（issue #36）：本版本起 `engines.dsh` 是 `>=0.3.0-rc.1 <0.4.0`，
+  // 低于下界的内核会被内核自己 disabled —— 用户只看到「插件没生效」，看不到原因。
+  // 这里只在**日志**里说清「为什么」与「该退到哪个版本」，不改变任何功能判定：
+  // 功能能不能用由能力位与可选服务决定，版本不是第二套开关。
+  //
+  // 读不到版本（嵌入式启动 / 入口路径不是可解析位置）时**不猜**，只跳过这条提示。
+  const kernelVersion = dshRuntimeVersion()
+  if (kernelVersion !== null && compareKernelVersion(kernelVersion, MIN_KERNEL_VERSION) < 0) {
+    ctx.logger.warn(new Error(
+      `dsh-remote-bridge: kernel ${kernelVersion} is below the minimum ${MIN_KERNEL_VERSION}; `
+      + `upgrade DSH, or stay on bridge ${LAST_KERNEL_0_2_BRIDGE_VERSION} for kernel 0.2.x`,
+    ))
+  }
+
   const database = new WorkspaceDatabase(dataDir)
   // 清掉历史遗留的「标记式」撤销设备。
   //
@@ -200,8 +215,20 @@ export async function apply(ctx: HostContext, config: Config = {}): Promise<void
   // 它**必须先于 AuthService 创建**：管理面鉴权的判据 0 是「隧道在跑就整体关门」，
   // 而那条判据读的是这个实例的实时状态。所有请求都发生在 `remote.start()` 之后，
   // 那时实例一定已就绪；auth 里存的是闭包而不是快照，所以隧道后来启停也能跟上。
-  const tunnels = new CloudflaredTunnelManager()
-  const auth = new AuthService(database, { tunnelActive: () => tunnels.tunnelActive })
+  //
+  // `enabled` 是用户的开启偏好（落数据库），与进程是否在跑是两件事：会合服务只上报
+  // 用户勾选过的通道，面板勾选框也读它；进程意外退出不会把用户的选择抹掉。
+  const tunnels = new CloudflaredTunnelManager({
+    read: () => database.getSetting('cloudflare.enabled') === 'true',
+    write: (enabled) => { database.setSetting('cloudflare.enabled', enabled ? 'true' : 'false') },
+  })
+  // iroh（实验性第二条公网入口）：二进制路径可由 IROH_SERVE_BIN 覆盖，默认 dataDir/iroh-bin。
+  // 设置落盘在 `dataDir/iroh-tunnel.json`；构造时就读出来，所以面板首帧就是真值。
+  const iroh = new IrohTunnelManager(dataDir)
+  // 判据 0 的输入是"任一隧道在跑"：两个 provider 并列，任何一个开着管理面都关门。
+  const auth = new AuthService(database, {
+    tunnelActive: () => tunnels.tunnelActive || iroh.tunnelActive,
+  })
   const files = new FileService(database, event => events.emit(event))
   // Rebuild the pre-0.2 `apiProxy` facade over the 0.2.x host services so both
   // adapters keep the contract they were written against.
@@ -307,6 +334,10 @@ export async function apply(ctx: HostContext, config: Config = {}): Promise<void
   // 不进 inject（随内核 dsh-workspace-changes 插件提供，缺失时帧回
   // workspace-changes-unavailable）。结构面只需 summary/diff 两个方法。
   const workspaceChanges = reflect?.get?.('workspaceChanges', false) as WorkspaceChangesService | undefined
+  // 会话已读/未读（issue IL2FG6）：内核 0.3.0-rc.1 起提供 `sessionStatus` 可选服务。
+  // 不进 inject（在 0.2.x 上它根本不存在，硬依赖会让整个插件不激活）；缺席时
+  // `session-read-v1` 被剔除，subscribe 回 `session-read-end {reason:'unavailable'}`。
+  // 能力位**不在这里采快照**：apply 期注册表可能还没就绪，见 `setCapabilityResolver` 那段。
   // 设备工具 broker（issue IKZX7G）：设备侧连接器注册与工具调用的中转。
   //
   // 设备权限落库在 `device_tool_permissions` 表（7 模块布尔），经 DevicesTable 适配成
@@ -477,29 +508,76 @@ export async function apply(ctx: HostContext, config: Config = {}): Promise<void
     throw new Error('开启远程访问超时：请稍后在手机设置里手动开启')
   }
   const ensureRendezvousTunnel = async (): Promise<void> => {
+    // 用户没勾「启用 Cloudflare 隧道」时**不替他把隧道开起来**：会合服务只负责上报
+    // 已开启的通道，不能因为登录 / 上报动作顺手把公网口子打开。
+    if (!tunnels.publicState.enabled) return
     if (tunnels.publicState.running) return
     const exe = await ensureCloudflared(cloudflaredBinDir, activity => { tunnels.reportActivity(activity) })
     const status = remote.status()
     await tunnels.startQuick(exe, status.tunnelPort ?? 0)
+  }
+  // 两个隧道都开时，会合必须把 iroh 也上报：iroh 的 ticket 异步就绪，光靠启动期的
+  // onStatus 补发不够 —— 用户可能在隧道停掉/启动失败后重新打开会合，或会合先于
+  // iroh 拉起。这里只确保「用户已勾选启用」的 iroh 真的跑起来，没勾选绝不偷偷开。
+  const ensureRendezvousIroh = async (): Promise<void> => {
+    if (!iroh.publicState.enabled || iroh.publicState.running) return
+    const port = remote.status().tunnelPort ?? 0
+    if (port <= 0) throw new Error('隧道专用端口尚未监听')
+    await iroh.start(port)
+  }
+  /** 桥重启后恢复「用户勾选开启」的通道；失败只记日志，不动落盘偏好。 */
+  const restoreEnabledTunnels = async (): Promise<void> => {
+    const port = remote.status().tunnelPort ?? 0
+    // 会合服务开着时由 `ensureReachable()` 负责拉起 Cloudflare（它同拍执行、也读同一个
+    // enabled 偏好），这里跳过避免两个 startQuick 撞「already running」刷假警告。
+    const cloudflareHandledByRendezvous = rendezvous.status().enabled
+    if (!cloudflareHandledByRendezvous && tunnels.publicState.enabled && !tunnels.publicState.running) {
+      try {
+        if (port <= 0) throw new Error('隧道专用端口尚未监听')
+        const exe = await ensureCloudflared(cloudflaredBinDir, activity => { tunnels.reportActivity(activity) })
+        await tunnels.startQuick(exe, port)
+      } catch (error) {
+        ctx.logger.warn(new Error(`dsh-remote-bridge: 恢复 Cloudflare 隧道失败（偏好保持开启）：${String(error)}`))
+      }
+    }
+    if (!cloudflareHandledByRendezvous && iroh.publicState.enabled && !iroh.publicState.running) {
+      try {
+        if (port <= 0) throw new Error('隧道专用端口尚未监听')
+        await iroh.start(port)
+      } catch (error) {
+        ctx.logger.warn(new Error(`dsh-remote-bridge: 恢复 iroh 隧道失败（偏好保持开启）：${String(error)}`))
+      }
+    }
   }
   const rendezvous = new RendezvousService({
     database,
     deviceId: rendezvousDeviceId,
     deviceName: defaultDisplayName(),
     ensureTunnel: ensureRendezvousTunnel,
+    ensureIroh: ensureRendezvousIroh,
     ensureRemoteAccess: ensureRendezvousRemoteAccess,
+    // iroh 也是「一条能到桥的路」：开好并拿到 ticket 就随地址一起上报，
+    // 客户端一次拉取就能同时拿到地址与隧道。没开/没 ticket 时返回 null。
+    readIroh: () => {
+      const state = iroh.publicState
+      // 只上报用户勾选开启的通道；`running` 已隐含 `enabled`（服务端 start 要求先启用），
+      // 这里仍显式判一次，避免以后有人放宽 start 的前置条件时悄悄改变上报口径。
+      if (!state.enabled || !state.running || state.ticket === null) return null
+      return {
+        ticket: state.ticket,
+        relayMode: state.relayMode,
+        ...(state.relayUrl === undefined || state.relayUrl === '' ? {} : { relayUrl: state.relayUrl }),
+      }
+    },
     // 远程访问没开时主 listener 只绑回环：局域网/IPv6 地址发出去也连不上，
     // 只报隧道地址（隧道转发的是独立数据端口，不受主 listener 绑定影响）。
+    // 「按开启情况提交」：只有用户勾选开启的通道才进载荷（见 addresses.ts 的规则）。
     resolveAddresses: (scope) => {
       const status = remote.status()
-      if (!status.remoteEnabled) {
-        const tunnelUrl = tunnels.publicState.url
-        return tunnelUrl === null ? [] : [tunnelUrl]
-      }
-      return candidateUrlsFor({
-        port: status.port,
-        listenerHost: status.host,
-        tunnelUrl: tunnels.publicState.url,
+      const cf = tunnels.publicState
+      return rendezvousAddresses({
+        remote: { remoteEnabled: status.remoteEnabled, port: status.port, host: status.host },
+        cloudflare: { enabled: cf.enabled, url: cf.url },
         scope,
       })
     },
@@ -510,8 +588,24 @@ export async function apply(ctx: HostContext, config: Config = {}): Promise<void
     if (!rendezvous.status().enabled) return
     void rendezvous.publish().catch(() => {})
   })
+  // iroh 的 ticket 是异步就绪的（serve 起来要几秒才打印），拿到后再补一次发布，
+  // 否则会合点里会一直缺隧道那一条。
+  const disposeRendezvousIroh = iroh.onStatus(() => {
+    if (!rendezvous.status().enabled) return
+    void rendezvous.publish().catch(() => {})
+  })
 
-  remote.setCapabilityResolver(() => kernelCapabilityFlags(resolveKernelCatalog()))
+  // 每次 `connection.ready` 现算的能力位：构造期快照会把「apply 时还没注册的服务」
+  // 永久钉成缺失（真机实测，见上面 `resolveKernelCatalog` 的注释）。
+  //
+  // 会话已读（issue IL2FG6）为什么也放这里：它是**可选服务**，而且只有服务还不够 ——
+  // 帧要通过 `typertGateway` 的远程句柄落到内核，句柄缺席（`hostRemote.services`
+  // undefined）时位发了也每帧必 `unavailable`。两个条件都满足才算这面可用。
+  // `sessionStatus` 是可选服务，所以 `reflect.get` 必须带默认值（不抛）。
+  remote.setCapabilityResolver(() => ({
+    ...kernelCapabilityFlags(resolveKernelCatalog()),
+    sessionRead: reflect?.get?.('sessionStatus', false) !== undefined && hostRemote.services !== undefined,
+  }))
   router = new ApiRouter({
     database,
     auth,
@@ -520,6 +614,7 @@ export async function apply(ctx: HostContext, config: Config = {}): Promise<void
     settings,
     remote,
     tunnels,
+    iroh,
     rendezvous,
     cloudflaredBinDir,
     // 空根时现场补一次工作区根（issue #8）：启动那次可能还没工作区可登记。
@@ -542,6 +637,13 @@ export async function apply(ctx: HostContext, config: Config = {}): Promise<void
   // 重启后会合配置仍开着：补一次「拉隧道 + 重发地址」，否则隧道不启动、
   // 发出去的还是不可达地址。失败只记在服务状态里，不影响桥启动。
   void rendezvous.ensureReachable().catch(() => {})
+  // 用户勾选「开启」的通道，桥重启后默认跟着起来（2026-12-10 用户口径：
+  // 「选择那个开启就默认要启动那个」）。放在 remote.start() 之后：隧道专用端口
+  // 此时已在监听，startQuick/iroh.start 才有转发目标。
+  //
+  // 不 await：首次可能要下载 cloudflared / iroh-serve（几十秒），apply 不能被它拖住；
+  // 失败只写日志、**不改偏好** —— 勾选框记录的是用户的选择，不是这一次启动的成败。
+  void restoreEnabledTunnels().catch(() => {})
   // 只读图片路由：WebUI 的 `<img>` 用不了带鉴权的 REST（浏览器不给 `<img>` 加请求头），
   // 所以它在 `/plugin/dsh-remote-bridge/raw` 上按「回环 + 同源 + 裸文件名 + 字节自证」服务。
   // 取图实现直接复用交接读盘那一份，目录由宿主按会话推出 —— 客户端连目录都递不进来。
@@ -552,25 +654,15 @@ export async function apply(ctx: HostContext, config: Config = {}): Promise<void
   const disposeEmbedded = attachEmbeddedRoutes(ctx.webServer, router, remote, [
     { kind: 'prefix', path: IMAGE_ROUTE, handler: imageRoute },
   ])
-  // `/tunnel`：从 IM（微信/飞书/钉钉/企微…）里远程开隧道并取回配置文本。**只开不停**，
-  // 门禁依赖 IM 插件自身的访问策略（allowlist + canExecuteCommands）—— 见 im-command.ts 头注释。
-  // 注册失败只降级「没有 /tunnel」，绝不能让 apply 抛错 —— apply 抛错会让 cordis 拆掉整个
-  // fiber：HTTP 服务器已经 bind、端口还占着，但 ctx 变成 inactive，于是每个需要内核服务的
-  // 端点都返回 `cannot get required service "x" in inactive context`，客户端看起来像「全挂了」。
-  // 2026-10-22 真机实测踩过这个坑（热替换产物 + 重启时序）。
-  try {
-    ctx.effect(
-      () => registerTunnelCommand(ctx.commands as unknown as TunnelCommandRegistry, {
-        openTunnel: scope => router.openTunnelForCommand(scope),
-        logger: {
-          info: (message) => ctx.logger.info(message),
-          warn: (error) => ctx.logger.warn(error),
-        },
-      }),
-      'dsh-remote-bridge /tunnel command',
-    )
-  } catch (error) {
-    ctx.logger.warn(new Error(`dsh-remote-bridge: /tunnel command registration failed (ignored): ${String(error)}`))
+  // `/tunnel` 自 2026-12-10 起并进 `/remote tunnel`（用户定：`/` 命令不增加，用功能后缀）。
+  // 单条命令的注册在下面 `/remote` 那段完成；`open_tunnel_config` 工具保留独立入口，
+  // 因为 IM 插件的斜杠命令表是封闭的，IM 里只有工具能触发。
+  const tunnelDeps = {
+    openTunnel: (scope: CandidateScope) => router.openTunnelForCommand(scope),
+    logger: {
+      info: (message: string) => ctx.logger.info(message),
+      warn: (error: Error) => ctx.logger.warn(error),
+    },
   }
   // 同一件事的第二个入口：**工具**。IM 插件的斜杠命令表是封闭的（只有内置 31 条 +
   // `/compact` `/clear` `/permission` 三条委派宿主，没有通用派发），所以 IM 里发 `/tunnel`
@@ -585,13 +677,7 @@ export async function apply(ctx: HostContext, config: Config = {}): Promise<void
   if (toolsService !== undefined) {
     try {
       ctx.effect(
-        () => registerTunnelTool(toolsService as unknown as TunnelToolRegistry, {
-          openTunnel: scope => router.openTunnelForCommand(scope),
-          logger: {
-            info: (message) => ctx.logger.info(message),
-            warn: (error) => ctx.logger.warn(error),
-          },
-        }),
+        () => registerTunnelTool(toolsService as unknown as TunnelToolRegistry, tunnelDeps),
         'dsh-remote-bridge open_tunnel_config tool',
       )
     } catch (error) {
@@ -607,6 +693,8 @@ export async function apply(ctx: HostContext, config: Config = {}): Promise<void
       () => registerRemoteCommand(ctx.commands as unknown as RemoteCommandRegistry, {
         openRemote: scope => router.openRemoteForCommand(scope),
         closeRemote: () => router.closeRemoteForCommand(),
+        openTunnel: tunnelDeps.openTunnel,
+        irohStatus: () => iroh.publicState,
         logger: {
           info: (message) => ctx.logger.info(message),
           warn: (error) => ctx.logger.warn(error),
@@ -652,6 +740,7 @@ export async function apply(ctx: HostContext, config: Config = {}): Promise<void
   }
   ctx.effect(() => async () => {
     disposeRendezvousTunnel()
+    disposeRendezvousIroh()
     rendezvous.stop()
     disposeEmbedded()
     await remote.stop()

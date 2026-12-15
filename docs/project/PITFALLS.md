@@ -587,8 +587,9 @@ Node 的 `fetch`（undici）对这类连接**不响应 `AbortController.abort()`
 - 下载用**原生 `node:https`**（`downloadHttps`），`req.destroy()` 从 socket 层硬掐断被墙连接，
   必然在超时内返回（回归用例 `downloadHttps aborts within the timeout` 盯着）。
   超时语义只到「响应头到达」，否则 20MB 的 deb 会被「下载慢」误判成超时。
-- 取源顺序（`ensureCloudflared`）：显式 `CLOUDFLARED_MIRROR`（若设）→ 官方 GitHub →
-  官方 deb 兜底 `pkg.cloudflare.com`。三者都失败时聚合原因给前端（502
+- 取源顺序（`ensureCloudflared`）：显式 `CLOUDFLARED_MIRROR`（若设）→ AtomGit 国内镜像
+  （`https://api.atomgit.com/api/v5/repos/westanke163/cloudflared-mirror/releases/mirror/attach_files/cloudflared-<arch>/download`，
+  固定 tag `mirror`）→ 官方 GitHub → 官方 deb 兜底 `pkg.cloudflare.com`。全部失败时聚合原因给前端（502
   `TUNNEL_DOWNLOAD_FAILED`），而不是泛型 500。**2.5.2 / SEC-H7 起原因必须脱敏**：
   聚合点与 router 出口都过 `sanitizeDownloadError`（完整 URL → 仅保留 host、绝对路径 → 仅保留 basename），
   502 响应的 `message` 是固定英文兜底句，具体原因放 `details.reason`（已脱敏），
@@ -602,7 +603,8 @@ Node 的 `fetch`（undici）对这类连接**不响应 `AbortController.abort()`
      → 下载后用 `dpkg-deb -x` 解包提取 `usr/bin/cloudflared`（不污染包数据库）。
      `pkg.cloudflare.com` 是 Cloudflare 官方 deb 仓库，在 GitHub 直连被墙的真机上**实测可达可用**
      （2026-10-17 验证：下载解包并成功拉起 Quick Tunnel、抓到 `.trycloudflare.com` 地址）。
-  2. **裸二进制镜像基址**：拼上架构后缀，如 `CLOUDFLARED_MIRROR=https://host/cloudflared-`。
+  2. **裸二进制镜像基址**：拼上架构后缀再加 `/download`，如
+     `CLOUDFLARED_MIRROR=https://host/cloudflared-` → `https://host/cloudflared-linux-amd64/download`。
 - 并按 `getconf LONG_BIT` / `uname -m` 选 amd64 归档，别拿错 arm64。解压到用户目录
   （`~/.local/share/dsh-cloudflared/`），不碰 `/usr` 权限。
 
@@ -938,7 +940,7 @@ node /usr/local/nodejs/bin/dsh plugin --profile web add <workspace>/pack/<tgz>
 
 **纪律**：凡在 `apply` 里注册可选入口（命令/工具/服务），一律 `try/catch` 降级成
 「少一个入口 + 一条 warn」，绝不让 `apply` 抛错。代价不对等：一个入口不可用 vs 整桥假死。
-回归口径见 `src/index.ts` 的 `/tunnel` 命令与 `open_tunnel_config` 工具注册块。
+回归口径见 `src/index.ts` 的 `/remote` 命令（`tunnel` 后缀）与 `open_tunnel_config` 工具注册块。
 
 ### 产物校验值必须在打 tag 之前提交（否则 tag 里的哈希是上一版的）
 
@@ -1123,8 +1125,10 @@ rejected（NO_PROVIDER，手机是唯一界面）→ 自拒起 10 分钟自愈�
 
 **现在怎么办**：
 
-1. 关闭/编辑：`PATCH /repos/{owner}/issues/{number}?access_token=…`，body
-   `{"repo":"<repo>","number":"<编号>","state":"closed"}`（JSON body 可用）。
+1. 关闭/编辑：`PATCH /repos/{owner}/issues/{number}`，body
+   `{"repo":"<repo>","number":"<编号>","state":"closed"}`（JSON body 可用，token 放
+   `Authorization: token <t>` 头或 query 都行）。**`title` 要回声当前标题**——Gitee 这条
+   PATCH 是全量覆盖语义，不带 title 会把标题清空（2026-12-13 关 dsh-Chat IL2FHP/IL2EUA 实测）。
 2. 评论走 `POST /repos/{owner}/{repo}/issues/{number}/comments`（读同款路径）；
    token 统一放 query 或 header，`-F` 与 `-d @file` 混用会静默失败（multipart 混 urlencoded）。
 3. **新建 issue 同理**（2026-11-21 又踩一次，开 dsh-Chat 对接单）：`POST /repos/{owner}/issues`
@@ -1524,7 +1528,7 @@ then releases it。（注意 `nextFrame()` 取一帧就 `return`，会把流关�
 
 ### IM 长文本掉字符：连接凭据不能走聊天窗口
 
-**症状**：用户在 IM 里 `/tunnel` 拿到配置码，粘进 App 却连不上；桥的日志/接口报 `TOKEN_INVALID`，
+**症状**：用户在 IM 里发 `/tunnel`（当时的命令名；现为 `/remote tunnel`，且 IM 侧要走自然语言 + 工具）拿到配置码，粘进 App 却连不上；桥的日志/接口报 `TOKEN_INVALID`，
 而设备表里既没有吊销记录也没有删除记录。把用户发回来的那一行解码，`token` 只有 42 位，
 桥签发的一律 43 位（`randomBytes(32).toString('base64url')`，`src/host/database.ts:261`），
 sha256 也不在任何一台设备上。
@@ -1535,7 +1539,7 @@ sha256 也不在任何一台设备上。
 
 **铁律**：**任何要用户跨 IM 复制的连接凭据，长度必须压到不会坏的量级**（配对码 10 位 hex 级别）。
 2.17.0 起这条铁律收紧到「**完全不生成**长凭据」：`encodeConfigText()` 已从服务端删除，
-`/tunnel`、`open_tunnel_config`、WebUI「生成连接短码」、`POST /manage/config/text` 全部只出
+`/remote tunnel`、`open_tunnel_config`、WebUI「生成连接短码」、`POST /manage/config/text` 全部只出
 一行 `<url1>,<url2>,…#<pairingCode>`。`DSH1:` 只剩客户端侧的向下兼容输入 ——
 **别再把生成端加回来**，那是把已经踩实的坑重新打开。
 
@@ -1716,7 +1720,7 @@ Linux 上 `net.ipv6.bindv6only=1` 时 IPv4 连不上。
 `listenOptionsFor()`（`::` 显式 `ipv6Only: false`），历史值走
 `resolveListenerHost()` 迁移（任何平台的 `0.0.0.0` → `::`）。**别把 `0.0.0.0`
 当双栈**。会合服务固定按 `all` 范围上报（局域网/虚拟网/IPv6/隧道），不跟随
-`/tunnel` 的范围裁剪。
+`/remote tunnel` 的范围裁剪。
 
 **还有一个反向坑**：Windows 上把**回环**监听也换成 `::1` 会把本机访问全断掉 ——
 `::1` 与 `127.0.0.1` 在 Windows 是两套独立的栈。所以 `loopbackFor()` 在 Windows 上
@@ -1728,7 +1732,8 @@ Linux 上 `net.ipv6.bindv6only=1` 时 IPv4 连不上。
 
 ### cloudflared 归档名只按 linux 拼
 
-**症状**：Windows / macOS 上 `/tunnel` 永远 502 `TUNNEL_DOWNLOAD_FAILED`，原因是
+**症状**：Windows / macOS 上开隧道永远 502 `TUNNEL_DOWNLOAD_FAILED`（当时命令还叫 `/tunnel`，
+现为 `/remote tunnel`），原因是
 `cloudflared 尚不支持 win32 平台`。
 
 **根因**：`archSuffix()` 早先只认 linux，`ensureCloudflared()` 又只查
@@ -1751,7 +1756,7 @@ writeFromTgz / ensureCloudflared reuse。
 
 ### 隧道候选不能靠 kind 认
 
-**症状**：`/tunnel lan` 回执里还带着 `https://xxx.trycloudflare.com`，或者「只留外网」的
+**症状**：`/remote tunnel lan` 回执里还带着 `https://xxx.trycloudflare.com`，或者「只留外网」的
 口径把隧道地址当成本机公网地址发出去。
 
 **根因**：隧道的 `baseUrl` 是**域名**（`trycloudflare.com`），`classifyHost()` 只认 IP，
@@ -1763,23 +1768,23 @@ normalizeBaseUrl(tunnelUrl)`，前缀 `/api/v1` 与尾斜杠都会剥掉），�
 `filterCandidatesByScope()` 里，命令 / 工具 / 宿主入口三条路都调它。范围筛完为空要**抛可读
 错误**，不要回残码（用户复制过去只会一直连不上）。
 
-**回归锚**：`tests/config-text.spec.ts` › filterCandidatesByScope（/tunnel 的地址范围，issue #2）。
+**回归锚**：`tests/config-text.spec.ts` › filterCandidatesByScope（隧道/远程的地址范围，issue #2）。
 
 ---
 
 ### tunnel 候选表必须带实际端口
 
-**症状**：用户把监听端口从 3090 改成别的之后，`/tunnel` 回的码里每条地址都是死的 ——
+**症状**：用户把监听端口从 3090 改成别的之后，隧道短码里每条地址都是死的 ——
 App 里看得到候选、连哪条都超时。
 
 **根因**：`composeCandidates()` 的 `port` 默认 `DEFAULT_PORT`（3090）。`buildConfigText()`
 （面板「生成配置文本」）早就传了实际端口，`openTunnelForCommand()` 却只传了 `listenerHost`，
 于是 IM 那条路一直按 3090 拼。
 
-**现在怎么办**：`/tunnel` 的候选表用 `options.remote.status().port`（非正整数才回落
+**现在怎么办**：`/remote tunnel` 的候选表用 `options.remote.status().port`（非正整数才回落
 `DEFAULT_PORT`），与配置文本同口径。
 
-**回归锚**：`tests/tunnel-create-config.spec.ts` › `/tunnel 的地址范围参数（issue #2）`
+**回归锚**：`tests/tunnel-create-config.spec.ts` › `/remote tunnel` 的地址范围参数（issue #2）
 （用例里的 `remote` 使用随机端口，写死 3090 会立刻红）。
 
 ---
@@ -2478,3 +2483,121 @@ JSON 没有整数类型，`…223.6611` 序列化出去就是 double，任何按
   `src/client/qrcode-browser.d.ts` 的 `declare module` 声明；构建后确认
   `grep -o 'require("[a-z:/@.-]*")' lib/client.cjs | sort -u` 只剩 `react` / `react/jsx-runtime`。
 - 为什么难发现：宿主侧 HTTP 200、手机能连、`pnpm check` 全绿（客户端 bundle 没有做浏览器加载测试）。
+
+### Windows 的 process.platform 是 win32，资产名是 windows
+
+2026-12-10 实测（`tests/iroh-bin.spec.ts` 抓到）：`iroh-serve` 的发布资产在 CI 矩阵里按
+`windows-amd64.exe` 命名（GitHub runner 叫 Windows），但 `irohServePlatformKey()` 直接拿
+`process.platform` 拼，得到 `win32-amd64.exe` —— **Windows 客户端永远下不到**，报的是
+「已试 3 条源」而不是「平台不支持」，最容易当成镜像挂了。
+
+- 判据：看 `ensureIrohServe` 的报错里资产名；`win32-` 开头就是命中本条。
+- 修法：`platform === 'win32' ? 'windows' : platform`，并且**任何按平台拼文件名的函数都要有单测**
+  （这类错误在 Linux/macOS 上跑一万次测试都不会暴露）。
+
+### 本机到 github.com:443 被阻断时，裸 curl 会挂到 TCP 超时
+
+2026-12-10 实测：`scripts/sync-iroh-serve.sh --dry-run` 在沙箱里跑了 3 分钟没结束 —— 每个
+`curl -fsSL --retry 2` 都在等 TCP 超时（约 2 分钟/个），8 个资产就是十几分钟。脚本自己的
+「探测失败就换下一个」逻辑一步都走不到，看起来像死循环。
+
+- 判据：脚本「什么都没打印、也不退出」。
+- 修法：所有非预期可达的下载都带 `--connect-timeout 5 --max-time 60`；dry-run 下缺失资产
+  只累加进报告、不 `exit 1`，让「哪几条缺」一次性说清。
+
+### e2e 样式契约跟着面板收敛一起漂（CI 连红数天）
+
+2026-12-07 起 `CI / browser` 每天红，没人看：面板在 12-06/12-07 连续两次收敛
+（去掉识图卡、下载并入设备卡、`.daw-listener-form` 换 `.daw-form-row`），`e2e/styles.spec.ts`
+仍按旧设计断言 —— `ADVANCED_TABS` 期望 `['roots','image','plugins']`、找早已不渲染的
+`.daw-qr-image`、用不存在的 `.daw-listener-form` 量 375px 单列。**红的门禁等于没有门禁**，
+后面真正的时序问题也跟着一起被忽略。
+
+- 判据：`pnpm test:e2e` 与 `pnpm test` 结论不一致时，先怀疑契约用例过期，而不是「CI 环境怪」。
+- 修法：改面板 DOM/分组时**同批**改 `e2e/styles.spec.ts` 的 fixture 与断言；删掉的能力连同
+  它的契约用例一起删（本次删了二维码那张）。CI 必须保持绿，红超过一天就要当成事故处理。
+- 顺带修掉一个真 bug：`styles.ts` 里 `.daw-field` 漏了前导点，选择器变成元素名 `daw-field`，
+  字段标签样式一直没生效 —— e2e 量的是计算样式，这类错只有它看得见。
+
+### Windows 不能 spawn .sh：测试替身要写 .mjs
+
+`tests/iroh.spec.ts` 用 `/bin/sh` 脚本当假 sidecar，Linux/macOS 正常，Windows 直接
+`Error: spawn EFTYPE` —— 表现为 `iroh.spec.ts` 4 条红，连带 `profile-install` 的
+`pnpm pack`（prepack → `pnpm check`）一起红。
+
+- 判据：Windows job 里 `spawn EFTYPE`，且只在 Windows 出现。
+- 修法：替身在 `win32` 下写 `.mjs`，`IrohTunnelManager` 见到 `.mjs`/`.js` 用
+  `process.execPath` 起它（真二进制路径不受影响）。用例里另有一条把这条通路钉住。
+
+### macos-13 runner 已下线：挂上去的 job 永远 queued
+
+`iroh-serve.yml` 的 darwin-amd64 用 `macos-13`（Intel）编，GitHub 已把这档下线：
+job 永远停在 `queued`，因为 `fail-fast: false`，整个 run 一直不结束、`release`（`needs: build`）
+永不触发 —— `iroh-serve-v0.1.0` 的资产数因此长期是 0，本地轮询一小时也等不到。
+
+- 判据：`.../actions/runs/<id>/jobs` 里某个 job `status=queued` 且 `steps=[]`，其余 job 早已 completed。
+- 修法：两个 darwin 目标都跑 `macos-latest`（arm64），Intel 版用
+  `--target x86_64-apple-darwin` 交叉编译（`rustup target add` 即可，不需要额外 linker）。
+- **release 类 workflow 要能看出「卡住」而不是「在跑」**：矩阵里任何一个 job 长期 queued，
+  就当成事故查 runner label，别等资产。
+
+### AtomGit Release 没有 id：上传走 upload_url + PUT
+
+`api.atomgit.com` 的 Release 对象**不返回 `id`**（列表与详情都没有），所以 Gitee 那套
+`POST /releases/{release_id}/attach_files` 在这里必然 404（拿到的 `RID=None`，拼出来的 URL 全 404）。
+
+- 正向流程（照 `.gitcode/workflows/iroh-serve.yml` 抄）：先 `GET /releases/{TAG}/upload_url?access_token=…&file_name=<name>`
+  拿到 `{url, headers}`，再 `PUT --data-binary @file` 到该 `url` 并带上返回的 headers。
+- 令牌用 `Authorization: Bearer <token>`；用 `Authorization: token` 会 401。
+- **别用 `/tmp` 存中间 json**（本机规矩）：放 `build/` 下，跑完 `rm -rf`。
+- 同一个 tag 的 Release 不存在时 `/releases/tags/{tag}` 回 404，需要先 `POST /releases`
+  （`tag_name` + `target_commitish` 用 `tags/{tag}` 里拿到的 commit sha）。
+
+### Release 资产 302 不跟跳，自动下载必然全失败
+
+issue IL1X2U（2026-12-10）：Windows 用户开 iroh 隧道固定报「iroh-serve 不存在」，重试/重启/
+删配置都一样。根因不在本机缺文件，而在 `downloadHttps` 不跟重定向：GitHub / Gitee / AtomGit
+的 Release 资产**本来就 302 到签名 CDN**（`release-assets.githubusercontent.com` /
+`attach_files/.../download` / `file-cdn.gitcode.com`），`node:https.get` 只发一跳、`statusOk`
+只认 2xx，于是三条源全部判失败 —— 这个功能在正常网络下也从未下载成功过。
+
+- **跟跳规则**：301/302/303/307/308 最多 5 跳；`Location` 的查询串必须原样保留（签名在
+  query 里），每跳只带 `User-Agent`（不重放 `Authorization`/`Cookie`，跨域到 CDN 才不 403）。
+- **不要用 `fetch` 省事**：被墙网络的半开连接不响应 `AbortController`（见 §国内下载
+  cloudflared 必须择源），这里的硬超时必须靠 `req.destroy()`；跟跳逻辑自己写。
+- **探活别用 HEAD**：CDN 上 `HEAD` 与 `GET` 语义不等价（AtomGit 实测 `HEAD 200` / `GET 302`），
+  用 `GET Range: bytes=0-0` 自己跟跳、最终 2xx 才算可用。
+- **错误要分叉**：自动下载失败 ≠ 本地缺文件。`irohErrorDownloadFailed` 只用于多源全失败，
+  面板要把聚合的每源原因渲染成详情行；`irohErrorBinaryMissing` 只留给显式 `IROH_SERVE_BIN`。
+- **落盘名同源**：Windows 是 `iroh-serve.exe`，默认路径必须走 `defaultIrohServePath()`，
+  写死 `iroh-serve` 会让面板文案指向下载器永远不会写的文件。
+- 回归：`tests/iroh-bin-redirect.spec.ts`（302→200 且 query 保留、GET 探活、5 跳上限、错误键、
+  `.exe` 路径）、`tests/cloudflared.spec.ts` 的跟跳与上限两例（`ensureCloudflared` 同因）。
+
+### 客户端环境简报只在画像变化时注一次
+
+**症状**：加完 `X-DSH-Client` 解析后，每轮都在用户消息前插一行 `[client-brief]`；
+模型回答变得啰嗦、提示缓存命中率掉，长会话里上下文涨得很快。
+
+**根因**：把「环境」当成每轮都要重新申报的字段。它描述的是「这一轮是谁在驱动」，
+同一个客户端连着说话时画像**没变**，重复注入只是噪声，还会让前缀缓存失效。
+
+**现在怎么办**：`src/host/client-brief.ts` 的 `withClientBrief()` 按 `sessionId` 记指纹
+（`clientBriefFingerprint`），只有画像变了才插；换端（手机 ↔ CLI）、切语言、转屏才重注。
+注入是**桥侧对 `content` 的变换**，不新增 wire 字段，也不动 chat 适配器与内核参数。
+
+**铁律**：环境提示「变化才注」，不要每轮重写；坏 JSON / 没申报一律静默退化，
+绝不能让发消息本身失败。
+
+### REST 退役期间不为它补本地化
+
+**症状**：给 `/api/v1/.../messages` 也接上环境简报与双语，测试全绿，但这段代码要随
+REST 一起删掉，白写一遍还要维护。
+
+**根因**：协议面状态表（`API.md` 第 1 节）已把 REST 标为「已弃用，最早 3.0.0 移除」，
+新能力只进 `/ws/mobile` 帧。
+
+**现在怎么办**：语言与简报只在 WS 路径做（`message` 帧带 `locale`，升级头带
+`X-DSH-Client`）；REST 保持原样，等它下线。
+
+**铁律**：REST 只减不增 —— 别在退役协议上做新功能。

@@ -1,7 +1,7 @@
 import type { WorkspaceDatabase } from '../database.ts'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
-import { buildConfigCode, createBridgeIdentity, createRoomKey, deviceFile, parseRoomKey, signSnapshot } from './crypto.ts'
-import { buildPayload, sealFile, type RendezvousPairing } from './payload.ts'
+import { buildConfigCode, createBridgeIdentity, createRoomKey, deviceFile, hostManifestFile, parseRoomKey, signSnapshot } from './crypto.ts'
+import { buildPayload, sealFile, type RendezvousIroh, type RendezvousPairing } from './payload.ts'
 import { GiteeClient, GiteeError, type GiteeRepo, type GiteeTokens } from './gitee.ts'
 import type { CandidateScope } from '../config-text.ts'
 import { PLUGIN_VERSION } from '../../shared/version.ts'
@@ -84,8 +84,16 @@ export interface RendezvousServiceOptions {
   resolveAddresses(scope: CandidateScope): string[]
   /** 会合模式默认拉起隧道；由组合根注入，起不来只记 lastError，不阻塞登录 */
   ensureTunnel?: () => Promise<void>
+  /** 会合模式默认拉起 iroh 隧道（用户已勾选启用时）；起不来只记 lastError */
+  ensureIroh?: () => Promise<void>
   /** 会合模式默认开远程访问：只绑回环时局域网/IPv6 地址不可达，隧道也不是必须 */
   ensureRemoteAccess?: () => Promise<void>
+  /**
+   * iroh 隧道当前的可连信息；没开或还没拿到 ticket 时返回 null。
+   *
+   * 走会合点下发的理由见 payload.ts 的 `RendezvousIroh`：地址与隧道必须同一次上报。
+   */
+  readIroh?: () => RendezvousIroh | null
   client?: GiteeClient
   now?: () => number
 }
@@ -105,7 +113,9 @@ export class RendezvousService {
   private readonly deviceName: string
   private readonly resolveAddresses: (scope: CandidateScope) => string[]
   private readonly ensureTunnel: (() => Promise<void>) | undefined
+  private readonly ensureIroh: (() => Promise<void>) | undefined
   private readonly ensureRemoteAccess: (() => Promise<void>) | undefined
+  private readonly readIroh: (() => RendezvousIroh | null) | undefined
   private readonly client: GiteeClient
   /** 测试注入的固定 client；真实运行按设置里的 OAuth 应用临时构造。 */
   private readonly injectedClient: GiteeClient | undefined
@@ -124,7 +134,9 @@ export class RendezvousService {
     this.deviceName = options.deviceName
     this.resolveAddresses = options.resolveAddresses
     this.ensureTunnel = options.ensureTunnel
+    this.ensureIroh = options.ensureIroh
     this.ensureRemoteAccess = options.ensureRemoteAccess
+    this.readIroh = options.readIroh
     this.injectedClient = options.client
     this.client = options.client ?? new GiteeClient()
     this.now = options.now ?? Date.now
@@ -252,6 +264,13 @@ export class RendezvousService {
         config.lastError = safeMessage(error)
       }
     }
+    if (this.ensureIroh !== undefined) {
+      try {
+        await this.ensureIroh()
+      } catch (error) {
+        config.lastError = safeMessage(error)
+      }
+    }
     this.saveConfig(config)
     try {
       await this.publish()
@@ -295,6 +314,14 @@ export class RendezvousService {
         this.saveConfig(config)
       }
     }
+    if (this.ensureIroh !== undefined) {
+      try {
+        await this.ensureIroh()
+      } catch (error) {
+        config.lastError = safeMessage(error)
+        this.saveConfig(config)
+      }
+    }
     try {
       await this.publish()
     } catch (error) {
@@ -328,6 +355,7 @@ export class RendezvousService {
     if (enabled) {
       if (this.ensureRemoteAccess !== undefined) await this.ensureRemoteAccess().catch(() => {})
       if (this.ensureTunnel !== undefined) await this.ensureTunnel().catch(() => {})
+      if (this.ensureIroh !== undefined) await this.ensureIroh().catch(() => {})
       await this.publish().catch(() => {})
     }
     return this.status()
@@ -388,6 +416,13 @@ export class RendezvousService {
     }
 
     const seq = Math.max(1, config.seq + 1)
+    // 隧道信息拿不到就当没有：会合点的可靠性不该被实验性 provider 拖累。
+    let iroh: RendezvousIroh | null = null
+    try {
+      iroh = this.readIroh?.() ?? null
+    } catch {
+      iroh = null
+    }
     const payload = buildPayload({
       deviceId: this.deviceId,
       deviceName: this.deviceName,
@@ -395,6 +430,7 @@ export class RendezvousService {
       bridge: PLUGIN_VERSION,
       updatedAt: new Date(this.now()).toISOString(),
       ...(input.pairing === undefined ? {} : { pairing: input.pairing }),
+      ...(iroh === null ? {} : { iroh }),
     })
     const file = sealFile(config.roomKey, seq, payload)
     const signed = { ...file, sig: signSnapshot(config.privateKey, seq, file.blob) }
@@ -408,12 +444,18 @@ export class RendezvousService {
           seq,
           deviceId: this.deviceId,
           deviceName: this.deviceName,
-          addresses,
+          addresses: payload.addresses,
           autoPairKey: config.autoPairKey,
           bridge: PLUGIN_VERSION,
           updatedAt: payload.updatedAt,
+          ...(payload.endpoints === undefined ? {} : { endpoints: payload.endpoints }),
+          ...(iroh === null ? {} : { iroh }),
         }
-        await this.client.writeFile(tokens, repo, 'state.json', `${JSON.stringify(state, null, 2)}\n`, `rendezvous: state ${seq}`)
+        const text = `${JSON.stringify(state, null, 2)}\n`
+        // 每台桥一份清单（客户端列 `hosts/` 拿全部）；`state.json` 只留最近一台
+        // 给老客户端兼容 —— 两台桥同账号时它会被后发布的覆盖，不是事实来源。
+        await this.client.writeFile(tokens, repo, hostManifestFile(this.deviceId), text, `rendezvous: host ${seq}`)
+        await this.client.writeFile(tokens, repo, 'state.json', text, `rendezvous: state ${seq}`)
       }
     } catch (error) {
       const message = safeMessage(error)

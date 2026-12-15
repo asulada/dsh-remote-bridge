@@ -59,6 +59,13 @@ export interface TunnelPublicState {
   url: string | null
   running: boolean
   /**
+   * 用户是否选择开启 Cloudflare 隧道（落盘偏好，不是进程状态）。
+   *
+   * `running` 是本拍进程真相，`enabled` 是用户选择：会合服务只上报 `enabled` 的通道，
+   * 面板勾选框也读它 —— 勾上即启动、取消即停止，进程意外退出不会把用户的选择抹掉。
+   */
+  enabled: boolean
+  /**
    * 兜底的**英文短消息**（调试/日志用）。
    *
    * 2.5.2 起它**已脱敏**：不含完整 URL、不含绝对路径（见 `sanitizeDownloadError`）。
@@ -176,7 +183,7 @@ export function archSuffix(
     }
   }
   if (platform === 'win32') {
-    // 2024.11.1 官方资产只有 `cloudflared-windows-amd64.exe` 与 `-386.exe`，
+    // 官方资产只有 `cloudflared-windows-amd64.exe` 与 `-386.exe`，
     // **没有** arm64 的 exe；不要凭空拼一个会 404 的名字。
     switch (arch) {
       case 'x64':
@@ -226,9 +233,39 @@ function debArch(arch: string = process.arch): string {
  * 而 deb 兜底 URL 里写死了另一个版本 `2026.10.1` —— 同一个函数对「装哪个版本」
  * 给出两个不同答案，等于**没有钉住**。现在 deb URL 也从这里派生。
  */
-export const CLOUDFLARED_VERSION = '2024.11.1'
+export const CLOUDFLARED_VERSION = '2026.12.0'
 const OFFICIAL_BASE =
   `https://github.com/cloudflare/cloudflared/releases/download/${CLOUDFLARED_VERSION}/cloudflared-`
+
+/**
+ * 国内镜像（AtomGit Release，固定 tag `mirror`，全部官方附件同名同步）。
+ *
+ * 用户的镜像仓库：https://atomgit.com/westanke163/cloudflared-mirror
+ * 直链格式：
+ * `https://api.atomgit.com/api/v5/repos/westanke163/cloudflared-mirror/releases/mirror/attach_files/<文件名>/download`
+ *
+ * 文件名与官方完全一致（`cloudflared-<archSuffix>`），版本更新后直链不变，
+ * 所以这里**不带版本号**；`CLOUDFLARED_VERSION` 只约束官方 GitHub / deb 兜底。
+ * 2026-12-14 实测国内 CDN ~11.6 MB/s，GitHub 直连 ~0.03 MB/s。
+ */
+export const ATOMGIT_MIRROR_BASE =
+  'https://api.atomgit.com/api/v5/repos/westanke163/cloudflared-mirror/releases/mirror/attach_files/cloudflared-'
+
+/** 国内镜像上的 cloudflared 下载地址（填官方同名附件）。 */
+export function cloudflaredMirrorUrl(
+  platform: NodeJS.Platform = process.platform,
+  arch: string = process.arch,
+): string {
+  return `${ATOMGIT_MIRROR_BASE}${archSuffix(platform, arch)}/download`
+}
+
+/** 官方 GitHub 下载地址（镜像失败时的第二源）。 */
+export function cloudflaredOfficialUrl(
+  platform: NodeJS.Platform = process.platform,
+  arch: string = process.arch,
+): string {
+  return `${OFFICIAL_BASE}${archSuffix(platform, arch)}`
+}
 
 /**
  * 官方 deb 兜底仓库（GitHub 被墙时回退）。
@@ -243,20 +280,23 @@ export function debFallbackUrl(debArch: string): string {
   return `https://pkg.cloudflare.com/cloudflared/pool/main/c/cloudflared/cloudflared_${CLOUDFLARED_VERSION}_${debArch}.deb`
 }
 
-/**
- * 用原生 `node:https` 下载完整文件（Buffer），配合 `setTimeout` 硬销毁 socket。
- *
- * 为什么不用全局 `fetch`：被墙网络的 TCP 连接是「半开挂起」，Node 24 的 `fetch`（undici）
- * 对这类连接**不响应 `AbortController.abort()`**（实测 15s 超时根本不触发，请求永久挂起）。
- * 而 `req.destroy()` 从 socket 层直接掐断，必然立刻触发 `error`/`abort` 回调返回。
- * 见 PITFALLS §国内下载 cloudflared 必须择源（真机实测：GitHub 被墙连接 fetch 超时失效）。
- *
- * 超时语义：`ms` 只约束「到响应头为止」（连接/TTFB）。一旦收到响应头进入流传，就放开，
- * 让大文件（deb ≈20MB）慢慢下完——否则会把「下载慢」误判成「超时源不可达」。
- *
- * 返回 `{ ok, status, body }`；在 ms 内未收到响应头才抛超时 Error。
- */
-interface DownloadResult {
+/** 单跳下载结果（含重定向所需的 `Location`）。 */
+interface DownloadHop {
+  ok: boolean
+  status: number
+  body: Buffer
+  /** 3xx 的 `Location` 头（相对地址由调用方按当前 URL 解析）。 */
+  location?: string
+}
+
+/** 重定向状态码：Release 资产在三站都是「302 到另一台 CDN」，不跟就是必然下载失败。 */
+const REDIRECT_STATUS = new Set([301, 302, 303, 307, 308])
+
+/** 最多跟几跳。签名 CDN 一般只跳一次，5 跳足够兜住中间多一层边缘调度。 */
+const MAX_REDIRECTS = 5
+
+/** 下载结果：`ok` 只看**最终**一跳的状态码。 */
+export interface DownloadResult {
   ok: boolean
   status: number
   body: Buffer
@@ -265,17 +305,83 @@ interface DownloadResult {
 /** 下载进度回调：已收到字节数 / Content-Length（未知为 -1）。 */
 export type DownloadProgress = (received: number, total: number) => void
 
+/**
+ * 用原生 `node:https` 下载完整文件（Buffer），配合 `setTimeout` 硬销毁 socket。
+ *
+ * 为什么不用全局 `fetch`：被墙网络的 TCP 连接是「半开挂起」，Node 24 的 `fetch`（undici）
+ * 对这类连接**不响应 `AbortController.abort()`**（实测 15s 超时根本不触发，请求永久挂起）。
+ * 而 `req.destroy()` 从 socket 层直接掐断，必然立刻触发 `error`/`abort` 回调返回。
+ * 见 PITFALLS §国内下载 cloudflared 必须择源（真机实测：GitHub 被墙连接 fetch 超时失效）。
+ *
+ * 超时语义：`ms` 只约束「到响应头为止」（连接/TTFB），且是**整条重定向链**的预算。
+ * 一旦收到最终响应头进入流传，就放开，让大文件（deb ≈20MB）慢慢下完——否则会把
+ * 「下载慢」误判成「超时源不可达」。
+ *
+ * ## 为什么必须跟跳（issue IL1X2U）
+ *
+ * GitHub / Gitee / AtomGit 的 Release 资产**本来就走重定向分发**（302 →
+ * `release-assets.githubusercontent.com` / `attach_files/.../download` /
+ * `file-cdn.gitcode.com`）。`node:https` 的 `get()` 只发一跳、`statusOk` 只认 2xx，
+ * 于是三条源全部「HTTP 302」被判失败——功能上线以来在正常网络下也从未下载成功过。
+ *
+ * 跳转目标都是**带签名、有时效**的临时地址：`Location` 的查询串必须原样保留；
+ * 每一跳都只带 `User-Agent`（不重放 `Authorization`/`Cookie`），跨域到 CDN 才不会 403。
+ *
+ * 返回 `{ ok, status, body }`：`ok/status` 来自**最终**一跳；超过 `MAX_REDIRECTS`
+ * 抛错（不发第 6 跳请求）。
+ */
 export async function downloadHttps(
   url: string,
   ms: number,
   onProgress?: DownloadProgress,
 ): Promise<DownloadResult> {
+  const deadline = Number.isFinite(ms) ? Date.now() + ms : Number.POSITIVE_INFINITY
+  let current = url
+  for (let hop = 0; ; hop += 1) {
+    const remaining = deadline === Number.POSITIVE_INFINITY ? ms : deadline - Date.now()
+    if (remaining <= 0) throw new Error(`连接${ms}ms无响应：${url}`)
+    const res = await downloadHop(current, remaining, onProgress)
+    if (!REDIRECT_STATUS.has(res.status)) return { ok: res.ok, status: res.status, body: res.body }
+    if (res.location === undefined) {
+      throw new Error(`HTTP ${res.status} 缺少 Location：${current}`)
+    }
+    if (hop >= MAX_REDIRECTS) {
+      throw new Error(`重定向次数过多（>${MAX_REDIRECTS}）：${url}`)
+    }
+    // `new URL(location, current)` 同时处理绝对与相对 Location，并**原样保留查询串**
+    // （签名在 query 里）。下一跳重新构造 headers，天然不会带上 Cookie/Authorization。
+    current = new URL(res.location, current).href
+  }
+}
+
+/** 发一跳 GET；遇到 3xx 立即读完响应头返回（不把重定向响应当正文下载）。 */
+async function downloadHop(url: string, ms: number, onProgress?: DownloadProgress): Promise<DownloadHop> {
   // 仅支持 http/https；本模块下载源都是 https。
   const mod = url.startsWith('http:') ? await import('node:http') : await import('node:https')
-  const res: DownloadResult = await new Promise((resolve, reject) => {
+  return await new Promise<DownloadHop>((resolve, reject) => {
+    let settled = false
+    let timer: NodeJS.Timeout | undefined
+    const finish = (action: () => void): void => {
+      if (settled) return
+      settled = true
+      if (timer !== undefined) clearTimeout(timer)
+      action()
+    }
     const req = mod.get(url, { headers: { 'User-Agent': 'dsh-remote-bridge' } }, (response) => {
+      const status = response.statusCode ?? 0
+      if (REDIRECT_STATUS.has(status)) {
+        const location = response.headers.location
+        response.resume()
+        finish(() => resolve({
+          ok: false,
+          status,
+          body: Buffer.alloc(0),
+          ...(typeof location === 'string' ? { location } : {}),
+        }))
+        return
+      }
       // 收到响应头：超时目标已达成，放开，让响应流慢慢收。
-      clearTimeout(timer)
+      if (timer !== undefined) clearTimeout(timer)
       const total = Number(response.headers['content-length'] ?? -1)
       const chunks: Buffer[] = []
       let received = 0
@@ -285,19 +391,18 @@ export async function downloadHttps(
         received += buf.length
         onProgress?.(received, total)
       })
-      response.on('error', (cause) => reject(new Error(`下载中止：${url}（${cause.message}）`)))
+      response.on('error', (cause) => finish(() => reject(new Error(`下载中止：${url}（${cause.message}）`))))
       response.on('end', () => {
-        resolve({ ok: statusOk(response.statusCode), status: response.statusCode ?? 0, body: Buffer.concat(chunks) })
+        finish(() => resolve({ ok: statusOk(status), status, body: Buffer.concat(chunks) }))
       })
     })
     // 到「响应头」为止硬超时：连接挂起/被墙/TTFB 太久都在这掐断。
-    const timer = setTimeout(() => {
+    timer = setTimeout(() => {
       req.destroy(ms < Number.POSITIVE_INFINITY ? new Error(`连接${ms}ms无响应：${url}`) : undefined)
     }, ms)
-    req.on('error', (cause) => reject(new Error(`下载失败：${url}（${cause.message}）`)))
-    req.on('close', () => clearTimeout(timer))
+    req.on('error', (cause) => finish(() => reject(new Error(`下载失败：${url}（${cause.message}）`))))
+    req.on('close', () => { if (timer !== undefined) clearTimeout(timer) })
   })
-  return res
 }
 
 function statusOk(code: number | undefined): boolean {
@@ -379,9 +484,9 @@ export function isDebSource(): boolean {
   return mirrorBase().startsWith('deb+')
 }
 
-/** 返回要下载的源 URL：deb 源返回完整 .deb 地址；裸镜像基址拼架构后缀；否则官方 GitHub。 */
 /**
- * cloudflared 官方归档的下载地址。
+ * 返回要下载的主源 URL：deb 源返回完整 .deb 地址；裸镜像基址拼架构后缀；
+ * 未设置 `CLOUDFLARED_MIRROR` 时默认用国内 AtomGit 镜像（失败再回退官方 GitHub）。
  *
  * **platform/arch 都能显式传入**（2026-10-20 CI 实锤后加）：旧实现里
  * `downloadUrlFor()` 走 `archSuffix()` 的默认参数 —— 也就是**本机** platform/arch。
@@ -398,7 +503,7 @@ export function downloadUrlFor(
 ): string {
   const suffix = archSuffix(platform, arch)
   const mirror = mirrorBase()
-  if (mirror === '') return `${OFFICIAL_BASE}${suffix}`
+  if (mirror === '') return `${ATOMGIT_MIRROR_BASE}${suffix}/download`
   if (mirror.startsWith('deb+')) return mirror.slice(4)
   return `${mirror}${suffix}`
 }
@@ -433,16 +538,19 @@ export async function ensureCloudflared(
   await mkdir(dataDir, { recursive: true })
   const destination = path.join(dataDir, cloudflaredBinaryName())
 
-  // 取源顺序：显式 `CLOUDFLARED_MIRROR`（若设）→ 官方 GitHub → 官方 deb 兜底（仅 Linux：
-  // deb 靠 `dpkg-deb` 解包，Windows/macOS 没有这个工具，也没有对应 deb 资产）。
+  // 取源顺序：显式 `CLOUDFLARED_MIRROR`（若设）→ 国内 AtomGit 镜像 → 官方 GitHub →
+  // 官方 deb 兜底（仅 Linux：deb 靠 `dpkg-deb` 解包，Windows/macOS 没有这个工具，
+  // 也没有对应 deb 资产）。镜像与 deb 兜底都只在上一源失败后才尝试。
   // 逐个尝试，命中即落盘；全部失败则抛出带具体原因的错误（面板可见）。
   const explicit = mirrorBase()
   const candidates: Array<{ url: string; deb: boolean }> =
     explicit !== ''
       ? [{ url: downloadUrlFor(), deb: isDebSource() }]
-      : process.platform === 'linux'
-        ? [{ url: downloadUrlFor(), deb: false }, { url: debFallbackUrl(debArch()), deb: true }]
-        : [{ url: downloadUrlFor(), deb: false }]
+      : [
+          { url: cloudflaredMirrorUrl(), deb: false },
+          { url: cloudflaredOfficialUrl(), deb: false },
+          ...(process.platform === 'linux' ? [{ url: debFallbackUrl(debArch()), deb: true }] : []),
+        ]
 
   // 期望校验和：声明了就**强校验**（不匹配即拒绝落盘），没声明就放行但把
   // 「未校验」显式上报。理由见文件头 H5 那一段与 `verifySha256` 的注释。
@@ -694,6 +802,12 @@ export async function writeFromTgz(dataDir: string, tgzBuffer: Buffer, url: stri
   }
 }
 
+/** `enabled` 偏好的读/写口，由宿主注入（数据库或内存），管理器本身不碰存储。 */
+export interface TunnelEnabledStore {
+  read(): boolean
+  write(enabled: boolean): void
+}
+
 /** 一次 cloudflared 子进程生命周期 + 对外状态机。 */
 export class CloudflaredTunnelManager {
   private process: ChildProcess | null = null
@@ -704,6 +818,25 @@ export class CloudflaredTunnelManager {
   private errorParams: Record<string, string | number> | undefined = undefined
   private listeners: Array<() => void> = []
   private activity: TunnelActivity = { stage: 'idle', labelKey: '', percent: null }
+
+  constructor(private readonly enabledStore?: TunnelEnabledStore) {}
+
+  /** 用户是否选择开启 Cloudflare 隧道（没有注入存储时按关闭处理）。 */
+  get enabled(): boolean {
+    return this.enabledStore?.read() ?? false
+  }
+
+  /**
+   * 落盘「是否开启」并通知订阅者。
+   *
+   * 只写偏好，不动进程：调用方（create/stop 路由）自己决定起停。这样进程意外退出时
+   * 偏好仍然是用户最后一次的选择，面板不会自己变成未勾选。
+   */
+  setEnabled(enabled: boolean): TunnelPublicState {
+    this.enabledStore?.write(enabled)
+    this.emit()
+    return this.publicState
+  }
 
   /** 当前进行中任务的阶段进度（无任务时 stage 为 idle）。 */
   get activityState(): TunnelActivity {
@@ -741,6 +874,7 @@ export class CloudflaredTunnelManager {
       channel: this.channel,
       url: this.url,
       running: this.tunnelActive,
+      enabled: this.enabled,
       ...(this.errorText === undefined ? {} : { error: this.errorText }),
       ...(this.errorKey === undefined ? {} : { errorKey: this.errorKey }),
       ...(this.errorParams === undefined ? {} : { errorParams: this.errorParams }),

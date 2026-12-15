@@ -191,6 +191,34 @@ export const BRIDGE_CAPABILITIES: readonly string[] = [
   // 可能没有）。位说的是「桥这一面支持发这个帧」，不是「这台机器一定有大纲数据」——
   // 宿主没挂单元时投影里没有这个键，桥就不推；这与内核端点缺席的处理一致。
   'turn-outline-v1', // WS: turn-outline-updated（依赖投影里的 values.turnOutline 键，缺则不推）
+  // —— 思考与回复翻译（issue #33 / dsh-Chat#6，2026-12-11）——
+  // 走**既有**的通用内核调用面（`kernel-call` 帧），不新增帧也不新增 REST：
+  // 客户端 `kernelCall('cotTranslation/limits')` 先读当前接受的 provider/语言与单次
+  // 文本上限，再用 `kernelCall('cotTranslation/translate', args:{request:{…}})` 逐段翻。
+  //
+  // 为什么必须是独立一位，而不能只靠 `kernel-call-v1`：后者只说「这台桥能按端点名调
+  // 内核」，端点目录里有没有 `cotTranslation/*` 取决于**内核装了哪个插件**（翻译 bundle
+  // 是可选的）。客户端要据此决定「思考行要不要出翻译入口」—— 探测不到就该干脆不出，
+  // 而不是点下去才收到 `METHOD_NOT_ALLOWED`。
+  //
+  // 依据用空数组（运行时探测面，与 kernel-call-v1 同一先例）：它描述的是「白名单里有
+  // 这两个端点」，不新增任何 REST 路径或 WS 事件。
+  'translation-v1', // 运行时：KERNEL_ALLOWLIST 含 cotTranslation/limits + cotTranslation/translate
+  // —— 会话已读/未读（issue IL2FG6，2026-12-13）——
+  // 接内核 0.3.0 `@deepseek-ai/dsh-client-ui-session-status`（cordis 服务名
+  // `sessionStatus`）的宿主侧阅读记录：`sessionStatus/follow`（流，先发 baseline
+  // 再推 changed）+ `sessionStatus/mark`。在此之前桥的未读完全由客户端内存推导
+  // （`PIN-AND-UNREAD.md` §0：没有 lastReadSeq、没有 POST /read、重启即清），
+  // 跨设备不共享、离线期间完成的会话补不上提醒、也看不见「宿主侧判定该轮失败」。
+  //
+  // 为什么位名不叫 `session-status-v1`：桥已经有一个同名的 `host/session-status`
+  // 帧（`frame-hub.ts` 自己的 running 投影），同名前缀会让后来者把两件不同的事
+  // 认成一件。`session-read` 说的是「读没读」，与 running 正交。
+  //
+  // 依据是 AsyncAPI 帧 session-read-subscribe / session-read-unsubscribe /
+  // session-read-mark → session-read / session-read-end；随内核可选服务
+  // `sessionStatus` 缺席而剔除（见 CAPABILITY_REQUIREMENTS）。
+  'session-read-v1', // WS: session-read-subscribe / session-read-unsubscribe / session-read-mark
 ]
 
 /**
@@ -250,8 +278,26 @@ export interface CapabilityFlags {
   kernelCall?: boolean
   /** 内核 tools registry 在不在（设备工具 phone_* 的注册与下发通道，issue IKZX7G）。 */
   phoneTools?: boolean
+  /**
+   * 翻译端点真的在内核目录里：`cotTranslation/limits` **与** `cotTranslation/translate`
+   * 两个端点都在。
+   *
+   * 为什么不能复用 `kernelCall`：那条只要求「目录里**至少有一个**端点在白名单里」，
+   * 而翻译 bundle 是内核的可选插件 —— 没装它时 `kernelCall` 依然为真（别的端点撑得起），
+   * 客户端据此出了翻译入口，点下去必然 `kernel-endpoint-unknown`。所以必须单独探测
+   * 「这两个端点本机在不在」。
+   */
+  translation?: boolean
   /** 内核可选服务 workspaceChanges（dsh-workspace-changes）在场时 workspace-changes-v1 才有效。 */
   workspaceChanges?: boolean
+  /**
+   * 内核可选服务 `sessionStatus`（dsh-client-ui-session-status，0.3.0-rc.1 起）在场时
+   * `session-read-v1` 才有效。
+   *
+   * 缺席时必须剔除：两个帧（subscribe / mark）都要经 `typertGateway` 打到这个服务上，
+   * 服务不在就只会回 `session-read/unavailable`。发位等于让客户端打开一个必然失败的入口。
+   */
+  sessionRead?: boolean
 }
 
 const CAPABILITY_REQUIREMENTS: Readonly<Partial<Record<string, keyof CapabilityFlags>>> = {
@@ -274,10 +320,15 @@ const CAPABILITY_REQUIREMENTS: Readonly<Partial<Record<string, keyof CapabilityF
   'kernel-endpoint-catalog-v1': 'kernelCatalog',
   // 通用调用面：目录 + 白名单都非空才给位（白名单是阶段 5 的唯一执法点）。
   'kernel-call-v1': 'kernelCall',
+  // 翻译：比 `kernel-call-v1` 更严 —— 要的是**这两个端点本身**都在目录里，
+  // 而不只是「目录里有某个白名单端点」。理由见 `CapabilityFlags.translation`。
+  'translation-v1': 'translation',
   // 工作区变更：内核可选服务 workspaceChanges 缺席时，帧只回 workspace-changes-unavailable。
   'workspace-changes-v1': 'workspaceChanges',
   // 设备工具：内核 tools registry 缺席时 phone_* 工具无法注册，位随之剔除。
   'device-tools-v1': 'phoneTools',
+  // 会话已读/未读：内核可选服务 sessionStatus 缺席时两个帧都只能回 unavailable。
+  'session-read-v1': 'sessionRead',
 }
 
 /**

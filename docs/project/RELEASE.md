@@ -168,7 +168,7 @@ v2.4.2 那次就是漏了 npm，被用户追问才补的。
 | `src/shared/version.ts` 的 `PLUGIN_VERSION` | 界面与 `/healthz` 显示 |
 | `docs/api/openapi.yaml` | `info.version` 与 `pluginVersion` 的 `const` |
 | `docs/api/asyncapi.yaml` | `info.version` |
-| `kotlin-sdk/build.gradle.kts` | 客户端 SDK 版本 |
+| `kotlin-sdk/build.gradle.kts` | 客户端 SDK 版本（**独立版本线**，当前 `2.4.2`；`docs:check` 不校验它与桥同号） |
 | `tests/http-api.spec.ts` | `/healthz` 的版本断言 |
 
 - 在 `CHANGELOG-DEV.md` 顶部按既有格式加一段（日期 · 版本 + 标题）。**写清为什么**，
@@ -354,8 +354,13 @@ npm view <name> version --registry=https://registry.npmmirror.com   # 验证
 
 ## 3. 双站 Release
 
-`main` 先推 Gitee，再用 `gh-mirror-rest.py` 镜像到 GitHub（本机 `github.com:443` 不通，
-`api.github.com` 通）。然后打 tag、两站各建 Release，附件是第 1 步的产物 + `SHA256SUMS.txt`。
+`main` 与 tag 先推 Gitee + AtomGit（`scripts/push-all.sh`）。GitHub 由
+`.github/workflows/mirror-sync.yml` 单向镜像：refs 与 Release 元数据/正文都同步，**二进制资产不搬**
+（GitHub 侧的产物由 `release.yml` 在 tag 上自建自传，`scripts/ci/attach-release-asset.sh` 负责挂到 Release）。
+本机 `github.com:443` 不通、`api.github.com` 通，要立刻催一次镜像就
+`POST /repos/westanke/dsh-remote-bridge/actions/workflows/mirror-sync.yml/dispatches`。
+然后两站各建 Release，附件是第 1 步的产物 + `SHA256SUMS.txt`（AtomGit 附件由 `scripts/release.sh`
+的 `atomgit_upload()` 补传，取不到上传地址时只 warn、CI 会兜底）。
 
 > **附件名要传两份（2026-10-19 踩到）**：`npm pack` 产出的是 `dsh-remote-bridge-<ver>.tgz`
 > （**没有 v 前缀**），而 README 里两条安装命令写的是 `dsh-remote-bridge-v<ver>.tgz`（带 v）。
@@ -369,6 +374,38 @@ npm view <name> version --registry=https://registry.npmmirror.com   # 验证
 
 **`latest/download/` 会腐烂**：它只在请求时解析 `latest`，**文件名是照字面取的**。若资产名带版本号，
 该链接提交当天有效、下次发版即 404。要么资产名不带版本，要么钉住 tag。
+
+### 3.5 `iroh-serve` 资产（与 npm/插件的版本号**独立**）
+
+`iroh-serve` 有自己的版本线（`iroh-serve/Cargo.toml` 的 `version`），标签形如
+`iroh-serve-v0.1.0`，**与插件版本 `v2.24.x` 不是一回事**，不需要同步 bump。
+
+四步（顺序固定，因为每个站的能力不同）：
+
+1. **改版本**：`iroh-serve/Cargo.toml` 与 `src/host/iroh-bin.ts` 的 `IROH_SERVE_VERSION` 一起改。
+   `scripts/build-iroh-serve.sh` 与 `scripts/sync-iroh-serve.sh` 都会校验两处一致（不一致直接拒跑）。
+2. **本机自检**：`bash scripts/build-iroh-serve.sh --dist` → 编本机平台 + 写 `.sha256`；
+   必要时 `--android` 顺手更新客户端的 `libiroh_bridge.so`。
+3. **推标签，让 GitHub 编全量**：`git tag iroh-serve-v<ver> && git push gitee iroh-serve-v<ver>`
+   （经 mirror-sync 到 GitHub 后触发 `.github/workflows/iroh-serve.yml`，5 个目标矩阵）。
+   标签必须先到 Gitee 再到 GitHub —— 与其余发版同纪律（AGENTS §5「禁止未经同意推送」仍适用）。
+4. **补传两站**：
+   - Gitee：`bash scripts/sync-iroh-serve.sh iroh-serve-v<ver>`（先 `--dry-run` 看缺哪些；
+     用 `git credential` 里的 gitee token，附件的 token 必须放 **form 字段**）；
+   - AtomGit：`.gitcode/workflows/iroh-serve.yml` 在标签到站后自动从 GitHub 拉资产再镜像，
+     不需要本机操作；失败时看该站的 Actions 日志（`secrets.ATOMGIT_TOKEN` 未配会直接报）。
+
+**验证**（三站都要能下到同一份字节）：
+
+```sh
+for base in https://atomgit.com/westanke163/dsh-remote-bridge/releases/download \
+            https://gitee.com/westanke/dsh-remote-bridge/releases/download \
+            https://github.com/westanke/dsh-remote-bridge/releases/download; do
+  curl -fsSL "$base/iroh-serve-v<ver>/iroh-serve-<ver>-linux-amd64.sha256"
+done
+```
+
+三者应输出同一串哈希；客户端侧的择源逻辑由 `tests/iroh-bin.spec.ts` 盯着。
 
 ## 4. 发完必须实测
 

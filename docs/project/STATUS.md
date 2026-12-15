@@ -1,4 +1,51 @@
-- 日期：2026-11-28（**已发版 v2.18.1：dsh-Go 面板二维码挪到最后并排缩小、非会话入口「开启并取码」直接执行、`/remote` 空根不再拦路**；上一版 v2.18.0 是 Windows 双栈与 cloudflared 三平台下载、`/tunnel` 与设置面板的地址范围、`/remote` 不开 WebUI 开远程 + dsh-Go 面板下载二维码，v2.17.5 是帧上限失败体验与 `questions` 帧）
+## 当前版本 / 当前基线
+
+- **当前版本**：`3.0.0`（2026-12-13 发布）；上一版 `2.28.0`（2026-12-12）。本版适配 DSH `0.3.0-rc.1`（issue #36，
+  **破坏性**：`engines.dsh` 抬到 `>=0.3.0-rc.1 <0.4.0`，内核 `0.2.x` 请留在 `2.28.0`）
+- **DSH 内核基线**：`dsh-v0.3.0-rc.1`（commit `bb6cdc38265d7e445b9ae6e18ff025cc918a9b87`）
+- **测试集**：135 个测试文件 / **1637 个用例**（`pnpm check` 全绿）
+
+## 版本流水（新在前）
+
+- **v3.0.0 · DSH 0.3.0-rc.1 适配（破坏性）**：三条端点随内核迁移
+  （`session/modelCatalog` → `models/catalog`、`session/initializeDefaultModel` → `models/initializeDefaultModel`、
+  `session/canOpenWorkspacePath` → `desktopFiles/canOpen`），只认新端点、不做双端点回落；
+  `modelController` 走可选服务不进 `inject`；新增 `src/host/runtime-version.ts` 做低版本引导日志
+  （不参与功能判定）。**同批新增会话已读/未读帧**（能力位 `session-read-v1`，issue IL2FG6）：
+  接内核 0.3.0 可选服务 `sessionStatus` 的 `follow` 流与 `mark`，六个帧、新文件
+  `src/host/ws-session-read.ts`，记录形状原样透传内核。详见 `CHANGELOG-DEV.md` 的「未发布」段。
+- **已发版（v2.28.0，2026-12-12）· 客户端环境申报：一行 client-brief 进上下文**：
+  `X-DSH-Client` 升级头 → `host/client-brief.ts` 解析画像（名称/版本/平台/系统/屏幕/语言/主题/字号），
+  只在「同一会话的画像变了」时插一行 `[client-brief]`（换端/切语言/转屏才重注，不每轮重写以保前缀缓存），
+  坏 JSON / 未申报静默退化；`message` 帧带 `locale`，图片交接与环境简报共用 `host/i18n.ts` 的 `localeOf`。
+  REST 保持原样（协议已弃用）。回归 +26 例（client-brief 15 / ws-client-brief 5 / host-locale 6）；
+  **验证**：`pnpm check` 全绿、全量 134 文件 / **1618 用例**。
+- **已发版（v2.27.1，2026-12-11）· 翻译接入内核调用面 + REST 弃用登记 + host.dshVersion 语义修正**：
+  ① `cotTranslation/limits|translate` 进 `kernel-call` 白名单（28→30 条），能力位 `translation-v1`；
+  ② 28 个无客户端消费方的 REST operation 标 `deprecated`（累计 49，移除按 §3.5 进 3.0.0，issue IL233D）；
+  ③ `host` 帧的 `dshVersion` 改报真实内核版本（从 dsh 进程入口解析 app-boot 包版本，解析不到回空串，
+  不再用桥版本冒充）。测试 131 文件 / **1601 用例**；**验证**：`pnpm check` 四道门通过。
+- **已发版（v2.27.0，2026-12-10）· 多服务端：同账号下每台桥各写一份清单**：会合发布新增明文
+  `hosts/<hash>.json`（`hash = sha256(deviceId)[:12]`，载荷同 `state.json`），`state.json` 降级为
+  「最近发布的一台」只服务未升级客户端；dsh-Chat 1.0.57 起列目录拿全部、连接页可选可切。
+  回归 +1 例（`tests/rendezvous.spec.ts` 发布写两份文件）；**验证**：`pnpm check` 四道门通过。
+- **已发版（v2.26.0，2026-12-10）· 「公网服务」卡：会合 + 两条隧道，各带「是否开启」勾选**（用户定：卡名改「公网服务」，
+  顺序 会合服务 → Cloudflare 隧道 → iroh 隧道；「选择哪个开启就默认要启动哪个」）：
+  Cloudflare 新增落盘偏好 `cloudflare.enabled`（`TunnelPublicState.enabled`，`create` 成功置 true、`stop` 置 false，
+  进程意外退出不清），面板主按钮换成受控勾选框（勾选走原 `create` 流程，取消 `stop`）；iroh 勾选先落偏好再 `start`、
+  取消先 `stop` 再落偏好（serve 在跑时管理面判据 0 会挡 `/settings`，顺序不能反），失败退回未勾选。
+  桥启动时读同一份偏好自动恢复已开启通道（CF 经 `ensureCloudflared`+`startQuick`，iroh 经 `iroh.start`；
+  会合开着时 CF 交给 `ensureReachable()` 避免撞车），失败只记日志、不改偏好。会合上报口径收进
+  `src/host/rendezvous/addresses.ts`：只上报 `enabled` 的通道，CF 未勾选时残留 `url` 也不进载荷；
+  `ensureRendezvousTunnel` 与 iroh 载荷同口径，会合登录/发布**不再**替用户自动拉起 CF 隧道。
+  测试 +7 例（`cloudflared-enabled` 3、`rendezvous-addresses` 4、隧道 create/stop enabled 断言），
+  129 文件 / **1588 用例**；**验证**：`pnpm check` 四道门通过（typecheck / test / docs:check / build）。
+- **已发版（v2.26.0，2026-12-10）· 修复 iroh 隧道 100% 启动失败（Gitee issue IL1X2U）**：三站 Release 资产 302 到
+  签名 CDN，`downloadHttps` 不跟跳导致自动下载在正常网络下也从未成功。现在跟 301/302/303/307/308
+  最多 5 跳、查询串原样保留、每跳只带 UA；探活改 `GET Range: bytes=0-0` + 自己跟跳；下载失败报
+  `irohErrorDownloadFailed` 且面板显示每源聚合详情；Windows 默认路径统一 `iroh-serve.exe`。
+  `ensureCloudflared` 同因修复。回归 +7 例（`iroh-bin-redirect` 5、`cloudflared` 跟跳 2）；
+  测试集 130 文件 / **1595 用例**；**验证**：`pnpm check` 四道门通过。
 - **v2.18.1（2026-11-28）· dsh-Go 面板排布与按钮、空根不再拦路**（AtomGit issue #5 #6 #7 #8）：
   接入面板两张下载二维码挪到**最底部**、放进一个 `row`（`style.columns:'equal'`、`gap:'S'`、`align:'center'`，
   根节点 `v: 2` 让老 App 之外的渲染器按 flex 平分而不是按 160dp 最小宽塌成一列）、`aspect: 1`，
@@ -12,11 +59,13 @@
 - **v2.18.0（2026-11-28）· Windows 双栈 + cloudflared 三平台 + 两处地址范围 + `/remote`**（AtomGit issue #1 #2 #3 #4）：
   Windows 默认监听改为 `::` 双栈（存量 `0.0.0.0` 启动时就地迁移），回环仍固定 `127.0.0.1`；
   cloudflared 认三平台归档名（`windows-amd64.exe` / `darwin-*.tgz`）、tgz 解包、`.exe` 落盘，
-  下载前先找数据目录 → `~/.dsh/cloudflared-bin/` → `PATH`；`/tunnel [lan|wan|tun|all]` 与设置面板
+  下载前先找数据目录 → `~/.dsh/cloudflared-bin/` → `PATH`；`/tunnel [lan|wan|tun|all]`（历史命令，现为 `/remote tunnel`）与设置面板
   四段选择器共用 `filterCandidatesByScope`，`lan`/`wan` 不启 cloudflared；配对码改 10 位纯数字
   并在码下列出地址；新增宿主命令 `/remote [lan|wan|all|off]` 与 `open_remote_access` 工具
   （不开 WebUI 也能开远程取码），dsh-Go 面板加两张下载二维码与「开启并取码」（`command` 效果，
   面板不写状态）。测试集 99 文件 / **1169 用例**；**验证**：`pnpm check` 四道门通过。
+- **历史（2026-11-28，v2.18.1）**：dsh-Go 面板二维码挪到最后并排缩小、非会话入口「开启并取码」直接执行、
+  `/remote` 空根不再拦路（`rootIdsFor` 现场补登记，仍空也照开照发码）。
 - **已发版（v2.17.5，2026-11-27）· 帧上限失败体验 + `questions` 帧 + 后台任务拉取帧**：
   `/ws/mobile` 入站单帧超过 `maxFrameBytes` 时，先发 `kind:'error'`（`code:'FRAME_TOO_LARGE'`、
   `retryable:true`、`details.limitBytes`）再以 `1009` 关闭；close reason 为
@@ -31,7 +80,7 @@
   做法是把 `endpoints` 从「一个地址」变成**有序候选列表**：新增
   `composeCandidates({ port, tunnelUrl, tunnelLabel, explicit })`（`src/host/config-text.ts`），
   隧道排第一、其后本机探测到的 LAN / 虚拟网、地址去重；三个生成点（`/manage/config/text`、
-  `/manage/cloudflare/create` 搭车 `configText`、IM `/tunnel` 复用分支）统一走它，不再「只塞隧道」。
+  `/manage/cloudflare/create` 搭车 `configText`、IM `/tunnel`（历史命令，现为 `/remote tunnel`）复用分支）统一走它，不再「只塞隧道」。
   `POST /manage/config/text` 新增 body `includeTunnel`（缺省 `false`：只读动作不许偷偷拉起公网入口；
   没启用隧道回 `400 TUNNEL_DISABLED`、12 秒无地址回 `504 TUNNEL_URL_TIMEOUT`）。探测端口改为
   **实际监听端口优先**（原来回落 `3090`，改过端口的机器上候选全是死地址）。
@@ -43,11 +92,11 @@
   与虚拟网（`100.64/10`）。
   **`open_tunnel_config` 回执（issue IKX5N7）**：描述里加硬要求「把结果里那一行 `DSH1:` 原样放
   到回复第一行，不要代码块、不要重新折行，说明最多两句」；`output.render` 两块对调，第一块改成
-  配置文本本身。起因是 2026-11-22 真机反馈：客户端新对话里 `/tunnel` 被当普通消息交给智能体
+  配置文本本身。起因是 2026-11-22 真机反馈：客户端新对话里 `/tunnel`（历史命令，现为 `/remote tunnel`）被当普通消息交给智能体
   （dsh-Chat#IKX5MV），模型先写一大段说明，配置码被挤到很后面，用户以为「没回配置码」。
   验收：`composeCandidates` 7 例 + `/manage/config/text` 与隧道搭车 4 例 + 隧道搭车改为多路断言 +
   `im-tunnel-command` 两例（render 首块是配置文本、描述含 verbatim / no code fences），
-  95 文件 / **1073 用例**全绿。**真机部分验过**：dsh-Chat 已有会话里 `/tunnel` 直接回完整配置码
+  95 文件 / **1073 用例**全绿。**真机部分验过**：dsh-Chat 已有会话里 `/tunnel`（历史命令，现为 `/remote tunnel`）直接回完整配置码
   （`command/done` 两条带全文），新对话里落回智能体是客户端短路；`dsh-companion` 在家选 LAN、
   出门落隧道的实际表现在客户端改完后待跑。
   客户端侧：`dsh-Chat` 仍只认 `endpoints[0]`，已单列 `MOB-017` 等客户端改探活排序。
@@ -81,7 +130,7 @@
 - **已完成（未发布，2026-11-20）· 客户端清单并列收录 dsh-Chat**：
   桥先前只承认 dsh-companion 一个受信任客户端。按「同一个桥、多个客户端」的定位补上第二个：
   `README.md`/`README.en.md` 客户端清单与下载页扩成两客户端（各 GitHub + Gitee 两条），
-  `AGENTS.md` §1「与谁配」加「并列收录」一段（Flutter `app/` + HarmonyOS ArkTS `harmony/`、
+  `AGENTS.md` §1「与谁配」加「并列收录」一段（Flutter `app/` + HarmonyOS ArkTS `harmony/`（历史，工程已移除）、
   协议基线 ≥ 2.10.0、子协议 `dsh-mobile-v1`），`docs/project/COMPATIBILITY.md` 运行矩阵加
   dsh-Chat 行并**如实标「与 bridge 2.12.1 联调待实测」**，`docs/project/INTERFACES.md` 的
   `AppQrCode` 增加 `client` 字段。二维码由 `scripts/generate-app-qr.mjs` 生成（`qrcode` 编码 +
@@ -446,7 +495,7 @@
   判空、其余算正文），`user/message` 不带。老客户端忽略即退回原行为。契约面：asyncapi
   `ChatMessageCommitted` + API.md 新段 + CHANGELOG-DEV v2.12.0 段追加 + spec 新 1 组用例。
   **已随 v2.12.0 发版并推送**。
-- **进行中（2026-11-15）· DSH 0.2.2-rc.1 适配（调研报告 [DSH-0.2.2-ADAPTATION.md](DSH-0.2.2-ADAPTATION.md) → 按报告 §六顺序改码）**：
+- **进行中（2026-11-15）· DSH 0.2.2-rc.1 适配（原调研报告已随 0.2.2-rc.4 基线上移删除，结论保留；按报告 §六顺序改码）**：
   - **P0-1 已完成**：`session/attachment` 0.2.2 不再代查引用且请求改收完整 `ImageAttachmentRef`
     （五必填字段）——桥 `bridge/attachments.ts` 新增 `resolveImageRef`（历史 records 递归摘 ref +
     模块级 LRU 512 条 + `page` 回走有界 4 轮，未找到 404 `ATTACHMENT_NOT_FOUND`），
@@ -657,7 +706,7 @@
   从 stdout 正则抓 `https://<host>.trycloudflare.com`），router 加三个回环管理端点
   `/manage/cloudflare/{status,create,stop}`，`api.ts` 加 `tunnelStatus/Create/Stop`，
   WebUI「📱 手机设置」远程卡叠加一块隧道分区（状态、地址、创建/停止、「用隧道地址生成配置文本」）。
-  **红线未踩**：电脑端 config-text 直连、扫码/配对码路径与七张卡片一字未动。端点对外统一为
+  **红线未踩**：电脑端 config-text 直连、扫码/配对码路径与七张卡片（当时；现 3 张主卡 + 1 张高级卡）一字未动。端点对外统一为
   `https://`（客户端拼 wss 时自行升级，坑位 §wss 端点必须归一成 https）。Quick 隧道地址
   临时会漂移。门验：`pnpm check` 四道门全绿（**38 文件 / 286 用例**、docs:check、build）。
   新坑位三条已入 `PITFALLS.md` 与 AGENTS §6 索引。
@@ -700,7 +749,7 @@
 - awesome-dsh-plugin 投稿（2026-10-15，基于 `contributing.md` 逐项整改）：
   - **收录范围**：只投 `dsh-remote-bridge`。`dsh-companion` 是纯 Kotlin/Gradle 的 Android 工程，仓库内**没有 `package.json`**，因此无法声明 CI 强制要求的 `dsh.bundle` manifest —— 按文档第 2 项检查必然被拒，硬造一个 Node 外壳只会命中「占位仓库」条款。客户端改由 remote-bridge 的 README「连接 Android App 或其他客户端」一节引用（GitHub / Gitee 双链接 + 双二维码）。
   - **新增 `screenshots.json`**（4 张，市场详情页展示）：`assets/screenshots/panel-roots.png` / `panel-remote.png` / `panel-devices.png` / `panel-app-download.png`。截图由 `scripts/generate-screenshots.ts` 生成，DOM 与 `WORKSPACE_CSS` 均从 `src/client/` 导入，与 `e2e/styles.spec.ts` 同一产出来源（那一层本就在量这些样式的计算值），**不是手工画的示意图**。未连接真实内核，故面板呈现「刚装好、远程访问未启用」的自然状态。
-  - **条目 YAML**（`data/plugins/westanke__dsh-remote-bridge.yml`，投稿侧）：`category: remote`；`tarball` 指向 GitHub Release 的 v2.3.6 资产（钉版本 tag，不用 `latest/download/` —— 文档明确警告带版本名的资产名会在下次发版时 404）；描述中英双语，只陈述功能不带营销词，数字均经代码核对（七张卡片 = `ADMIN_TABS.length`）。
+  - **条目 YAML**（`data/plugins/westanke__dsh-remote-bridge.yml`，投稿侧）：`category: remote`；`tarball` 指向 GitHub Release 的 v2.3.6 资产（钉版本 tag，不用 `latest/download/` —— 文档明确警告带版本名的资产名会在下次发版时 404）；描述中英双语，只陈述功能不带营销词，数字均经代码核对（七张卡片 = `ADMIN_TABS.length`；当时，现 3+1）。
   - **本地已验证**：`node scripts/check-submission.mjs --only-list …`（CI 同款）→ `ok: true`、0 failures、0 incomplete；`generate-readme.mjs --check` 一致；README 中英 diff 各 **+1/-0**（不动任何既有条目，符合评审第 6 条）；`pnpm check` 全绿（226 用例）。
   - **既有 PR**：`awesome-dsh-plugin` PR **#6968**（2026-10-09 创建，CI 两项 success，`mergeable_state: clean`）已在队列中等评审；本轮把 `tarball`、`screenshots.json` 与更克制的描述补进同一分支，**不新开 PR、不 force-push**。
 - DSH 基线：`master` / `47f943859bef60e4160492346772ded9b24f765a`
@@ -732,8 +781,8 @@
     （`expected [AsyncFunction Mock] not to be [AsyncFunction Mock]`），恢复后 45 用例全绿。
   - **真机验证（2026-10-16）**：用户重启 dsh 后，plan 模式评审 —— **手机端弹出卡片，
     电脑端 WebUI 同时正常弹出**。红线「不得抢答、不得让电脑端卡片消失」**未踩**。
-    回滚预案留档 `docs/project/ROLLBACK-prepend-2026-10-16.md`，
-    实装目录各留 `lib/index.js.bak-before-prepend`。
+    回滚预案曾留档 `ROLLBACK-prepend-2026-10-16.md`（**2026-12-12 删除**：prepend 之后稳定运行，
+    回滚点已无保留价值），当时实装目录各留 `lib/index.js.bak-before-prepend`。
   - **未做**（本轮刻意只改一件事，避免说不清是哪件起的作用）：① 加
     `hasInteractionClient` 在线判据（有 id 但没手机连就`next()` 放行，防止劫持电脑端）；
     ② 用 `AbortSignal.any` 在答完后主动 abort 下游；③ `sessionIdOfAgent` 链序把
@@ -800,12 +849,12 @@
 - 二维码资产：提交进仓库并由 `tests/app-qr.spec.ts` 解码校验，指向 Releases **列表页**（非具体文件），因此发新版不需重新生成
 - 2.2.0（删独立页 + 瘦身）：删除独立页 `/dsh-workspace`（文件树 + CodeMirror 6 编辑器）及 `src/standalone/`、`assets/workspace.html`、`src/client/editor.tsx`、`workspace.tsx` 中的 `WorkspaceApp`/`DirectoryNode`/`CommandDialog`/`AdminOverlay`、`scripts/test-server.ts`，以及 8 个 `@codemirror/*` 与 `@lezer/highlight` 依赖；同时关闭 tsdown source map（映射本身约 5 MB，而插件发的是预构建 bundle、包内又没有原始 TS 源码，消费者根本用不上）。理由：手机 App 的文件页已原生覆盖同一套能力，桌面端这个页面无人使用。发布包 **1.72 MB → 0.25 MB**；`/dsh-workspace-api` 代理前缀与全部 REST 文件端点未动，App 不受影响
 - 附件能力边界：会话历史图片需要宿主提供 `ctx.attachments` 服务；缺失时插件照常激活，读取接口返回 `ATTACHMENT_STORE_UNAVAILABLE`，附件类上传返回 `FILE_UPLOADS_UNAVAILABLE`
-- 最近验证：`pnpm typecheck` 通过 · `pnpm test` **38 个测试文件 / 291 个用例全绿** · `pnpm docs:check` 通过（10 文档 / 39 任务 / 9 ADR） · `pnpm build` 两个 entry（host / client）构建完成 · `npm pack`（触发 `prepack → pnpm check` 全闸）通过。**实装目录在发布时同步**（`cp` 把 `lib/` 三个文件拷入 `desktop` 与 `web` 两个 profile，逐文件 SHA-256 校验）：插件为进程内加载，需**重启 dsh** 才生效，浏览器还需 Ctrl+Shift+R 强刷。另有 **4 个浏览器层用例**（Playwright 用真实浏览器量计算样式），4/4 通过
+- （以下四条是 v2.4.1 当时的快照，不是当前值）最近验证：`pnpm typecheck` 通过 · `pnpm test` **38 个测试文件 / 291 个用例全绿** · `pnpm docs:check` 通过（10 文档 / 39 任务 / 9 ADR） · `pnpm build` 两个 entry（host / client）构建完成 · `npm pack`（触发 `prepack → pnpm check` 全闸）通过。**实装目录在发布时同步**（`cp` 把 `lib/` 三个文件拷入 `desktop` 与 `web` 两个 profile，逐文件 SHA-256 校验）：插件为进程内加载，需**重启 dsh** 才生效，浏览器还需 Ctrl+Shift+R 强刷。另有 **4 个浏览器层用例**（Playwright 用真实浏览器量计算样式），4/4 通过
 - 界面截图：桌面界面截图**已删除**（那是改名前的旧界面，含 v1.0.0 徽章与旧的 1400px 文件树对话框）。重录需要能驱动插件面板的浏览器环境，目前不具备；二维码另有 SVG/PNG 资产。桌面文件工作区界面（独立页）已于 2.2.0 删除，不再有对应截图需求
 - 仓库：`https://github.com/westanke/dsh-remote-bridge`，topic 包含 `dsh-plugin`
 - Release：**v2.4.1** —— Gitee `https://gitee.com/westanke/dsh-remote-bridge/releases/tag/v2.4.1`（自传 2 资产 `dsh-remote-bridge-2.4.1.tgz` + `SHA256SUMS.txt`，另平台自动生成 zip / tar.gz）；GitHub `https://github.com/westanke/dsh-remote-bridge/releases/tag/v2.4.1`（2 资产，tgz 555,503 字节）。两站上一版均为 **v2.4.0**（其内容为 Cloudflare WAN 隧道接入；再往前 v2.3.7 为两站齐发的上上版）
 - **GitHub 站早期缺口**：GitHub 上的 Release 最早是 `v2.2.0`（2026-10-09），`v2.0.4` ~ `v2.1.3` 只建在 Gitee（tag 两端都在）；`v2.2.0` 起两站齐发
-- Release 历史：`v2.0.0` / `v2.0.1` 为已知缺陷版，`v2.0.2` / `v2.0.3` 从未发布；v2.3.2 未单独发版，其修复并入 v2.3.3 的 Release notes；npm 现为 **v2.4.1**
-- 正式产物：`artifacts/dsh-remote-bridge-2.4.1.tgz`，**555,503 字节（约 0.53 MB）**，SHA-256 `ad44dbaff25bbd4c6a1ead9ece3b4f08c2bba8dc4dd22c2f350e54cf3b88198d`（`npm pack` 生成；npm dist.integrity `sha512-2wsGPPucDvj9Y…cAXseb2HrHInA==`、shasum `451a71384a4e663214d3b1120cdd4ff2283befab`）。**`artifacts/` 只留本版 2.4.1 一个 tgz**（上一版 v2.4.0 的本地包按「发新版 → 上传 → 回读校验 → 再删上一版本地包」的规矩删除；仓库根另有一个 `dsh-remote-bridge-2.1.3.tgz` 历史包、未被 git 跟踪，勿删）
+- Release 历史：`v2.0.0` / `v2.0.1` 为已知缺陷版，`v2.0.2` / `v2.0.3` 从未发布；v2.3.2 未单独发版，其修复并入 v2.3.3 的 Release notes；npm 当时为 **v2.4.1**（当前版见文首）
+- （v2.4.1 当时）正式产物：`artifacts/dsh-remote-bridge-2.4.1.tgz`，**555,503 字节（约 0.53 MB）**，SHA-256 `ad44dbaff25bbd4c6a1ead9ece3b4f08c2bba8dc4dd22c2f350e54cf3b88198d`（`npm pack` 生成；npm dist.integrity `sha512-2wsGPPucDvj9Y…cAXseb2HrHInA==`、shasum `451a71384a4e663214d3b1120cdd4ff2283befab`）。**`artifacts/` 只留本版 2.4.1 一个 tgz**（上一版 v2.4.0 的本地包按「发新版 → 上传 → 回读校验 → 再删上一版本地包」的规矩删除；仓库根另有一个 `dsh-remote-bridge-2.1.3.tgz` 历史包、未被 git 跟踪，勿删）
 - 分发：npm [`dsh-remote-bridge`](https://www.npmjs.com/package/dsh-remote-bridge)（官方源 + npmmirror 均有），`dsh plugin --profile web add dsh-remote-bridge` 可用
 - 阻塞项：Android 与 DSH WebUI 的后续完整能力对等仍按 `PARITY-001` 推进

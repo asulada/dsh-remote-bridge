@@ -201,6 +201,39 @@ channels:
       `requestId`: `kernel-call-result` never carries `data.requestId` (see
       `REQUEST_ID_ECHO_EXCLUDED_KINDS`).
 
+      ### Translation endpoints on this plane (capability `translation-v1`, issue #33)
+
+      Reasoning/reply translation needs **no new frame**: it rides the plane
+      above with two allowlisted kernel endpoints, advertised through the
+      `translation-v1` capability bit.
+
+      - `cotTranslation/limits` — **no arguments** (`wires: []`; the kernel
+        descriptor is `invocation.kind: direct`, so there is no context wire).
+        Returns `{maxTextChars, preferences:{provider,targetLanguage},
+        availableProviders}` and never transmits user text. Clients **must**
+        call it first: the kernel rejects a `provider` or an explicit
+        `targetLanguage` that differs from its own configured preferences with
+        `cotTranslation/failed`.
+      - `cotTranslation/translate` — one `request` argument
+        (`wires: ['request']`), shaped
+        `{text, targetLanguage, sourceLanguage?, provider?, sessionId?}`.
+        Returns the translated **string**. Both endpoints declare cancellation
+        (`cancellation.parameter: signal`).
+
+      Scope is `chat.read` for both: translation never mutates the main
+      conversation events (the original reasoning and reply stay in the
+      Session and in the model context). It does append
+      `plugin:translator/request` and `plugin:translator/result` plugin
+      records, so `translate` additionally carries the `sessions`
+      second-permission dimension and is refused with `chat/session-not-found`
+      when `request.sessionId` is absent or outside this device's roots. There
+      is therefore **no anonymous translation path**: the client must always
+      send a `sessionId` it is authorised for.
+
+      The bit is withheld unless **both** endpoints are present in the running
+      kernel catalog: the translation bundle is an optional kernel plugin, and
+      `kernel-call-v1` stays true without it.
+
       ## requestId correlation (request/response)
 
       `requestId` is an **opaque client-chosen string**. Correlation is
@@ -784,6 +817,11 @@ components:
         every other field is handler-specific (see `docs/project/API.md` §
         「客户端→服务端帧」 for the per-type field table).
 
+        **`message` 帧的 `locale?`**（2026-12-12 起，桥 2.28.0）：客户端语言（如
+        `zh-CN` / `en-US`）。WS 帧没有请求头，所以语言要在帧里带一份；桥用它生成图片交接
+        文案与 `client-brief`，为空时按握手时的 `Accept-Language` 兜底。缺席是合法状态，
+        老客户端不会因此失败。
+
         `requestId` is optional on most frames and **required** on `file-resolve`,
         `file-download-open` and `file-upload-open`. When present and non-empty it
         is echoed verbatim on `data.requestId` of **whatever frame answers this
@@ -1055,6 +1093,11 @@ components:
             - job-list
             - job-output
             - job-kill
+            # 会话已读/未读（能力位 session-read-v1，issue IL2FG6，2026-12-13）：
+            # 接内核 0.3.0 可选服务 sessionStatus。
+            - session-read-subscribe
+            - session-read-unsubscribe
+            - session-read-mark
             # 通用内核调用面（issue #26 阶段 5，仅 dshrb-v1 子协议）
             - kernel-call
             - kernel-call-cancel
@@ -1286,6 +1329,12 @@ components:
             - job-list
             - job-output
             - job-kill
+            # 会话已读/未读（session-read-v1，issue IL2FG6）：
+            # session-read 是流式推送（baseline/changed 原样透传内核形状），
+            # session-read-marked 是 mark 的应答，session-read-end 表示该流结束。
+            - session-read
+            - session-read-marked
+            - session-read-end
             # 插件族应答（issue #26 阶段 7，同 kind 回包；data 为 {ok,value|error}）
             - plugin-catalog
             - plugin-detail

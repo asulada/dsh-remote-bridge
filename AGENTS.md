@@ -29,6 +29,7 @@
 | 某功能「一直不工作」 | `docs/project/RETRO-question-card.md` 的「该记住的」一节 |
 
 > **本文档目录是开发事实来源**。聊天记录可以帮助讨论，但不得替代这里的状态、接口和决策记录。
+> **调查报告**：所有与桥相关的调查一律写到仓库根 `调查报告/`（该目录已在 `.gitignore` 里忽略，不纳入 git），不要再散落到工作区根目录或 `文档归档/`。
 
 ---
 
@@ -36,15 +37,16 @@
 
 - **定位**：把 DSH 内核的私有 remote 协议翻译成**两个对外协议面** —— `/ws/mobile` 的双向帧
   （**新能力的唯一落点**，WS 优先）与版本化 REST `/api/v1`（**老协议，逐步下线**，只服务已发布客户端）；
-  同时在 DSH WebUI 设置里提供「📱 手机设置」面板（**只做设置**：主列表 4 张卡 +
-  默认收起的「高级设置」组 2 张，见 `docs/project/STRUCTURE.md` 的 `client/cards/` 一节）。
+  同时在 DSH WebUI 设置里提供「📱 手机设置」面板（**只做设置**：主列表 4 张卡
+  —— 远程访问 / iroh 隧道 / 设备 / App 下载，加默认收起的「高级设置」组 2 张（根目录、识图），
+  见 `docs/project/STRUCTURE.md` 的 `client/cards/` 一节）。
 - **上游**：近端上游是 `westanke/dsh-remote-bridge`（本仓 `asulada/dsh-remote-bridge` 是它的
   fork，核到哪个上游版本看 `docs/project/UPSTREAM.md` 的 `upstream-verified:` 行）；源头是
   `Hakunm/dsh-workspace` v1.0.0（AGPL-3.0），改名 `dsh-workspace` → `dsh-remote-bridge` 由此而来。
 - **与谁配**：当前唯一在更新的客户端是 `dsh-Chat`。历史 Android 客户端 `dsh-companion`
   （**已停止更新**）曾要求 bridge ≥ 2.3.7；客户端会解析 `connection.ready` 的能力位做**运行时**探测
   （见 `src/host/capabilities.ts`），因此「最低版本」是**安装门槛**，不是功能判据。
-- **并列收录**：`dsh-Chat`（`asulada/dsh-Chat`，上游 `westanke/dsh-Chat`；双客户端仓：Flutter `app/` + HarmonyOS ArkTS `harmony/`；协议基线
+- **并列收录**：`dsh-Chat`（`asulada/dsh-Chat`，上游 `westanke/dsh-Chat`；Flutter `app/`，Android / iOS / 鸿蒙 Flutter-OH；协议基线
   bridge ≥ 2.10.0、子协议 `dsh-mobile-v1`）。它与历史客户端 `dsh-companion`（已停止更新）连同一个桥，下载入口在「App 下载」卡。
 - **不做什么**：不跑内核、不做移动端 UI 适配。
   WebUI 的移动端适配是 `dsh-web-mobile` 那条线，**与本项目的「手机设置」面板不是一回事**——
@@ -321,6 +323,8 @@ minor、`openapi.yaml` 里 `deprecated` 已存在至少一个 minor、`dsh-Chat`
 
 正文在 `docs/project/PITFALLS.md`，动手前按名字读对应条目。**不看就改 = 重踩。**
 
+- `客户端环境简报只在画像变化时注一次`
+- `REST 退役期间不为它补本地化`
 - `build 不查类型`
 - `README 双站漂移`
 - `patch 的 inject 覆盖插件 inject`
@@ -410,6 +414,13 @@ minor、`openapi.yaml` 里 `deprecated` 已存在至少一个 minor、`dsh-Chat`
 - `两侧加同一个必填字段：git 不报冲突，只有 tsc 报 TS1117`
 - `stat.mtimeMs 带小数：wire 声明 integer 就得发 integer`
 - `浏览器 bundle 引了 Node 的 fs（客户端入口整条不激活）`
+- `Windows 的 process.platform 是 win32，资产名是 windows`
+- `Release 资产 302 不跟跳，自动下载必然全失败`
+- `e2e 样式契约跟着面板收敛一起漂（CI 连红数天）`
+- `Windows 不能 spawn .sh：测试替身要写 .mjs`
+- `AtomGit Release 没有 id：上传走 upload_url + PUT`
+- `macos-13 runner 已下线：挂上去的 job 永远 queued`
+- `本机到 github.com:443 被阻断时，裸 curl 会挂到 TCP 超时`
 
 > 新坑位：名字加进上面清单 + 原文写进 `PITFALLS.md` 并补 `### 同名` 锚点。
 
