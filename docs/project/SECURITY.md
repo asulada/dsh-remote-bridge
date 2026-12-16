@@ -23,6 +23,53 @@
   回归钉子：`tests/mobile-ws.spec.ts` › `pins and unpins a visible session over frames, idempotently`
   （越权后 `kernelCalls` 仍为 4）与 `tests/chat-adapter.spec.ts` › `projects only authorized DSH workspaces and selectable Agent presets`
   （`pinSession(principal, 'session-hidden')` 抛 `SESSION_NOT_FOUND` 且内核桩未被调用）。
+- **DS Bot 只读访问面的授权边界（2026-12-14 起，`ds-bot-v1`，issue IL2S3S）**：
+  `/ws/mobile` 的 `ds-bot-call` / `ds-bot-feed-subscribe` / `ds-bot-feed-unsubscribe` 都要 `chat.read`，
+  且本层只读（端点白名单 `hello` / `state` / `chat` / `room-chat` / `notices` / `avatar`，无写端点）。
+  内核远程调用按 owner 身份发出、**不做设备过滤**，因此过滤责任在桥：
+  `src/host/ds-bot-filter.ts` 按 `state` 中 `bots` / `rooms` / `agents` 的会话归属用
+  `chat.isSessionAuthorized`（`includeHidden: true`，DS Bot 数据面不受普通会话隐藏集合一票否决）与
+  DS Bot 工作区授权（`chat.listWorkspaces` 命中 `state.workspaceId`）共同构造可见性，
+  再裁剪 state/live/notices 与所有应答数据、推送事件，并剥离敏感键。
+  **可证伪断言**：① 缺 `chat.read` 时 `ds-bot-call` 回 `ds-bot-forbidden`
+  （`code:'FORBIDDEN_SCOPE'`）、订阅回 `ds-bot-feed-end {reason:'forbidden'}`，且**内核 `dsBot` 调用次数不增加**；
+  ② 传入不在可见集合里的 `botId` / `roomId` / `chat` 会话时，桥回 `ds-bot/not-found`，
+  与实体根本不存在**同一应答**（不可靠错误码探测存在性）；
+  ③ 返回数据中不可见实体被剔除、敏感键（令牌/密钥/owner 会话等）不出现；
+  ④ `ds-bot-feed` 推送的未知事件与不可见归属事件被丢弃，不落客户端；
+  ⑤ 参数白名单外字段、超过 16KB 的载荷分别回 `ds-bot/invalid-params` / `ds-bot/payload-too-large`；
+  ⑥ 全局库与无 `botId` 的结构不能绕过归属判断：`state.capabilities` 按 `createdBy` 只留可见 Bot 且剥离
+  `env`/`headers`/`args`/`url`/`content`/`items`，`work.paused` 必须 `to` 与 `from`（非空时）都在可见集合内，
+  `notices` 无归属条目整条丢弃且只输出 `boot`/`seq`/`reset`/`notices`。
+  回归钉子：`tests/ds-bot-*.spec.ts`（与本能力位同批新增）。
+- **DS Bot 写访问面的授权与幂等边界（2026-12-15 起，`ds-bot-write-v1`，issue IL2S3S）**：
+  `/ws/mobile` 的 `ds-bot-write` 要 `chat.write`（缺了回 `ds-bot-forbidden`，`code:'FORBIDDEN_SCOPE'`），
+  只接受 `src/host/ds-bot-write.ts` 的团队协作写端点白名单，任意未知端点/字段直接拒绝，且必须先过
+  `buildDsBotVisibility` + `authorizeDsBotWrite` 才调用内核；`create-bot` / `duplicate-bot` / `delete-bot` /
+  `set-main` 另需 `allowAllPaths`（不可靠只读 scope 越权管理）。  团队结构端点（`create-bot` / `duplicate-bot` / `delete-bot` / `set-main`）的 all-roots 门槛可被部署方
+  显式配置 `dsBotAutoGrantAllRoots: true` 豁免（默认 false = 既有行为零变化）。**该开关只放宽这几条团队
+  管理端点的准入，不改文件读写权限、不关可见性过滤**——豁免后 `authorizeDsBotWrite` 仍按设备可见集合逐实体
+  校验，隐藏目标照样 `ds-bot/not-found`。**可证伪断言**：① 缺 `chat.write` 时调用不增加内核次数；
+  ② 隐藏 bot/room/session/卡片/审批/暂停工作的写请求回 `ds-bot/not-found`（与不存在相同），内核未被调用；
+  ③ `callId` 缺失/非法回 `ds-bot/invalid-params`，同一设备同端点同 callId 成功结果 24h 幂等回放（且回放仍按**当前**
+  可见性重裁，绑定他人 id 不可重放泄漏）；④ 冲突的并发同 callId 只发一次上游（`inflightWrites`）；
+  ⑤ 写后 state-like 响应按写后可见性重裁；上游 `bot/stale` 映射 `ds-bot/conflict`，超时/断开映射
+  `ds-bot/outcome-unknown`（不可自动换 callId 重试）；⑥ `send` 只接受纯文本字段，上游 `requestId` 强制等于 `callId`（复用去重）。
+  新增可证伪断言：⑦ 默认 `dsBotAutoGrantAllRoots:false` 时无 `allowAllPaths` 设备建 Bot 回 `FORBIDDEN_SCOPE`
+  且内核零调用；显式打开后同设备 `create-bot` 成功，但对不存在 bot 的 `update-bot` 仍回 `ds-bot/not-found`
+  ——证明豁免只过团队端点准入、不绕过实体归属校验。
+  回归钉子：`tests/ws-ds-bot-write.spec.ts`（与本能力位同批新增）。
+- **DS Bot 内部会话不进入普通会话面（2026-12-15 起，issue IL2S3S）**：
+  `src/host/ds-bot-sessions.ts` 从 DS Bot raw `state` 聚合 Bot / 群聊 / 成员的 sessionId，且只在桥自己
+  调用 `dsBot/call state` 时更新；`DshChatAdapter` 的 `listSessions`、`isSessionAuthorized` 与事件授权共用
+  同一隐藏集合，因此内部会话不会出现在普通 `sessions` 列表、不会触发普通 `chat.*` 推送，也不会补推为普通
+  HITL 卡片（DS Bot 自己的 `state.work` / 写端点才暴露它们）。DS Bot 数据面用 `isSessionAuthorized`
+  的 `includeHidden: true` 分支，并把授权边界落到 **DS Bot 工作区**：`state.workspaceId` 命中设备可见
+  工作区时，该工作区里属于 DS Bot 的 Bot / 群聊 / 成员会话仍可见。**可证伪断言**：① 隐藏集合内的
+  `listSessions` 结果不包含该会话；② 同一会话 `isSessionAuthorized` 返回 false；③ DS Bot 探测失败/
+  卸载时索引清空，普通会话恢复可见；④ DS Bot 读写面用 `includeHidden: true` 时，未在内核会话列表里的
+  DS Bot 内部会话，仍只在能看见 DS Bot 工作区时放行（`buildDsBotVisibility` 的 `authorizeWorkspace`）。
+  回归钉子：`tests/ds-bot-sessions.spec.ts`、`tests/ws-ds-bot.spec.ts`。
 - **定时任务帧的授权边界（2026-11-28 起）**：`/ws/mobile` 的十种 `schedule-*` 帧按读写分档 ——
   `schedule-catalog`/`schedule-list`/`schedule-history`/`schedule-view` 要 `chat.read`，
   `schedule-create`/`schedule-edit`/`schedule-update`/`schedule-delete`/`schedule-run`/`schedule-delete-inactive`
@@ -254,9 +301,12 @@ path/query 可能带凭据）。`discover` 的 `baseURL` 是临时覆盖、不�
 
 - 隧道运行时 `/manage/**` 一律 403（判据 0），管理操作只能在本机 WebUI 做。
 - **例外**：`GET /manage/cloudflare/status`、`/activity`（只读）、
-  `POST /manage/cloudflare/stop`，以及会合服务卡片下的全部 `/manage/rendezvous/*` 端点
+  `POST /manage/cloudflare/stop`；iroh 隧道的 `/manage/iroh/{status,stop,start,settings}`
+  （2026-12-15 把 start/settings 加入豁免——两条公网入口允许并列开启，cloudflared 在跑时
+  本机面板必须仍能启动/配置 iroh，否则「会合能并存、面板启不来」）；以及会合服务卡片下的
+  全部 `/manage/rendezvous/*` 端点
   （status/oauth-app/login/token/logout/enable/code/publish/oauth/start/oauth/callback）。
-  前两个让面板能读到「隧道开着」这个信号并给出人话提示
+  状态端点让面板能读到「隧道开着」这个信号并给出人话提示
   （否则隧道一开，连这个信号也 403，面板只剩一个无法解读的失败）。
 - `stop` 是 v2.5.2 加入的停机出口；2026-12-14 起会合卡片整卡也豁免判据 0（用户要求隧道开启后
   卡片内容仍可操作）。起因是真机回归：隧道一开连停机端点
@@ -276,6 +326,10 @@ path/query 可能带凭据）。`discover` 的 `baseURL` 是临时覆盖、不�
   “lets the LOCAL panel operate the whole rendezvous card while a tunnel is active”：
   在 `tunnelActive=true` 时本机面板对会合卡片全部端点不返回 `TUNNEL_MODE_ADMIN_DISABLED`，
   带 `cf-connecting-ip` 的边缘调用仍 403，`config/text` 仍 403。
+  2026-12-15 新增回归用例
+  “lets the LOCAL panel start/configure iroh while another tunnel is active”：iroh 的
+  `status/stop/start/settings` 四条在 `tunnelActive=true` 时本机面板均越过判据 0，
+  带 `cf-connecting-ip` 的边缘调用对 `start/settings` 仍 403，`config/text` 仍 403。
 - 判据 1 里的 **Cloudflare 边缘头**（`Cf-Connecting-IP` / `Cf-Ray` / `Cf-IpCountry` /
   `Cf-Visitor`）是必要的：**cloudflared 的 `httpHostHeader` 默认为空，会把 `Host`
   改写成源站地址**，真实隧道下判据 2 挡不住它。实测确认（

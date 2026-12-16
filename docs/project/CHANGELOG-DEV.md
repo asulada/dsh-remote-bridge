@@ -1,6 +1,14 @@
 > **历史说明：`dsh-companion` 已停止更新（2026-11-28）。** 本文件里提到它、以它为验证对象或
 > 兼容对象的条目都是历史记录，不再要求与它同步；当前唯一在更新的客户端是 `dsh-Chat`。
 
+## 未发布 · 合并上游 v3.0.1（2026-12-16）
+
+把 `westanke/main` 从 `02d952a`（v3.0.0）到 `a64b1b2`（v3.0.1）的 8 个提交合进来（DS Bot 读写面、cloudflared 限流退避、iroh Linux 改 musl 静态编）。冲突 11 个文件：
+
+- **采纳上游**：`src/host/ds-bot-access.ts` / `ds-bot-filter.ts` / `ds-bot-sessions.ts` / `ds-bot-write.ts` / `ws-ds-bot.ts` 与 `ds-bot-write-v1` 能力位、`dsBotAutoGrantAllRoots` 开关（默认 false）；`cloudflared.ts` 429/1015 限流识别 + `tunnelErrorRateLimited`；iroh-serve Linux 目标改 musl；`/manage/iroh/start`、`/manage/iroh/settings` 判据 0 豁免；`sessions.ts` 的 `hiddenSessionIds` 过滤（`listSessions` 整段取上游，上游已收编我方缓存写法 `cachedSessions(principal, archived, compute)`）；`API.md` 的 `ds-bot/*` 错误码与 openapi / asyncapi 其余新增。
+- **保留我方**：版本号仍为 `2.24.1-asulada.1`（`package.json` / `src/shared/version.ts` / openapi、asyncapi `info.version`）；`artifacts/SHA256SUMS.txt` 不跟上游哈希；设置页仍为 3 张卡 + 2 张高级卡（`app-download.tsx` 不回收）；README 项目信息保留我方版本行。
+
+
 ## 未发布 · 合并上游 v3.0.0（2026-12-15）
 
 把 `westanke/main` 从 `4fbd5a5` 到 `02d952a` 的 41 个提交（v2.25.0 / v2.26.0 / v2.27.0 / v2.27.1 / v2.28.0 / v3.0.0）真 merge 进来，15 个冲突文件逐项取舍：上游各项能力照收（iroh 隧道、`/tunnel` 并入 `/remote` 的功能后缀、会合多服务端、`X-DSH-Client` 申报与 `Accept-Language`、`session-read-v1` 三帧、`translation-v1`、28 条 REST 标 deprecated），**内核基线随上游抬到 DSH 0.3.0-rc.1**（`engines.dsh` = `>=0.3.0-rc.1 <0.4.0`，只认 `models/catalog` 等新端点，不做双端点回落），本仓保留识图卡（App 下载卡当时保留、同日稍后并回「设备与安装」卡）与 `chat/media-blocks.ts` 单套媒体投影，版本号不跟上游（发版时由 `bump-release.sh rev` 抬）。门验：typecheck 干净；vitest 134 文件 / 1669 通过；docs:check 三段绿（174 / 218 锚点）；build 完成；e2e 9 条通过（本机用系统 Edge）。
@@ -478,6 +486,7 @@ lazy 量词 `+?`，BSD sed 报 `RE error: repetition-operator operand invalid`�
 **版本号**：核心号恒等于所含的上游版本（本仓内容 = 上游 2.19.0 + 本仓三项），故为
 `2.19.0-asulada.1`；`-asulada.N` 是本仓在这个上游版本上的第 N 次发布。首发当时按旧口径记成了
 `2.19.1-asulada.1`，2026-11-30 改回。口径见 `docs/decisions/2026-11.md`。
+
 ## 2026-12-14 · 隧道开启后整张会合卡片可操作；双隧道地址有序上报；cloudflared 默认国内镜像
 
 - **会合服务卡片豁免判据 0**：`TUNNEL_MODE_EXEMPT_PATHS` 补齐 `/manage/rendezvous/oauth-app`、

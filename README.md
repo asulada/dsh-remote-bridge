@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <img src="assets/promo-16x9.png" alt="dsh-remote-bridge：手机设置面板（远程访问 / 外网隧道 / 设备三张卡片 + 高级设置组）" width="100%">
+  <img src="assets/promo-16x9.png" alt="dsh-remote-bridge：手机设置面板（远程访问 / 公网服务 / 设备与安装三张卡片 + 高级设置组）" width="100%">
 </p>
 
 <p align="center">
@@ -23,7 +23,7 @@
   <img alt="License" src="https://img.shields.io/badge/license-AGPL--3.0-2da44e">
 </p>
 
-`dsh-remote-bridge` 是 DeepSeek Harness（DSH）的远程访问桥接插件：它把 DSH 内核的私有 remote 协议翻译成**两个设备协议面**——`/ws/mobile` 的双向帧（新能力只在这里落，v2.8 起）与版本化 REST `/api/v1`（老协议：已冻结、只减不增、逐步下线），让 dsh-Chat（[GitHub](https://github.com/asulada/dsh-Chat) · [Gitee](https://gitee.com/westanke/dsh-Chat)）等受信任客户端在离开电脑后仍能使用同一套聊天、工作区与文件能力；桌面端在你的 DSH 设置里提供一个「手机设置」，内联折叠卡片：主列表四张（远程访问 / 外网隧道 / 设备 / App 下载），另有默认收起的「高级设置」组收纳根目录、识图与插件三项，每张卡片各自折叠、可多张同时展开。
+`dsh-remote-bridge` 是 DeepSeek Harness（DSH）的远程访问桥接插件：它把 DSH 内核的私有 remote 协议翻译成**两个设备协议面**——`/ws/mobile` 的双向帧（新能力只在这里落，v2.8 起）与版本化 REST `/api/v1`（老协议：已冻结、只减不增、逐步下线），让 dsh-Chat（[GitHub](https://github.com/asulada/dsh-Chat) · [Gitee](https://gitee.com/westanke/dsh-Chat)）等受信任客户端在离开电脑后仍能使用同一套聊天、工作区与文件能力；桌面端在你的 DSH 设置里提供一个「手机设置」，内联折叠卡片：主列表三张（远程访问 / 公网服务 / 设备与安装），另有默认收起的「高级设置」组收纳根目录、识图两项，每张卡片各自折叠、可多张同时展开。
 
 **它适合谁**：把 DSH 当主力工具、但不想被「必须坐在电脑前」绑住的人。远程访问**默认关闭**，未启用时只监听回环地址——装完不会自动把机器暴露到局域网。
 
@@ -554,7 +554,7 @@ v2.5.0 在 DSH **0.2.1-rc.2** 上完成真机验证：14/14 宿主服务全部�
 CI 覆盖 Windows、Ubuntu 和 macOS **各两档内核**（`0.2.2-rc.1` 与 `0.2.2-rc.4`），
 即 `engines.dsh` 声明区间的下界与上界附近各测一次（issue #26 阶段 0.1）。
 
-**当前 HEAD（v2.24.1-asulada.1）的测试集**：125 个测试文件 / **1528 个用例**（`npx vitest list` 统计）。这一版合并了上游 v2.21.0：分信道（`X-DSH-Channel`）让审批卡不再被会话流挤掉、二进制分帧把 base64 的 1.33× 膨胀归零、图片走独立二进制通道（`image-binary-v1`），另有设备工具、插件管理与 `tool-result-images-v1`；本地那批改动（逐设备「授权全部路径」、会话与模型清单短缓存、提问目录窄口帧、`history-questions`）都在（明细见 `docs/project/CHANGELOG-DEV.md`）。默认单帧上限 1 MiB、`maxFrameBytes` 上限仍未动。合并前的 `pnpm check` 是完整门禁。
+**当前 HEAD（v2.24.1-asulada.1）的测试集**：144 个测试文件 / **1762 个用例**（`npx vitest list` 统计）。这一版合并了上游 v3.0.1（含 v3.0.0）：iroh 直连隧道与 `iroh-serve`（Linux 用 musl 静态编）、`/tunnel` 并入 `/remote` 功能后缀、会合多服务端、客户端申报 `X-DSH-Client` + `Accept-Language`、`session-read-v1` 三帧与翻译 `translation-v1`、DS Bot 读写面与 `dsBotAutoGrantAllRoots` 开关、28 条 REST 标 deprecated；内核基线跟上游抬到 `>=0.3.0-rc.1 <0.4.0`。面板仍是主列表 3 张卡（远程访问 / 公网服务 / 设备与安装）+ 高级组（根目录、识图）。默认单帧上限 1 MiB、`maxFrameBytes` 上限未动。合并前的 `pnpm check` 是完整门禁。
 
 **v2.16.0 的验证状态**：95 个测试文件 / **1073 个用例**全绿、`typecheck`/`docs:check`/构建通过。
 这一版把配置码升级成**有序候选列表**（`MOB-016`，issue IKX5K7）：一个 `DSH1:` 同时带隧道、LAN

@@ -1098,6 +1098,12 @@ components:
             - session-read-subscribe
             - session-read-unsubscribe
             - session-read-mark
+            # DS Bot 只读访问面（能力位 ds-bot-v1，issue IL2S3S，2026-12-14）：
+            # 经内核 dsBot/call 与 dsBot/feed，按 chat.read + 会话可见性裁剪。
+            - ds-bot-call
+            - ds-bot-write
+            - ds-bot-feed-subscribe
+            - ds-bot-feed-unsubscribe
             # 通用内核调用面（issue #26 阶段 5，仅 dshrb-v1 子协议）
             - kernel-call
             - kernel-call-cancel
@@ -1335,6 +1341,15 @@ components:
             - session-read
             - session-read-marked
             - session-read-end
+            # DS Bot 只读访问面（能力位 ds-bot-v1，issue IL2S3S）：
+            # ds-bot-result 为调用成功应答；unavailable/forbidden 为专用错误应答；
+            # ds-bot-feed / ds-bot-feed-end 是主动推送（不进 requestId 回显集合）。
+            - ds-bot-result
+            - ds-bot-write-result
+            - ds-bot-unavailable
+            - ds-bot-forbidden
+            - ds-bot-feed
+            - ds-bot-feed-end
             # 插件族应答（issue #26 阶段 7，同 kind 回包；data 为 {ok,value|error}）
             - plugin-catalog
             - plugin-detail
@@ -1513,6 +1528,32 @@ components:
           description: |
             Optional structured supplement, only when a code has one (e.g.
             `RATE_LIMITED` → `retryAfterMs`). Never contains absolute host paths.
+
+    # DS Bot feed 事件字典（能力位 ds-bot-v1/write-v1，issue IL2S3S）：
+    # 对应 `ds-bot-feed` 推送帧的 `event` 字段。服务端实现见
+    # src/host/ds-bot-filter.ts 的 filterDsBotFeedEvent；未知/不可见事件一律丢弃。
+    # 共 8 类：`send-confirmed` 是第 8 类（早期调查报告只列了 7 类，漏了它）。
+    DsBotFeedEvent:
+      type: string
+      title: ds-bot-feed event
+      description: |
+        `ds-bot-feed` 主动推送帧的 `event` 取值。所有事件的 `data` 都由服务端按
+        会话/房间可见性裁剪后再下发；ownership 不满足的事件不发。
+        - `hello` / `revision`：握手信息与版本变更，data 含 revision/api/boot/seq/plugin/capabilities。
+        - `live`：工作/邮箱实时快照（filterDsBotLive 裁剪）。
+        - `message` / `stream`：聊天消息增量；`send-confirmed` 是发送确认（第 8 类，
+          与 message/stream 共用 ownership 过滤分支）。
+        - `notice`：待处理卡通知；`room`：房间变更（data 只有 roomId）。
+        客户端未知的新事件应忽略，不得据此推断归属或渲染。
+      enum:
+        - hello
+        - revision
+        - live
+        - message
+        - stream
+        - send-confirmed
+        - notice
+        - room
 
     # ── 通用内核调用面（issue #26 阶段 5，仅 dshrb-v1 子协议）─────────────────
     #

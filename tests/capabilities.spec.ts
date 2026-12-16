@@ -207,6 +207,23 @@ const EVIDENCE: Record<string, { openapi?: string[]; asyncapi?: string[] }> = {
       'speech-cancel',
     ],
   },
+  // DS Bot 只读访问面（issue IL2S3S）：请求三帧 + 应答/推送五帧。
+  'ds-bot-v1': {
+    asyncapi: [
+      'ds-bot-call',
+      'ds-bot-feed-subscribe',
+      'ds-bot-feed-unsubscribe',
+      'ds-bot-result',
+      'ds-bot-unavailable',
+      'ds-bot-forbidden',
+      'ds-bot-feed',
+      'ds-bot-feed-end',
+    ],
+  },
+  // DS Bot 写访问面（issue IL2S3S）：独立写帧与应答。
+  'ds-bot-write-v1': {
+    asyncapi: ['ds-bot-write', 'ds-bot-write-result'],
+  },
 }
 
 describe('bridge capability declaration', () => {

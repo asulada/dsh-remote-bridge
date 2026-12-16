@@ -5,7 +5,7 @@
 > 以及 [`2026-11.md`](../decisions/2026-11.md) 的「核心号恒等于所含上游版本」。
 
 ```
-upstream-verified: 3.0.0
+upstream-verified: 3.0.1
 ```
 
 **上面那一行是给脚本读的，格式别改**（`scripts/bump-release.sh` 用
@@ -31,6 +31,7 @@ upstream-verified: 3.0.0
 
 | 上游版本 | 核对日期 | 结论 | 详情 |
 |---|---|---|---|
+| `3.0.1` | 2026-12-16 | **真 merge 进来**，在已合入的 v3.0.0 之上再并入 8 个提交（`02d952a..a64b1b2`）：DS Bot 读写面（`snapshot()` / `ensureFresh()`、`ds-bot/failed` / `ds-bot/unavailable` / `ds-bot/invalid-response`）、`dsBotAutoGrantAllRoots` 开关、cloudflared 限流退避、iroh Linux 改 musl 静态编；版本号不跟上游（仍 2.24.1-asulada.1） | [CHANGELOG-DEV.md](CHANGELOG-DEV.md) 的「未发布 · 合并上游 v3.0.1」一节（2026-12-16） |
 | `3.0.0` | 2026-12-15 | **真 merge 进来**，41 个提交（`4fbd5a5..02d952a`），15 个冲突文件逐个取舍：上游 2.25.0–2.28.0 + 3.0.0 的能力照收（iroh 隧道 `iroh.ts`/`iroh-bin.ts`、`/tunnel` 并入 `/remote` 功能后缀、会合多服务端、客户端申报 `X-DSH-Client` + `Accept-Language` + `client-brief`、`session-read-v1` 三帧、翻译 `translation-v1`、28 条 REST 标 deprecated）；**内核基线跟上游抬到 `>=0.3.0-rc.1 <0.4.0`**（只认 `models/catalog` / `models/initializeDefaultModel` / `desktopFiles/canOpen`，不做双端点回落）；App 下载 / 识图两张卡仍由本仓保留（主列表 4 张 + 高级组 2 张）；版本号不跟上游（仍 2.24.1-asulada.1） | [CHANGELOG-DEV.md](CHANGELOG-DEV.md) 的合并上游 v3.0.0 一节（2026-12-15）、[`decisions/2026-12.md`](../decisions/2026-12.md) |
 | `2.24.1` | 2026-12-09 | **真 merge 进来**，`v2.23.0` + `v2.24.1` 两个 tag（`ce19b0b`），24 个冲突文件逐项取舍：自动配对（`rendezvous-v1`）、REST 字节读分桶限流 + `ETag`、`expectedModifiedAt` 写冲突前置校验（`fs-conflict-v1`）、附件流式传输、跨平台路径规范化全部照收；**上游 `chat/assistant-media.ts` 不收**（本仓 `media-blocks.ts` 已是等价投影，收进来同一条消息会投两次）；**上游删掉的「App 下载」与「识图」两张卡本仓保留**（`image_handoff_subdir` 的后端与 `api.ts` 都在，收下来这个设置就再改不了）；版本号不跟上游 | [`CHANGELOG-DEV.md`](CHANGELOG-DEV.md) 的「未发布 · 合并上游 v2.24.1」（2026-12-09） |
 | `2.23.0` | 2026-12-09 | 与 `2.24.1` 同批 merge 进来：会合服务四个模块 + `/manage/rendezvous/*` 六条 + 隧道卡里的 `RendezvousSection`、`POST /api/v1/devices/auto-pair`（`security: []`，`key` 16–64 位、5 次/分钟/IP）、帧 `device.sync` / `device.pair`；面板改版（3 张主卡 + 高级组只剩根目录）**部分不采用**，见上一行 | 同上 |

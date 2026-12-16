@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <img src="assets/promo-16x9.en.png" alt="dsh-remote-bridge: the Phone settings panel (four cards in the main list plus an Advanced settings group)" width="100%">
+  <img src="assets/promo-16x9.en.png" alt="dsh-remote-bridge: the Phone settings panel (three cards in the main list plus an Advanced settings group)" width="100%">
 </p>
 
 <p align="center">
@@ -23,7 +23,7 @@
   <img alt="License" src="https://img.shields.io/badge/license-AGPL--3.0-2da44e">
 </p>
 
-`dsh-remote-bridge` is the remote-access bridge plugin for DeepSeek Harness (DSH). It translates DSH's private remote protocol into **two device protocol surfaces**: the bidirectional `/ws/mobile` frames (every new capability lands only here, since v2.8) and the versioned REST `/api/v1` (legacy: frozen, shrink-only, being retired) so dsh-Chat ([GitHub](https://github.com/asulada/dsh-Chat) · [Gitee](https://gitee.com/westanke/dsh-Chat)), among other trusted clients, can keep using the same chat, workspace, and file capabilities while away from the machine. On the desktop it provides a **Phone settings** section inside your DSH settings, rendering collapsible cards inline: four in the main list (Remote / Public tunnel / Devices / App download) plus a collapsed-by-default **Advanced settings** group holding Roots, Image reading and Plugins — every card folds on its own and several may stay open at once.
+`dsh-remote-bridge` is the remote-access bridge plugin for DeepSeek Harness (DSH). It translates DSH's private remote protocol into **two device protocol surfaces**: the bidirectional `/ws/mobile` frames (every new capability lands only here, since v2.8) and the versioned REST `/api/v1` (legacy: frozen, shrink-only, being retired) so dsh-Chat ([GitHub](https://github.com/asulada/dsh-Chat) · [Gitee](https://gitee.com/westanke/dsh-Chat)), among other trusted clients, can keep using the same chat, workspace, and file capabilities while away from the machine. On the desktop it provides a **Phone settings** section inside your DSH settings, rendering collapsible cards inline: three in the main list (Remote / Public services / Devices & install) plus a collapsed-by-default **Advanced settings** group holding Roots and Image reading — every card folds on its own and several may stay open at once.
 
 **Who it is for**: people who use DSH as their main tool but do not want to be tied to the desk. Remote access is **off by default** — until you enable it, the plugin listens on loopback only, so installing it never exposes the machine to the LAN by itself.
 
@@ -479,7 +479,7 @@ pnpm pack
 
 v2.5.0 was verified on DSH **0.2.1-rc.2** on real hardware: all 14/14 host services injected, the three jobs endpoints exercised, and the permission catalog returned the kernel's real three presets. **The current development baseline** is upstream `dsh-v0.2.2-rc.4` (commit `3f321d32bfe382212a8ed8785c1d47a5a300aa23`); see `engines.dsh` above for the supported range. CI covers Windows, Ubuntu, and macOS on **two kernel versions each** (`0.2.2-rc.1` and `0.2.2-rc.4`) — the lower bound and the near-upper bound of the range declared in `engines.dsh` (issue #26, phase 0.1).
 
-**Current HEAD (v2.24.1-asulada.1) test set**: 99 test files / **1228 cases** (`npx vitest list`). v2.19.0 fixes three things in the phone access panel (QR codes moved to the end, side by side and smaller; "enable and get code" runs directly from the non-chat entry; `/remote` no longer stops on an empty root list), and keeps everything from the v2.18.0 line (details in `docs/project/CHANGELOG-DEV.md`); the default 1 MiB frame limit is unchanged. Run `npm run check` before merging for the full gate.
+**Current HEAD (v2.24.1-asulada.1) test set**: 144 test files / **1762 cases** (`npx vitest list`). This release merges upstream v3.0.1 (including v3.0.0): iroh direct tunnels with `iroh-serve` (statically linked with musl on Linux), `/tunnel` folded into the `/remote` feature suffix, multi-server rendezvous, client-reported `X-DSH-Client` and `Accept-Language`, the three `session-read-v1` frames and `translation-v1`, the DS Bot read/write surface with the `dsBotAutoGrantAllRoots` switch, and 28 REST operations marked deprecated; the kernel baseline follows upstream to `>=0.3.0-rc.1 <0.4.0`. The panel keeps 3 main cards (Remote access / Public services / Devices & install) plus the collapsed Advanced group (root directories, image reading). The default 1 MiB frame limit and `maxFrameBytes` cap are unchanged. Run `npm run check` before merging for the full gate.
 
 **v2.14.0 verification status**: 93 test files / **1021 cases** green; `typecheck`, `docs:check`,
 and the build all pass. This release catches dsh-Chat up on queue management and goal activation

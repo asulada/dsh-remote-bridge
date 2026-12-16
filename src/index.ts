@@ -49,6 +49,8 @@ import {
 } from './host/bridge/kernel-endpoints.ts'
 import { DshSettingsAdapter } from './host/settings-adapter.ts'
 import { createHostRemoteServices } from './host/ws-host-services.ts'
+import { DsBotProbe } from './host/ws-ds-bot.ts'
+import { DsBotSessionIndex } from './host/ds-bot-sessions.ts'
 import { PLUGIN_VERSION } from './shared/version.ts'
 
 /**
@@ -137,6 +139,16 @@ export interface Config {
    * host 条目放行该主机的任意端口（面更大）。规则见 `src/host/provider-url-policy.ts`。
    */
   allowPrivateProviderHosts?: readonly string[]
+  /**
+   * DS Bot 团队结构写端点（create/duplicate/delete-bot、set-main）是否豁免设备的
+   * 「授权全部路径」门槛（默认 false，保持既有部署行为）。
+   *
+   * 只放宽这几条团队管理端点的准入，不改文件读写权限、不改可见性过滤（隐藏目标照样
+   * 被 `authorizeDsBotWrite` 判 404）。适合只在这台机器上、由可信设备做团队管理的部署。
+   * 打开等于「任何有 `chat.write` 的设备都能建/复制/删 Bot 和设主」——部署方要自己
+   * 确认这台桥只被可信设备访问（安全权衡见 docs/project/SECURITY.md）。
+   */
+  dsBotAutoGrantAllRoots?: boolean
 }
 
 interface HostContext extends Dsh02HostServices, DshGoHost {
@@ -259,6 +271,15 @@ export async function apply(ctx: HostContext, config: Config = {}): Promise<void
   // 同样是可选服务：reflect.get 取不到就不启用，WS 帧回结构化 unavailable 引导 REST。
   // 提到 RemoteApiServer 之前构造，是因为能力位要在构造时就能如实声明（见下）。
   const hostRemote = createHostRemoteServices(reflect)
+  // DS Bot 只读面（issue IL2S3S）：DS Bot 可能晚于桥 apply 才注册 `dsBot` Remote，
+  // 周期重探 hello 决定能力位发不发（同 kernelCatalog 的教训，不把空读钉成事实）。
+  const dsBotSessions = new DsBotSessionIndex(() => hostRemote.services)
+  const dsBotProbe = new DsBotProbe(
+    () => hostRemote.services,
+    15_000,
+    available => dsBotSessions.applyAvailability(available),
+  )
+  const stopDsBotProbe = dsBotProbe.start()
   // 内核端点目录（issue #26 阶段 2）：登记表读得到什么就抄什么，**只读**。
   //
   // **必须惰性读**（issue #26 检修，真机实测）：本机 DSH 0.2.2-rc.4 上，桥的 apply
@@ -300,7 +321,10 @@ export async function apply(ctx: HostContext, config: Config = {}): Promise<void
   // 内部，`api.sessions` 那个通用调用面上没有它。
   const chat = new DshChatAdapter(apiProxy, database, { agents: ctx.agents, commands: ctx.commands }, (sessionId, name) =>
     resolveHandoffImageFile(ctx, handoffRootsOf(), imageHandoffDir, readHandoffSubdir(database), sessionId, name),
-  )
+    async () => {
+      await dsBotSessions.ensureFresh()
+      return dsBotSessions.snapshot()
+    })
   const settings = new DshSettingsAdapter(apiProxy, {
     writeNamespaces: config.settingsWriteNamespaces ?? [],
     allowPrivateProviderHosts: config.allowPrivateProviderHosts ?? [],
@@ -445,6 +469,8 @@ export async function apply(ctx: HostContext, config: Config = {}): Promise<void
     // 「静默少一个功能」。过滤规则与理由见 `capabilities.ts` 的
     // `CAPABILITY_REQUIREMENTS`。
     capabilities,
+    dsBotSessions,
+    ...(config.dsBotAutoGrantAllRoots === undefined ? {} : { dsBotAutoGrantAllRoots: config.dsBotAutoGrantAllRoots }),
     // 单帧上限从配置一路传下来：`ws` 的 `maxPayload` 只在构造期能设。
     // 超限由 server.ts 接管：`/ws/mobile` 先补 `FRAME_TOO_LARGE` error 帧再 close(1009)，
     // 两条通道的 close reason 都带码与生效上限。校验在上面 apply 入口。
@@ -605,6 +631,7 @@ export async function apply(ctx: HostContext, config: Config = {}): Promise<void
   remote.setCapabilityResolver(() => ({
     ...kernelCapabilityFlags(resolveKernelCatalog()),
     sessionRead: reflect?.get?.('sessionStatus', false) !== undefined && hostRemote.services !== undefined,
+    dsBot: hostRemote.services !== undefined && dsBotProbe.available,
   }))
   router = new ApiRouter({
     database,
@@ -746,6 +773,7 @@ export async function apply(ctx: HostContext, config: Config = {}): Promise<void
     await remote.stop()
     await router.dispose()
     await hostRemote.dispose()
+    stopDsBotProbe()
     database.close()
   }, 'dsh-remote-bridge lifecycle')
   const status = remote.status()

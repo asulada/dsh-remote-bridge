@@ -97,62 +97,59 @@ export const sessionsMethods = {
    * 要求时才吃**：`requireSession()` 和订阅后的补推走的是不带它的调用 —— 那两条要的是
    * 此刻的真值（授权、`running`），迟 3 秒就变成越权或把在跑的轮次判成已结束。
    */
-  async listSessions(
-    this: ChatAdapterInternals,
-    principal: Principal,
-    options: { archived?: boolean; cached?: boolean } = {},
-  ): Promise<ChatSessionView[]> {
-    if (options.cached === true) {
-      const archived = options.archived === true
-      // 递归回自己、但不带 `cached`：加载函数永远是「真的算一次」的那条路。
-      return cachedSessions(principal, archived, () => this.listSessions(principal, { archived }))
+  async listSessions(this: ChatAdapterInternals, principal: Principal, options: { archived?: boolean; cached?: boolean } = {}): Promise<ChatSessionView[]> {
+    const compute = async (): Promise<ChatSessionView[]> => {
+      const [sessionsResponse, workspaceResponse] = await Promise.all([
+        this.api.sessions.list({ rpcId: randomUUID(), payload: {} }),
+        this.api.workspace.list({ rpcId: randomUUID(), payload: {} }),
+      ])
+      const value = unwrapDsh(sessionsResponse)
+      const workspaceValue = unwrapDsh(workspaceResponse)
+      const workspaces = await this.visibleWorkspaces(principal, workspaceValue.items)
+      // 按 `rootId + 相对路径` 建索引再查：原来每个会话都 `find` 一遍是 O(会话 × 工作区)，
+      // 1292 个会话时白烧十几万次比较（调查报告里的整改项 B）。
+      const workspaceIndex = new Map<string, (typeof workspaces)[number]>()
+      for (const workspace of workspaces) workspaceIndex.set(`${workspace.rootId}\u0000${workspace.path}`, workspace)
+      const archivedSessionIds = new Set(workspaceValue.archivedSessionIds)
+      const roots = this.authorizedRoots(principal)
+      const hidden = (await this.hiddenSessionIds?.()) ?? new Set<string>()
+      const visible: ChatSessionView[] = []
+      for (const session of value.items) {
+        if (hidden.has(session.sessionId)) continue
+        // 默认只列未归档；`archived: true` 时**反过来**只列归档的那批。
+        if (archivedSessionIds.has(session.sessionId) !== (options.archived === true)) continue
+        // 先把绝对 cwd 收进局部变量：下面那句 `continue` 并不能让 TS 窄化 `session.cwd`，
+        // 而 `cwdAbsolute` 与 `matchRootResolved` 用的必须是同一个值。
+        const absoluteCwd = session.cwd
+        if (absoluteCwd === undefined) continue
+        const match = await matchRootResolved(roots, absoluteCwd)
+        if (match === undefined) continue
+        const workspace = workspaceIndex.get(`${match.root.id}\u0000${match.relative}`)
+        const title = sessionTitle(session)
+        visible.push({
+          id: session.sessionId,
+          rootId: match.root.id,
+          cwd: match.relative,
+          // 会话工作目录的绝对路径，给手机端拼 `@绝对路径` 用（见 ChatSessionView 上的说明）。
+          cwdAbsolute: absoluteCwd,
+          updatedAt: session.updatedAt,
+          running: session.running,
+          blank: session.blank,
+          ...(title === undefined ? {} : { title }),
+          ...(workspace === undefined ? {} : { workspaceId: workspace.id, workspaceTitle: workspace.title }),
+          ...(session.agentPreset === undefined ? {} : { agentPreset: session.agentPreset }),
+          ...(session.parentSessionId === undefined ? {} : { parentSessionId: session.parentSessionId }),
+          ...(session.origin === undefined ? {} : { origin: session.origin }),
+          ...(this.hasPendingApproval(session.sessionId) ? { pendingInteraction: 'approval' as const } : {}),
+        })
+      }
+      return visible
     }
-    const [sessionsResponse, workspaceResponse] = await Promise.all([
-      this.api.sessions.list({ rpcId: randomUUID(), payload: {} }),
-      this.api.workspace.list({ rpcId: randomUUID(), payload: {} }),
-    ])
-    const value = unwrapDsh(sessionsResponse)
-    const workspaceValue = unwrapDsh(workspaceResponse)
-    const workspaces = await this.visibleWorkspaces(principal, workspaceValue.items)
-    const archivedSessionIds = new Set(workspaceValue.archivedSessionIds)
-    const roots = this.authorizedRoots(principal)
-    // 先按 `rootId + 相对路径` 建一份索引：授权根一多（开了「授权全部路径」时有几十个盘符
-    // 合成根 + 具体根），逐条 `workspaces.find()` 就是「会话数 × 工作区数」的字符串比较，
-    // 全部落在事件循环里。键与原来的两字段相等判断等价，`\u0000` 不可能是路径里的字符。
-    const workspaceByLocation = new Map<string, ChatWorkspaceView>()
-    for (const workspace of workspaces) {
-      workspaceByLocation.set(`${workspace.rootId}\u0000${workspace.path}`, workspace)
-    }
-    const visible: ChatSessionView[] = []
-    for (const session of value.items) {
-      // 默认只列未归档；`archived: true` 时**反过来**只列归档的那批。
-      if (archivedSessionIds.has(session.sessionId) !== (options.archived === true)) continue
-      // 先把绝对 cwd 收进局部变量：下面那句 `continue` 并不能让 TS 窄化 `session.cwd`，
-      // 而 `cwdAbsolute` 与 `matchRoot` 用的必须是同一个值。
-      const absoluteCwd = session.cwd
-      if (absoluteCwd === undefined) continue
-      const match = await matchRootResolved(roots, absoluteCwd)
-      if (match === undefined) continue
-      const workspace = workspaceByLocation.get(`${match.root.id}\u0000${match.relative}`)
-      const title = sessionTitle(session)
-      visible.push({
-        id: session.sessionId,
-        rootId: match.root.id,
-        cwd: match.relative,
-        // 会话工作目录的绝对路径，给手机端拼 `@绝对路径` 用（见 ChatSessionView 上的说明）。
-        cwdAbsolute: absoluteCwd,
-        updatedAt: session.updatedAt,
-        running: session.running,
-        blank: session.blank,
-        ...(title === undefined ? {} : { title }),
-        ...(workspace === undefined ? {} : { workspaceId: workspace.id, workspaceTitle: workspace.title }),
-        ...(session.agentPreset === undefined ? {} : { agentPreset: session.agentPreset }),
-        ...(session.parentSessionId === undefined ? {} : { parentSessionId: session.parentSessionId }),
-        ...(session.origin === undefined ? {} : { origin: session.origin }),
-        ...(this.hasPendingApproval(session.sessionId) ? { pendingInteraction: 'approval' as const } : {}),
-      })
-    }
-    return visible
+    // 只有调用方明确要「可以陈旧一点」时才走缓存（sessions 帧、宿主预热）。
+    // 鉴权路径（requireSession）默认不吃缓存，保持原有可见性语义。
+    return options.cached === true
+      ? cachedSessions(principal, options.archived === true, compute)
+      : compute()
   },
 
   /**
