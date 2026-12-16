@@ -17,7 +17,7 @@
 
 <p align="center">
   <a href="./README.md">中文</a> ·
-  <img alt="Version" src="https://img.shields.io/badge/version-v2.24.1-asulada.1-087f8c">
+  <img alt="Version" src="https://img.shields.io/badge/version-v3.0.1-asulada.1-087f8c">
   <img alt="DSH plugin" src="https://img.shields.io/badge/DeepSeek_Harness-plugin-1f2328">
   <img alt="Platforms" src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-586069">
   <img alt="License" src="https://img.shields.io/badge/license-AGPL--3.0-2da44e">
@@ -71,7 +71,7 @@ So seeing `dsh-workspace` in a REST address or the state directory is **expected
 ### Requirements
 
 - A working DeepSeek Harness WebUI installation
-- DSH kernel **`>=0.3.0-rc.1 <0.4.0`** (0.3.0-rc.1 moved the model catalog from the `session` namespace to `models` and from `SessionController` to `modelController` — a breaking change; **deployments still below `0.3.0-rc.1` should stay on the previous release (`v2.24.1-asulada.1`) and not upgrade**. Historical adaptation notes: [DSH 0.2.x compatibility notes](./docs/project/DSH-0.2-COMPAT.md)).
+- DSH kernel **`>=0.3.0-rc.1 <0.4.0`** (0.3.0-rc.1 moved the model catalog from the `session` namespace to `models` and from `SessionController` to `modelController` — a breaking change; **deployments still below `0.3.0-rc.1` should stay on the previous release (`v3.0.1-asulada.1`) and not upgrade**. Historical adaptation notes: [DSH 0.2.x compatibility notes](./docs/project/DSH-0.2-COMPAT.md)).
   schedule create/edit only exists on the kernel remote surface since `0.2.2`, and attachment
   reads rely on the 0.2.2 semantics — see
   [DSH 0.2.x compatibility notes](./docs/project/DSH-0.2-COMPAT.md) and the
@@ -93,7 +93,7 @@ dsh plugin --profile web add dsh-remote-bridge
 dsh plugin --profile web add dsh-remote-bridge --registry https://registry.npmmirror.com
 
 # 2. tarball from this fork's GitHub release
-dsh plugin --profile web add https://github.com/asulada/dsh-remote-bridge/releases/download/v2.24.1-asulada.1/dsh-remote-bridge-2.20.0-asulada.2.tgz
+dsh plugin --profile web add https://github.com/asulada/dsh-remote-bridge/releases/download/v3.0.1-asulada.1/dsh-remote-bridge-2.20.0-asulada.2.tgz
 
 # 3. tarball from the upstream repository's Gitee mirror (faster from mainland China)
 dsh plugin --profile web add https://gitee.com/westanke/dsh-remote-bridge/releases/download/v2.21.0/dsh-remote-bridge-2.21.0.tgz
@@ -479,7 +479,7 @@ pnpm pack
 
 v2.5.0 was verified on DSH **0.2.1-rc.2** on real hardware: all 14/14 host services injected, the three jobs endpoints exercised, and the permission catalog returned the kernel's real three presets. **The current development baseline** is upstream `dsh-v0.2.2-rc.4` (commit `3f321d32bfe382212a8ed8785c1d47a5a300aa23`); see `engines.dsh` above for the supported range. CI covers Windows, Ubuntu, and macOS on **two kernel versions each** (`0.2.2-rc.1` and `0.2.2-rc.4`) — the lower bound and the near-upper bound of the range declared in `engines.dsh` (issue #26, phase 0.1).
 
-**Current HEAD (v2.24.1-asulada.1) test set**: 144 test files / **1762 cases** (`npx vitest list`). This release merges upstream v3.0.1 (including v3.0.0): iroh direct tunnels with `iroh-serve` (statically linked with musl on Linux), `/tunnel` folded into the `/remote` feature suffix, multi-server rendezvous, client-reported `X-DSH-Client` and `Accept-Language`, the three `session-read-v1` frames and `translation-v1`, the DS Bot read/write surface with the `dsBotAutoGrantAllRoots` switch, and 28 REST operations marked deprecated; the kernel baseline follows upstream to `>=0.3.0-rc.1 <0.4.0`. The panel keeps 3 main cards (Remote access / Public services / Devices & install) plus the collapsed Advanced group (root directories, image reading). The default 1 MiB frame limit and `maxFrameBytes` cap are unchanged. Run `npm run check` before merging for the full gate.
+**Current HEAD (v3.0.1-asulada.1) test set**: 144 test files / **1762 cases** (`npx vitest list`). This release merges upstream v3.0.1 (including v3.0.0): iroh direct tunnels with `iroh-serve` (statically linked with musl on Linux), `/tunnel` folded into the `/remote` feature suffix, multi-server rendezvous, client-reported `X-DSH-Client` and `Accept-Language`, the three `session-read-v1` frames and `translation-v1`, the DS Bot read/write surface with the `dsBotAutoGrantAllRoots` switch, and 28 REST operations marked deprecated; the kernel baseline follows upstream to `>=0.3.0-rc.1 <0.4.0`. The panel keeps 3 main cards (Remote access / Public services / Devices & install) plus the collapsed Advanced group (root directories, image reading). The default 1 MiB frame limit and `maxFrameBytes` cap are unchanged. Run `npm run check` before merging for the full gate.
 
 **v2.14.0 verification status**: 93 test files / **1021 cases** green; `typecheck`, `docs:check`,
 and the build all pass. This release catches dsh-Chat up on queue management and goal activation
@@ -633,7 +633,7 @@ inside the zero-change set, and 4 slots retained with 0 removed.
 
 ## Project
 
-- Version: `v2.24.1-asulada.1`
+- Version: `v3.0.1-asulada.1`
 - **v2.9.0 makes teammates (sub-sessions) readable**: the phone's team panel could list members and
   sub-sessions but could not open a single one, because `sessions.list` filters out every row with
   `origin === 'subagent'` (the bridge's own `dsh-0.2-bridge.ts:2327`, with a comment explaining that

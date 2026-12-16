@@ -1,7 +1,7 @@
 > **历史说明：`dsh-companion` 已停止更新（2026-11-28）。** 本文件里提到它、以它为验证对象或
 > 兼容对象的条目都是历史记录，不再要求与它同步；当前唯一在更新的客户端是 `dsh-Chat`。
 
-## 未发布 · 合并上游 v3.0.1（2026-12-16）
+## v3.0.1-asulada.1 · 合并上游 v3.0.1（含 v3.0.0）（2026-12-16）
 
 把 `westanke/main` 从 `02d952a`（v3.0.0）到 `a64b1b2`（v3.0.1）的 8 个提交合进来（DS Bot 读写面、cloudflared 限流退避、iroh Linux 改 musl 静态编）。冲突 11 个文件：
 
@@ -9,7 +9,7 @@
 - **保留我方**：版本号仍为 `2.24.1-asulada.1`（`package.json` / `src/shared/version.ts` / openapi、asyncapi `info.version`）；`artifacts/SHA256SUMS.txt` 不跟上游哈希；设置页仍为 3 张卡 + 2 张高级卡（`app-download.tsx` 不回收）；README 项目信息保留我方版本行。
 
 
-## 未发布 · 合并上游 v3.0.0（2026-12-15）
+### 上游 v3.0.0（2026-12-15 同批合入）
 
 把 `westanke/main` 从 `4fbd5a5` 到 `02d952a` 的 41 个提交（v2.25.0 / v2.26.0 / v2.27.0 / v2.27.1 / v2.28.0 / v3.0.0）真 merge 进来，15 个冲突文件逐项取舍：上游各项能力照收（iroh 隧道、`/tunnel` 并入 `/remote` 的功能后缀、会合多服务端、`X-DSH-Client` 申报与 `Accept-Language`、`session-read-v1` 三帧、`translation-v1`、28 条 REST 标 deprecated），**内核基线随上游抬到 DSH 0.3.0-rc.1**（`engines.dsh` = `>=0.3.0-rc.1 <0.4.0`，只认 `models/catalog` 等新端点，不做双端点回落），本仓保留识图卡（App 下载卡当时保留、同日稍后并回「设备与安装」卡）与 `chat/media-blocks.ts` 单套媒体投影，版本号不跟上游（发版时由 `bump-release.sh rev` 抬）。门验：typecheck 干净；vitest 134 文件 / 1669 通过；docs:check 三段绿（174 / 218 锚点）；build 完成；e2e 9 条通过（本机用系统 Edge）。
 

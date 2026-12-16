@@ -17,7 +17,7 @@
 
 <p align="center">
   <a href="./README.en.md">English</a> ·
-  <img alt="Version" src="https://img.shields.io/badge/version-v2.24.1-asulada.1-087f8c">
+  <img alt="Version" src="https://img.shields.io/badge/version-v3.0.1-asulada.1-087f8c">
   <img alt="DSH plugin" src="https://img.shields.io/badge/DeepSeek_Harness-plugin-1f2328">
   <img alt="Platforms" src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-586069">
   <img alt="License" src="https://img.shields.io/badge/license-AGPL--3.0-2da44e">
@@ -71,7 +71,7 @@
 ### 环境要求
 
 - 已安装并能正常启动的 DeepSeek Harness WebUI
-- DSH 内核 **`>=0.3.0-rc.1 <0.4.0`**（`0.3.0-rc.1` 把模型目录从 `session` 命名空间搬到 `models`、从 `SessionController` 搬到 `modelController`，属破坏性变更；**内核仍低于 `0.3.0-rc.1` 的部署请继续用上一发布（桥 `v2.24.1-asulada.1`），不要升到本版**。历史适配记录见 [DSH 0.2.x 兼容性适配说明](./docs/project/DSH-0.2-COMPAT.md)）。
+- DSH 内核 **`>=0.3.0-rc.1 <0.4.0`**（`0.3.0-rc.1` 把模型目录从 `session` 命名空间搬到 `models`、从 `SessionController` 搬到 `modelController`，属破坏性变更；**内核仍低于 `0.3.0-rc.1` 的部署请继续用上一发布（桥 `v3.0.1-asulada.1`），不要升到本版**。历史适配记录见 [DSH 0.2.x 兼容性适配说明](./docs/project/DSH-0.2-COMPAT.md)）。
   `package.json` 的 `engines.dsh` 已声明同一范围 —— 内核按 semver 裁决，不满足时该插件被**禁用**（宿主进程不退出），用户可按内核提示授予精确版本豁免。
 - Node.js `^22.19.0` 或 `>=24.0.0`
 - 默认端口 `3090` 可用，或准备一个其他端口
@@ -86,7 +86,7 @@ dsh plugin --profile web add dsh-remote-bridge
 dsh plugin --profile web add dsh-remote-bridge --registry https://registry.npmmirror.com
 
 # ② 本 fork 的 GitHub Release tarball
-dsh plugin --profile web add https://github.com/asulada/dsh-remote-bridge/releases/download/v2.24.1-asulada.1/dsh-remote-bridge-2.20.0-asulada.2.tgz
+dsh plugin --profile web add https://github.com/asulada/dsh-remote-bridge/releases/download/v3.0.1-asulada.1/dsh-remote-bridge-2.20.0-asulada.2.tgz
 
 # ③ 上游仓的 Gitee 镜像 tarball（国内访问更快）
 dsh plugin --profile web add https://gitee.com/westanke/dsh-remote-bridge/releases/download/v2.21.0/dsh-remote-bridge-2.21.0.tgz
@@ -554,7 +554,7 @@ v2.5.0 在 DSH **0.2.1-rc.2** 上完成真机验证：14/14 宿主服务全部�
 CI 覆盖 Windows、Ubuntu 和 macOS **各两档内核**（`0.2.2-rc.1` 与 `0.2.2-rc.4`），
 即 `engines.dsh` 声明区间的下界与上界附近各测一次（issue #26 阶段 0.1）。
 
-**当前 HEAD（v2.24.1-asulada.1）的测试集**：144 个测试文件 / **1762 个用例**（`npx vitest list` 统计）。这一版合并了上游 v3.0.1（含 v3.0.0）：iroh 直连隧道与 `iroh-serve`（Linux 用 musl 静态编）、`/tunnel` 并入 `/remote` 功能后缀、会合多服务端、客户端申报 `X-DSH-Client` + `Accept-Language`、`session-read-v1` 三帧与翻译 `translation-v1`、DS Bot 读写面与 `dsBotAutoGrantAllRoots` 开关、28 条 REST 标 deprecated；内核基线跟上游抬到 `>=0.3.0-rc.1 <0.4.0`。面板仍是主列表 3 张卡（远程访问 / 公网服务 / 设备与安装）+ 高级组（根目录、识图）。默认单帧上限 1 MiB、`maxFrameBytes` 上限未动。合并前的 `pnpm check` 是完整门禁。
+**当前 HEAD（v3.0.1-asulada.1）的测试集**：144 个测试文件 / **1762 个用例**（`npx vitest list` 统计）。这一版合并了上游 v3.0.1（含 v3.0.0）：iroh 直连隧道与 `iroh-serve`（Linux 用 musl 静态编）、`/tunnel` 并入 `/remote` 功能后缀、会合多服务端、客户端申报 `X-DSH-Client` + `Accept-Language`、`session-read-v1` 三帧与翻译 `translation-v1`、DS Bot 读写面与 `dsBotAutoGrantAllRoots` 开关、28 条 REST 标 deprecated；内核基线跟上游抬到 `>=0.3.0-rc.1 <0.4.0`。面板仍是主列表 3 张卡（远程访问 / 公网服务 / 设备与安装）+ 高级组（根目录、识图）。默认单帧上限 1 MiB、`maxFrameBytes` 上限未动。合并前的 `pnpm check` 是完整门禁。
 
 **v2.16.0 的验证状态**：95 个测试文件 / **1073 个用例**全绿、`typecheck`/`docs:check`/构建通过。
 这一版把配置码升级成**有序候选列表**（`MOB-016`，issue IKX5K7）：一个 `DSH1:` 同时带隧道、LAN
@@ -666,7 +666,7 @@ DSH **0.2.1-rc.3** 隔离实例上**实跑验过**，不是静态推断：插件
 
 ## 项目信息
 
-- 当前版本：`v2.24.1-asulada.1`
+- 当前版本：`v3.0.1-asulada.1`
 - **v2.9.0 是团队成员（子会话）可读版**：手机端的团队面板此前只能看到成员与子会话的名字，点开读不到
   任何内容 —— 因为 `sessions.list` 会把 `origin === 'subagent'` 的行整批滤掉（桥自己的
   `dsh-0.2-bridge.ts:2327`，注释写明「暴露出来只会得到点开就崩的行」），子会话 id 打 `/messages`
